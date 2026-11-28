@@ -26,7 +26,7 @@ A YAML document holds the same spec as the Python arguments. `JobSpec.from_yaml`
     endpoint = ns.Endpoint(spec).create()
     ```
 
-`schema_version: 1` and `kind` are required. Unknown keys, duplicate keys, anchors, tags, merge keys, and a document over 1 MiB are rejected. An endpoint document may not hold a `token`, because YAML files are often committed: use `token_secret`. The allowed keys are under [`JobSpec.from_yaml`](../reference/jobs.md#jobspecfrom_yaml) and [`EndpointSpec.from_yaml`](../reference/endpoints.md#endpointspecfrom_yaml).
+`schema_version: 1` and `kind` are required. Unknown keys, duplicate keys, aliases, anchors, tags, merge keys, and a document over 1 MiB are rejected. A job document whose `kind` or `execution` is `function` raises `UnsupportedFeature`. An endpoint document may not hold a `token`, because YAML files are often committed: use `token_secret`. The allowed keys are under [`JobSpec.from_yaml`](../reference/jobs.md#jobspecfrom_yaml) and [`EndpointSpec.from_yaml`](../reference/endpoints.md#endpointspecfrom_yaml).
 
 ## Print the CLI command for a job
 
