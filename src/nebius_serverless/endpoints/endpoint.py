@@ -324,7 +324,7 @@ class Endpoint:
                 )
                 token = None
                 if spec.auth == "token" and spec.token_secret is None:
-                    token = spec.token_text or generate_token()
+                    token = spec._token_text or generate_token()
                 body = request.spec_body(spec, where, name, token)
                 description["server"] = call_dry_run(
                     chosen, body, noun=_NOUN
@@ -723,7 +723,7 @@ class Endpoint:
             chosen = transport or _sdk_transport(spec.profile, where.project)
             token = None
             if spec.auth == "token" and spec.token_secret is None:
-                token = spec.token_text or generate_token()
+                token = spec._token_text or generate_token()
             body = request.spec_body(spec, where, name, token)
             started = time.perf_counter()
             try:

@@ -271,7 +271,7 @@ def test_endpoint_spec_is_data_with_a_secret_token() -> None:
     spec = _endpoint_spec()
     assert TOKEN not in repr(spec)
     assert SECRET not in repr(spec)
-    assert spec.token_text == TOKEN
+    assert spec.token.get_secret_value() == TOKEN
     assert spec.clone() == spec
     assert spec.clone(port=9000).port == 9000
     assert spec.to_dict()["token"] == "<hidden>"

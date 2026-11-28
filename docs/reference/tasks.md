@@ -195,6 +195,8 @@ value = run.result(timeout="30m")
 
 Each run keeps a record next to its files, `<run id>/run.json`: the task's definition (image, libraries, the function's import name or source, job options), and its attempts with their job ids. The arguments stay in `payload.json`. Runs from before run records existed cannot be reattached.
 
+The record keeps the job options, `env` values included, because a later attempt needs them to start the job again. Every task job mounts the bucket read-write, so other jobs in the project can read them. Put tokens and keys in MysteryBox and pass them with `secrets=`: the record keeps only the secret ids, and the values never reach the client. See [Secrets and private images](../guides/secrets.md).
+
 ## Errors
 
 `TaskFailed` is an `ns.Error`. Its `resource_id` is the job id and `state` the job's final state. A function's traceback from the job is in `remote_traceback`. For a script, `exit_code` is its exit code and `outputs` what it had set before it stopped. Its `recovery` names the logs command: `nebius ai job logs <id>`.

@@ -212,8 +212,7 @@
       "to_yaml": [
         "self:POSITIONAL_OR_KEYWORD",
         "redact:KEYWORD_ONLY=True"
-      ],
-      "token_text": "property"
+      ]
     }
   },
   "Error": {

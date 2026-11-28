@@ -84,8 +84,9 @@ def test_auth_and_token_rules() -> None:
     with pytest.raises(ns.ValidationError, match="auth='token'") as caught:
         _endpoint(auth="none", token=TOKEN)
     assert TOKEN not in str(caught.value)
-    assert _endpoint(token=TOKEN).token_text == TOKEN
-    assert _endpoint(auth="token", token=TOKEN).token_text == TOKEN
+    assert _endpoint(token=TOKEN).token.get_secret_value() == TOKEN
+    token = _endpoint(auth="token", token=TOKEN).token
+    assert token is not None and token.get_secret_value() == TOKEN
     assert TOKEN not in repr(_endpoint(auth="token", token=TOKEN))
 
 

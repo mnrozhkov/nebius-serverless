@@ -56,6 +56,12 @@ uv run --no-sync mkdocs build --strict
 3. Take the first one whose dependencies ("Depends on") are all done.
 4. If the next one is blocked, stop and say what blocks it.
 
+**Until 0.2.0 is released: no push, no PR** (decided 28 Nov 2026)
+- Work on the local `release/0.2.0`, one commit per spec, in the phase order. Don't create branches from `origin`: it is behind.
+- Don't push and don't open PRs until phase 2 is done and the maintainer says so. Then push `release/0.2.0` and open one PR to `main`, as the phase 2 plan says (`specs/phase-2-no-duplicate-jobs-and-release/PLAN-phase-2.md`).
+- Put what a PR body would hold in the commit message: the acceptance criteria as a checklist, the live-check steps for the maintainer, and any proposal the code shows doesn't work.
+- This overrides the branch and PR rules below and steps 4 and 7 of "do the next item".
+
 **One issue per branch and PR**
 - Branch from `origin/release/0.2.0`. Name it `<issue number>-<short-slug>`, or `<short-slug>` when the spec has no issue.
 - Open the PR against `release/0.2.0`. When there is an issue, the body starts with `Closes #<number>`.

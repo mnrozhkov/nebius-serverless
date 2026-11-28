@@ -229,13 +229,13 @@ class EndpointSpec(SpecModel):
             secrets=self.secrets,
             operation=_OP,
         )
-        validate_token(self.token_text, self.auth)
-        validate_token_secret(self.token_secret, self.auth, self.token_text)
+        validate_token(self._token_text, self.auth)
+        validate_token_secret(self.token_secret, self.auth, self._token_text)
         check_token_ports(self.auth, port_specs)
         return self
 
     @property
-    def token_text(self) -> str | None:
+    def _token_text(self) -> str | None:
         """The bearer token as plain text, or ``None``. Never logged."""
         return None if self.token is None else self.token.get_secret_value()
 
