@@ -43,6 +43,24 @@ job.display()
 A `JobSpec` is data: it makes no Nebius calls, and `spec.clone(...)` copies it with changes. `gpu="h100"` asks Nebius for one H100, and Nebius picks the platform and preset in the project's region. On a GPU, jobs run on spot by default: cheaper, but Nebius can preempt them. Pass `pricing="on-demand"` to avoid that. `ns.Job(spec).create()` creates the job once and returns when Nebius has accepted it. `job.wait()` polls until the job ends and prints each new state. `job.get()` fetches once, `job.cancel()` requests cancellation, and `ns.jobs.get(id)` reloads a job from a saved id. `job.dry_run()` returns the request and creates nothing. The same spec loads from YAML with `ns.JobSpec.from_yaml("job.yaml")`. Logs are `nebius ai job logs <id>`: this library does not stream them.
 <!-- --8<-- [end:job] -->
 
+<!-- --8<-- [start:task] -->
+## Run a function as a task
+
+```python
+def count_words(text: str) -> dict[str, int]:
+    """Count each word in a text. Runs in the job, so it imports there."""
+    from collections import Counter
+
+    return dict(Counter(text.split()))
+
+
+count = ns.Task(count_words, image="python:3.12-slim-bookworm", timeout="10m")
+print(count(text="to be or not to be"))  # runs a job, returns the dict
+```
+
+A task runs a Python function as a job and returns what it returned. Reading the result needs Object Storage credentials, and the first run creates the bucket `ns-workspace-<project id>`: see [First task](https://mnrozhkov.github.io/nebius-serverless/quickstarts/first-task/).
+<!-- --8<-- [end:task] -->
+
 <!-- --8<-- [start:endpoint] -->
 ## Serve an endpoint
 

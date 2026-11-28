@@ -41,4 +41,6 @@ Every other example is in the [catalog](examples/index.md).
 
 --8<-- "README.md:job"
 
+--8<-- "README.md:task"
+
 --8<-- "README.md:endpoint"

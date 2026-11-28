@@ -56,6 +56,50 @@ def test_readme_points_at_the_contract() -> None:
     assert "live nebius run" not in lowered
 
 
+def _task_parts(tree: ast.Module) -> tuple[str, dict[str, object]]:
+    """The ``count_words`` function and the options of its ``ns.Task``."""
+    constants = {
+        target.id: ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "count_words"
+    )
+    call = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "ns.Task"
+        and [ast.unparse(arg) for arg in node.args] == ["count_words"]
+    )
+    options = {
+        str(keyword.arg): (
+            constants[keyword.value.id]
+            if isinstance(keyword.value, ast.Name)
+            else ast.literal_eval(keyword.value)
+        )
+        for keyword in call.keywords
+    }
+    return ast.dump(function), options
+
+
+def test_the_readme_task_is_the_task_quickstart() -> None:
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = text.split("<!-- --8<-- [start:task] -->", 1)[1]
+    code = section.split("```python\n", 1)[1].split("```", 1)[0]
+    compile(code, "README.md", "exec")
+    quickstart = EXAMPLES / "quickstarts" / "task_quickstart.py"
+    assert _task_parts(ast.parse(code)) == _task_parts(
+        ast.parse(quickstart.read_text(encoding="utf-8"))
+    )
+
+
 def test_examples_pass_gpu_aliases() -> None:
     for path in EXAMPLES.rglob("*"):
         if path.suffix not in {".py", ".yaml"}:
