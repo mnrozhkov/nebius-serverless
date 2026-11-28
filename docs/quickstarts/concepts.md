@@ -19,7 +19,7 @@ A job runs one command in a container, then stops. `create()` sends it once. `wa
 - The command's exit code decides the final state: `COMPLETED` for 0, `FAILED` for any other. `wait()` returns on `COMPLETED`, `FAILED`, `CANCELLED`, `ERROR` or `DELETING`. A failed job is data, not an exception: check `job.status`.
 - `ERROR` means the platform ended the job: no capacity, a startup failure, the `timeout`, or a spot preemption.
 - `get()` and `ns.jobs.get(id)` read the state. They change nothing.
-- A preempted spot job ends in `ERROR`. `wait()` creates it again, up to the spec's `preemption_retries`, and `job.id` becomes the new attempt's id.
+- A preempted spot job ends in `ERROR`. `wait()` creates a new job, with a new id, up to `preemption_retries`. `job.id` becomes the new job's id.
 - Start with [First job](first-job.md). Every call is in the [Jobs reference](../reference/jobs.md).
 
 ## Endpoint

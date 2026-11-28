@@ -23,6 +23,8 @@ How a job moves through its states, and the calls that move it. [How jobs, endpo
 
 --8<-- "docs/includes/diagrams/job.md"
 
+A preempted spot job ends in `ERROR`. `wait()` then creates a new job, with a new id: see [Spot preemption](#spot-preemption).
+
 ## Job
 
 One job on Nebius: built from its parameters, created once, then waited on.

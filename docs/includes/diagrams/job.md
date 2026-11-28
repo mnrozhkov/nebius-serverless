@@ -10,5 +10,4 @@ stateDiagram-v2
     CANCELLING --> CANCELLED
     Starting --> ERROR: no capacity
     RUNNING --> ERROR: timeout, preempted
-    ERROR --> Starting: preempted, wait()
 ```
