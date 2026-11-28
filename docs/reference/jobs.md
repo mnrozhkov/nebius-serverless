@@ -38,7 +38,7 @@ ns.JobSpec(
     cpu=None,
     platform=None,
     preset=None,
-    pricing="on-demand",
+    pricing=None,
     restart_attempts=0,
     preemption_retries=None,
     volumes=None,
@@ -66,7 +66,7 @@ ns.JobSpec(
 | `platform` | no | Explicit platform id. Excludes `gpu` and `cpu`. |
 | `preset` | no | Explicit preset id. When omitted, the client sends the minimal preset for the chosen platform. An unknown platform id requires `preset`. |
 | `timeout` | yes | Job deadline: a duration string such as `"30m"` or `"24h"`, a number of seconds, or a `timedelta`. Normalized to seconds. Below 5 minutes or above 168 hours raises `ValidationError` (the CLI's range). Nothing is rounded or clamped. It is required so every job has an explicit cost ceiling; Nebius's own defaults differ by entry point (24 hours for `job create` and the API, 1 hour for `job run`). Nebius checks it asynchronously after provisioning, so a job can run briefly past it. A timed-out job is returned as data with `status.state_details.code == "TimeoutExceeded"`. |
-| `pricing` | no | `"on-demand"` (default) or `"spot"`. `"spot"` is preemptible and follows the current price. `"spot"` on CPU raises `UnsupportedFeature`. Any other value raises `ValidationError`. |
+| `pricing` | no | `"spot"` or `"on-demand"`. When omitted (`None`), a GPU machine is spot and a CPU machine is on-demand. `"spot"` is preemptible and follows the current price. `"spot"` on CPU raises `UnsupportedFeature`. Any other value raises `ValidationError`. |
 | `subnet_id` | no | Sent when set. Omit it when the project has a single subnet. |
 | `volumes` | no | Mount strings: `s3://<bucket name>:/container_path[:mode]`, or `source:container_path[:mode]` for a bucket id or a filesystem. Mode is `ro` or `rw` (default `rw`). On `create()` and `dry_run(server=True)`, a bucket name is looked up in the project and sent as the bucket's id; a missing bucket raises `AccessError` before create. See [Storage and files](../guides/storage.md). An `s3://` string with a fourth `:profile` part raises `UnsupportedFeature`. |
 | `inject_files` | no | CLI [`--inject-file`](https://docs.nebius.com/cli/reference/ai/create) strings: `local_path:container_path`. Each local file is read on create (not when the spec is built), sent as container content, and must be at most 64 KiB. A dry run lists the strings and does not read the files. |

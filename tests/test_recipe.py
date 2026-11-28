@@ -46,7 +46,7 @@ def test_h100_dry_run_sends_the_selector() -> None:
     assert described["gpu"] == "h100"
     assert "platform" not in described and "preset" not in described
     assert described["timeout"] == 3600
-    assert described["pricing"] == "on-demand"
+    assert described["pricing"] == "spot"  # the GPU default
     assert described["command"] == ["nvidia-smi"]
     assert "args" not in described
     assert described["disk"] == "250Gi"

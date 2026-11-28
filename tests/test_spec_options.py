@@ -137,7 +137,7 @@ def test_shared_option_rules(factory: object) -> None:
         == "mbsecver-x"
     )
     with pytest.raises(ns.ValidationError, match="pricing='spot'"):
-        make(spot_policy=POLICY)  # type: ignore[operator]
+        make(pricing="on-demand", spot_policy=POLICY)  # type: ignore[operator]
     with pytest.raises(ns.UnsupportedFeature, match="profile"):
         make(volumes=["s3://data:/data:ro:aws"])  # type: ignore[operator]
 

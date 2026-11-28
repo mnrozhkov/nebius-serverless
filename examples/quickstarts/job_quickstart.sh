@@ -10,5 +10,7 @@ nebius ai job create \
   --timeout 1h \
   --container-command nvidia-smi \
   --gpu h100 \
+  --preemptible \
+  --follows-spot-price \
   --disk-size 250Gi \
   --shm-size 16Gi

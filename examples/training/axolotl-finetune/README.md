@@ -52,7 +52,7 @@ nebius ai job logs <job-id>
 - Change the model, dataset, or LoRA settings in `config.yaml`, then upload it again.
 - Ask for more GPUs with `gpu="h100:8"`, and match Axolotl's settings to them.
 - Raise shared memory with `shm="64Gi"`.
-- Drop `pricing="spot"` for an on-demand machine that is not preempted.
+- Pass `pricing="on-demand"` for a machine that is not preempted.
 - Set `preemption_retries=2` to have `wait()` create the job again after a spot preemption. Each attempt starts over: see [Spot preemption](https://mnrozhkov.github.io/nebius-serverless/reference/jobs/#spot-preemption).
 - Train several configs at once: see the [parallel sweep](https://mnrozhkov.github.io/nebius-serverless/training/axolotl-sweep/).
 

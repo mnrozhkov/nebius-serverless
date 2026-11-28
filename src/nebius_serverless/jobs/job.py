@@ -9,6 +9,7 @@ from typing import Any, overload
 
 from ..core import poll
 from ..core.poll import Timeout, state_of, wait_seconds, wait_until
+from ..core.recipe import resolved_pricing
 from ..core.transport import (
     Transport,
     call_dry_run,
@@ -100,7 +101,7 @@ class Job:
         cpu: str | None = None,
         platform: str | None = None,
         preset: str | None = None,
-        pricing: str = "on-demand",
+        pricing: str | None = None,
         restart_attempts: int = 0,
         preemption_retries: int | None = None,
         volumes: Sequence[str] | None = None,
@@ -527,7 +528,11 @@ class Job:
 
             job_id, state = submit(name, key, progress)
             budget = resubmit_budget(
-                spec.pricing, spec.restart_attempts, spec.preemption_retries
+                resolved_pricing(
+                    spec.pricing, spec.gpu, spec.cpu, spec.platform
+                ),
+                spec.restart_attempts,
+                spec.preemption_retries,
             )
             self._id = job_id
             self._name = name

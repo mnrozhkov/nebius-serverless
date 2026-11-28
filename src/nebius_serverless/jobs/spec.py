@@ -10,6 +10,7 @@ from pydantic import Field, model_validator
 
 from ..core.cli_flags import duration
 from ..core.recipe import (
+    resolved_pricing,
     timeout_seconds,
     validate_command,
     validate_restart_attempts,
@@ -60,8 +61,9 @@ class JobSpec(SpecModel):
             Overrides ``gpu``.
         preset: Explicit preset id, e.g. ``"1gpu-16vcpu-200gb"``. When
             omitted, the smallest preset for the platform is used.
-        pricing: ``"on-demand"`` (default) or ``"spot"``. Spot is
-            preemptible and not available on CPU.
+        pricing: ``"spot"`` or ``"on-demand"``. When omitted
+            (``None``), a GPU machine is spot and a CPU machine is
+            on-demand. Spot is preemptible and not available on CPU.
         restart_attempts: Container restarts on the same VM after the
             command fails. ``0`` (default) runs once, ``N`` allows up to
             ``N`` restarts after the first run, and ``-1`` restarts
@@ -104,7 +106,7 @@ class JobSpec(SpecModel):
             ``secrets``, a secret id (``mbsec-``) is rejected: the API
             pins registry credentials to one version.
         spot_policy: Pricing policy id that caps the spot price, e.g.
-            ``"pricingpolicy-..."``. Requires ``pricing="spot"``. The
+            ``"pricingpolicy-..."``. Requires spot pricing. The
             VM is preempted when the spot price goes above the cap.
         subnet_id: Subnet id, e.g. ``"vpcsubnet-..."``. Only needed
             when the project has more than one subnet.
@@ -137,7 +139,7 @@ class JobSpec(SpecModel):
     platform: str | None = None
     preset: str | None = None
     timeout: int
-    pricing: Literal["on-demand", "spot"] = "on-demand"
+    pricing: Literal["on-demand", "spot"] | None = None
     restart_attempts: int = 0
     preemption_retries: int | None = None
     volumes: tuple[str, ...] = ()
@@ -164,7 +166,7 @@ class JobSpec(SpecModel):
         cpu: str | None = None,
         platform: str | None = None,
         preset: str | None = None,
-        pricing: str = "on-demand",
+        pricing: str | None = None,
         restart_attempts: int = 0,
         preemption_retries: int | None = None,
         volumes: Sequence[str] | None = None,
@@ -226,9 +228,12 @@ class JobSpec(SpecModel):
             secrets=self.secrets,
             operation=_OP,
         )
-        if self.preemption_retries and self.pricing != "spot":
+        pricing = resolved_pricing(
+            self.pricing, self.gpu, self.cpu, self.platform
+        )
+        if self.preemption_retries and pricing != "spot":
             raise ValidationError(
-                "preemption_retries needs pricing='spot': only a spot "
+                "preemption_retries needs spot pricing: only a spot "
                 "job is preempted.",
                 operation=_OP,
             )

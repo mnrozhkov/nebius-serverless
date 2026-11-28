@@ -116,9 +116,8 @@ def validate_options(options: dict[str, Any]) -> dict[str, Any]:
             "after it raised, and overwrites its result.",
             operation=_OP,
             recovery=(
-                "Use preemption_retries=N with pricing='spot' to create a "
-                "preempted job again. A function that raises is never "
-                "retried."
+                "Use preemption_retries=N to create a preempted spot job "
+                "again. A function that raises is never retried."
             ),
         )
     checked = {"timeout": DEFAULT_TIMEOUT, **options}

@@ -59,8 +59,11 @@ class EndpointSpec(SpecModel):
             Overrides ``gpu``.
         preset: Explicit preset id, e.g. ``"1gpu-16vcpu-200gb"``. When
             omitted, the smallest preset for the platform is used.
-        pricing: ``"on-demand"`` (default) or ``"spot"``. Spot is
-            preemptible and not available on CPU.
+        pricing: ``"spot"`` or ``"on-demand"``. When omitted
+            (``None``), a GPU machine is spot and a CPU machine is
+            on-demand. Spot is preemptible and not available on CPU. A
+            preempted spot endpoint goes to ``STOPPED``; ``start()``
+            runs it again.
         auth: ``"token"`` (default): callers must send
             ``Authorization: Bearer <token>``. ``"none"``: a public URL;
             anyone who has it can call the endpoint, and you pay for it.
@@ -100,7 +103,7 @@ class EndpointSpec(SpecModel):
             for a private image registry. The payload must have
             ``REGISTRY_USERNAME`` and ``REGISTRY_PASSWORD``.
         spot_policy: Pricing policy id that caps the spot price, e.g.
-            ``"pricingpolicy-..."``. Requires ``pricing="spot"``.
+            ``"pricingpolicy-..."``. Requires spot pricing.
         subnet_id: Subnet id, e.g. ``"vpcsubnet-..."``. Only needed
             when the project has more than one subnet.
         profile: Nebius CLI profile name. Defaults to the active profile.
@@ -134,7 +137,7 @@ class EndpointSpec(SpecModel):
     cpu: str | None = None
     platform: str | None = None
     preset: str | None = None
-    pricing: Literal["on-demand", "spot"] = "on-demand"
+    pricing: Literal["on-demand", "spot"] | None = None
     auth: Literal["token", "none"] = "token"
     token: SecretStr | None = None
     token_secret: str | None = None
@@ -163,7 +166,7 @@ class EndpointSpec(SpecModel):
         cpu: str | None = None,
         platform: str | None = None,
         preset: str | None = None,
-        pricing: str = "on-demand",
+        pricing: str | None = None,
         auth: str = "token",
         token: str | SecretStr | None = None,
         token_secret: str | None = None,

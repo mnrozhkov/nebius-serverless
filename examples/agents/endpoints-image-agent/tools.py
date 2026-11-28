@@ -41,6 +41,9 @@ MODELS = {
             image=SANA_IMAGE,
             port=8000,
             gpu="h100",
+            # On-demand: a preempted spot endpoint would stop while the
+            # agent waits on it, and the run would fail.
+            pricing="on-demand",
             disk="500Gi",
             shm="16Gi",
         ),

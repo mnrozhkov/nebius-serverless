@@ -65,7 +65,7 @@ def test_constructing_does_not_contact_nebius() -> None:
     assert endpoint.port == 8000
     assert endpoint.auth == "token"
     assert endpoint.token is None
-    assert endpoint.pricing == "on-demand"
+    assert endpoint.pricing is None  # spot: the GPU default
     assert endpoint.env == {"HF_TOKEN": SECRET}
     assert endpoint.name == "qwen-tiny"
     assert _endpoint().name is None
@@ -141,7 +141,7 @@ def test_create_body_keeps_entrypoint_when_command_is_omitted() -> None:
     assert spec["disk"] == "250Gi"
     assert spec["shm_size_bytes"] == 16 * 1024**3
     assert "auth_token" not in spec
-    assert "preemptible" not in spec
+    assert spec["preemptible"] is True  # the GPU default
     assert spec["environment_variables"] == [
         {"name": "HF_TOKEN", "value": SECRET}
     ]
@@ -223,7 +223,7 @@ def test_dry_run_hides_env_values_and_token() -> None:
         "project": "project-1",
         "region": "eu-north1",
         "gpu": "l40s",
-        "pricing": "on-demand",
+        "pricing": "spot",
         "auth": "token",
         "token": "provided",
         "env": ["HF_TOKEN"],

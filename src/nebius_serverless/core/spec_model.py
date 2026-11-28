@@ -18,6 +18,7 @@ from ..errors import ValidationError
 from .machines import check_machine, validate_cpu, validate_gpu
 from .recipe import (
     reject_spot_on_cpu,
+    resolved_pricing,
     validate_disk,
     validate_env,
     validate_image,
@@ -287,7 +288,7 @@ def check_combinations(
     cpu: str | None,
     platform: str | None,
     preset: str | None,
-    pricing: str,
+    pricing: str | None,
     spot_policy: str | None,
     env: Mapping[str, str],
     secrets: Mapping[str, str],
@@ -296,7 +297,8 @@ def check_combinations(
     """The checks that need more than one field."""
     check_machine(gpu, cpu, platform, preset, operation=operation)
     reject_spot_on_cpu(pricing, gpu, platform, cpu=cpu, operation=operation)
-    if spot_policy is not None and pricing != "spot":
+    spot = resolved_pricing(pricing, gpu, cpu, platform) == "spot"
+    if spot_policy is not None and not spot:
         raise ValidationError(
             "spot_policy requires pricing='spot'.",
             operation=operation,

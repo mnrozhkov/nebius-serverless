@@ -136,7 +136,7 @@ def test_dry_run_matches_the_create_description() -> None:
         "region": "eu-north1",
         "gpu": "h100",
         "timeout": 7200,
-        "pricing": "on-demand",
+        "pricing": "spot",
         "volumes": ["s3://data:/workspace/data:ro"],
         "env": ["WANDB_KEY"],
         "name": "train",
@@ -229,8 +229,11 @@ def test_a_loaded_job_has_no_spec() -> None:
 
 
 def test_preemption_retries_needs_spot() -> None:
-    with pytest.raises(ns.ValidationError, match="needs pricing='spot'"):
-        _spec(preemption_retries=2)
+    with pytest.raises(ns.ValidationError, match="needs spot pricing"):
+        _spec(pricing="on-demand", preemption_retries=2)
+    with pytest.raises(ns.ValidationError, match="needs spot pricing"):
+        _spec(gpu=None, preemption_retries=2)  # CPU: on-demand
+    assert _spec(preemption_retries=2).preemption_retries == 2  # GPU: spot
     assert _spec(preemption_retries=0).preemption_retries == 0
     with pytest.raises(ns.ValidationError, match="0 or more"):
         _spec(pricing="spot", preemption_retries=-1)

@@ -86,7 +86,7 @@ def test_nvidia_smi_matches_the_readme_and_the_yaml() -> None:
     assert python_request["gpu"] == "h100"
     assert "platform" not in python_request
     assert python_request["timeout"] == 3600
-    assert python_request["pricing"] == "on-demand"
+    assert python_request["pricing"] == "spot"  # the GPU default
     assert python_request["disk"] == "250Gi"
     assert python_request["shm"] == "16Gi"
 
@@ -531,7 +531,7 @@ def test_matrix_jobs_are_submitted_before_any_wait(
         assert job.image == module.IMAGE
         assert job.gpu == "h100"
         assert job.timeout == 3600
-        assert job.pricing == "on-demand"
+        assert job.pricing is None  # spot: the GPU default
         assert job.volumes == (volume,)
         wait = next(
             event

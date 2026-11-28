@@ -33,7 +33,7 @@ It follows lessons 2.2 and 2.3 of the course *Production AI agents for media gen
 
 | | |
 | --- | --- |
-| Machine | `gpu="h100"`, on-demand |
+| Machine | `gpu="h100"`, on-demand, set in code: a preempted spot endpoint would stop while the agent waits on it |
 | Image | `cr.eu-north1.nebius.cloud/e00gw2b7v3pxetvpy7/sana-serve:d315ae1`: Sana 1.6B behind an OpenAI-style images API |
 | Model | `Efficient-Large-Model/Sana_1600M_1024px_diffusers`, 1024×1024 |
 | Port | `8000`, token auth |

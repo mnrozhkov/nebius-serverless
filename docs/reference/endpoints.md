@@ -50,7 +50,7 @@ ns.EndpointSpec(
     cpu=None,
     platform=None,
     preset=None,
-    pricing="on-demand",
+    pricing=None,
     auth="token",
     token=None,
     token_secret=None,
@@ -80,7 +80,7 @@ ns.EndpointSpec(
 | `cpu` | no | CPU selector `FAMILY:VCPUS`, such as `"amd:16"`. Excludes `gpu`. |
 | `platform` | no | Explicit platform id. Excludes `gpu` and `cpu`. |
 | `preset` | no | Explicit preset id. When omitted, the client sends the minimal preset for the chosen platform. An unknown platform id requires `preset`. |
-| `pricing` | no | `"on-demand"` (default) or `"spot"`. `"spot"` is preemptible and follows the current price. `"spot"` on CPU raises `UnsupportedFeature`. Any other value raises `ValidationError`. |
+| `pricing` | no | `"spot"` or `"on-demand"`. When omitted (`None`), a GPU machine is spot and a CPU machine is on-demand. `"spot"` is preemptible and follows the current price: a preempted endpoint goes to `STOPPED`, and `start()` runs it again. `"spot"` on CPU raises `UnsupportedFeature`. Any other value raises `ValidationError`. |
 | `auth` | no | `"token"` (default) or `"none"`. With `"token"`, callers send `Authorization: Bearer <token>`. `"none"` is a public URL: anyone who has it can call the endpoint, and you pay for it. The default differs from the CLI's `--auth none` on purpose and matches Nebius's own endpoint templates. Token auth needs exactly one HTTP port, which this contract already requires. Any other value raises `ValidationError`. |
 | `token` | no | Bearer token sent when `auth="token"`. Setting it with `auth="none"` raises `ValidationError`. When omitted, the client generates a random token on each create, sets `Endpoint.token`, and prints a notice. `Endpoint.reveal_token()` fetches it again later. The value is left out of `repr`, dry-run descriptions, and exception text. |
 | `subnet_id` | no | Sent when set. Omit it when the project has a single subnet. |
@@ -315,4 +315,4 @@ Same fetch as `endpoints.get`.
 
 ## Names
 
-This surface names each type after the API. `EndpointSpec` is the spec, as in the API's `EndpointSpec`. `Endpoint` is the cloud resource with an `aiendpoint-…` id, as in the API, the CLI (`nebius ai endpoint`), the console, and the `endpoints.get` collection. Jobs follow the same rule: `JobSpec` is the spec and `Job` is the `aijob-…` resource. One spec can make many resources: each `ns.Endpoint(spec).create()` makes a new id. `create` and `delete` match `nebius ai endpoint create` and `nebius ai endpoint delete`. `auth` defaults to `"token"`, unlike the CLI's `--auth none`: a billing GPU URL is public only when the code says `auth="none"`. `pricing` defaults to `"on-demand"`, matching `JobSpec`.
+This surface names each type after the API. `EndpointSpec` is the spec, as in the API's `EndpointSpec`. `Endpoint` is the cloud resource with an `aiendpoint-…` id, as in the API, the CLI (`nebius ai endpoint`), the console, and the `endpoints.get` collection. Jobs follow the same rule: `JobSpec` is the spec and `Job` is the `aijob-…` resource. One spec can make many resources: each `ns.Endpoint(spec).create()` makes a new id. `create` and `delete` match `nebius ai endpoint create` and `nebius ai endpoint delete`. `auth` defaults to `"token"`, unlike the CLI's `--auth none`: a billing GPU URL is public only when the code says `auth="none"`. `pricing` defaults to spot on a GPU machine, matching `JobSpec`.

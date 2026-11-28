@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..core.profile import resolve_location
+from ..core.recipe import resolved_pricing
 from ..core.transport import Transport
 from ..jobs.job import Job, resubmit_budget
 from ..jobs.spec import JobSpec
@@ -57,7 +58,12 @@ class Attempts:
         self._lock = threading.Lock()
         options = run["definition"]["options"]
         self.budget = resubmit_budget(
-            str(options.get("pricing", "on-demand")),
+            resolved_pricing(
+                options.get("pricing"),
+                options.get("gpu"),
+                options.get("cpu"),
+                options.get("platform"),
+            ),
             int(options.get("restart_attempts", 0)),
             options.get("preemption_retries"),
         )

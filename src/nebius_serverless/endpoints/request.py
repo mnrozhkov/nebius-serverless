@@ -24,6 +24,7 @@ from ..core.recipe import (
     parse_volume,
     quoted_args,
     resolve_shm,
+    resolved_pricing,
     secret_ref,
     spec_extras,
     validate_command,
@@ -386,6 +387,7 @@ class Plan:
     region: str
     machine: Machine
     shm: str | None
+    pricing: str
 
 
 def plan(
@@ -398,7 +400,8 @@ def plan(
         region=region,
     )
     machine = resolve_machine(spec.gpu, spec.cpu, spec.platform, spec.preset)
-    if spec.pricing == "spot" and machine.cpu:
+    pricing = resolved_pricing(spec.pricing, spec.gpu, spec.cpu, spec.platform)
+    if pricing == "spot" and machine.cpu:
         raise UnsupportedFeature(
             "Spot pricing is not supported on CPU.",
             operation="create",
@@ -408,6 +411,7 @@ def plan(
         region=region_id,
         machine=machine,
         shm=resolve_shm(spec.shm, cpu=machine.cpu),
+        pricing=pricing,
     )
 
 
@@ -426,7 +430,7 @@ def spec_description(
         preset=machine.preset,
         gpu=machine.gpu,
         cpu=machine.cpu_selector,
-        pricing=spec.pricing,
+        pricing=where.pricing,
         auth=spec.auth,
         token_supplied=spec.token is not None,
         subnet_id=spec.subnet_id,
@@ -458,7 +462,7 @@ def spec_body(
         preset=machine.preset,
         gpu=machine.gpu,
         cpu=machine.cpu_selector,
-        pricing=spec.pricing,
+        pricing=where.pricing,
         token=token,
         subnet_id=spec.subnet_id,
         volumes=spec.volumes,

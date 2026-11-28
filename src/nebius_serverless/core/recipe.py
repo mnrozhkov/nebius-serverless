@@ -108,9 +108,11 @@ def timeout_seconds(timeout: object) -> int | float:
     return seconds
 
 
-def validate_pricing(pricing: object, *, operation: str = "JobSpec") -> str:
-    """Accept on-demand or spot."""
-    if pricing not in ("on-demand", "spot"):
+def validate_pricing(
+    pricing: object, *, operation: str = "JobSpec"
+) -> str | None:
+    """Accept on-demand or spot, or ``None`` to choose by machine."""
+    if pricing is not None and pricing not in ("on-demand", "spot"):
         raise ValidationError(
             "pricing must be 'on-demand' or 'spot'.",
             operation=operation,
@@ -118,8 +120,25 @@ def validate_pricing(pricing: object, *, operation: str = "JobSpec") -> str:
     return pricing
 
 
+def resolved_pricing(
+    pricing: str | None,
+    gpu: str | None,
+    cpu: str | None,
+    platform: str | None,
+) -> str:
+    """The pricing a create sends.
+
+    ``pricing`` when it is set. When it is ``None`` (the default), spot
+    on a GPU machine and on-demand on a CPU machine: spot is not
+    available on CPU.
+    """
+    if pricing is not None:
+        return pricing
+    return "on-demand" if known_cpu(gpu, cpu, platform) else "spot"
+
+
 def reject_spot_on_cpu(
-    pricing: str,
+    pricing: str | None,
     gpu: str | None,
     platform: str | None,
     *,

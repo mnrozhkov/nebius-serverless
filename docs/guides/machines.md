@@ -18,7 +18,9 @@ The client checks only the shape (`h100:0`, `:8` and `gpu="cpu"` raise `Validati
 
 ## On-demand or spot
 
-`pricing="on-demand"` is the default. `pricing="spot"` is preemptible and follows the current spot price: cheaper, but Nebius can stop the machine. `"spot"` on CPU raises `UnsupportedFeature`.
+On a GPU machine, jobs, endpoints and tasks run on spot unless you pass `pricing="on-demand"`. A CPU machine runs on-demand: spot is not available on CPU, and `pricing="spot"` there raises `UnsupportedFeature`.
+
+Spot is preemptible and follows the current spot price: cheaper, but Nebius can stop the machine. A preempted job ends in `ERROR`, and `preemption_retries=N` creates it again while `wait()` runs. A preempted endpoint goes to `STOPPED`, and `start()` runs it again. The default needs spot GPU quota in the project's region. Pass `pricing="on-demand"` for a machine that must not be preempted, or when the project has on-demand quota only.
 
 ```python
 spec = ns.JobSpec(

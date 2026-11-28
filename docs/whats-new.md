@@ -12,6 +12,7 @@
 | `spec.to_cli()` | `job.to_cli()` |
 | one spec, many `create()` calls | `ns.Job(spec).create()` per job, or `ns.Job(spec.clone(...)).create()` |
 | `ns.EndpointSpec(...).create()` | `ns.Endpoint(spec).create()` |
+| `pricing` defaults to `"on-demand"` | On a GPU machine, `pricing` defaults to spot. Pass `pricing="on-demand"` for a machine that must not be preempted. CPU machines stay on-demand |
 
 There are no aliases and no deprecation warnings: update the calls.
 
@@ -32,6 +33,7 @@ job = ns.Job(spec).create()
 
 - **Specs are data.** `JobSpec` and `EndpointSpec` are frozen and compare by value, with `clone(**changes)`, `to_dict()`, `to_yaml()` and a JSON schema (`model_json_schema()`). See [Specs are data](reference/jobs.md#specs-are-data).
 - **Create once on the handle.** `ns.Job(spec).create()` and `ns.Endpoint(spec).create()` create once and return the handle. `id` is `None` before `create()`. `ns.Job(spec)` and `ns.Endpoint(spec)` check the spec again, so a spec from Pydantic's `model_copy` can't skip the checks.
+- **Spot by default on a GPU.** Jobs, endpoints and tasks on a GPU machine run on spot unless `pricing="on-demand"` is set. CPU machines run on-demand. See [On-demand or spot](guides/machines.md#on-demand-or-spot).
 - **Server dry run.** `dry_run(server=True)` asks Nebius to validate the request, and creates nothing.
 - **Spot preemption.** `preemption_retries=N` on a spot `JobSpec` creates a preempted job again while `wait()` runs. See [Spot preemption](reference/jobs.md#spot-preemption).
 - **Buckets by name.** `s3://<bucket name>:/path` volumes now work: the name is looked up and the bucket is mounted by its id. A missing bucket fails before create. See [Storage and files](guides/storage.md).

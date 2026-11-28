@@ -44,6 +44,8 @@ stateDiagram-v2
 
 `RUNNING` bills for compute. A `STOPPED` endpoint is not billed for compute or its disk, though mounted volumes still bill, and it keeps its id and URL. An endpoint in `ERROR` is not billed; delete it when you are done.
 
+On a GPU, an endpoint runs on spot by default: a preemption moves it to `STOPPED`, and `start()` runs it again. Pass `pricing="on-demand"` for an endpoint that must stay up.
+
 ## Next
 
 [Serve a model with vLLM](../inference/vllm-endpoint.md) covers the YAML recipe, calling the endpoint yourself, reloading it by id, and stop and start.

@@ -162,7 +162,7 @@ class Endpoint:
         cpu: str | None = None,
         platform: str | None = None,
         preset: str | None = None,
-        pricing: str = "on-demand",
+        pricing: str | None = None,
         auth: str = "token",
         token: str | None = None,
         token_secret: str | None = None,

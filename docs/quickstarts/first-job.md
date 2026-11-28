@@ -1,6 +1,6 @@
 # First job
 
-Run `nvidia-smi` on one on-demand H100, wait for it, and print the record. The same job in three forms.
+Run `nvidia-smi` on one spot H100, wait for it, and print the record. The same job in three forms.
 
 View example files ↗: [`job_quickstart.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/job_quickstart.py) · [`job_quickstart.yaml`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/job_quickstart.yaml) · [`job_quickstart.sh`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/job_quickstart.sh) · [Related reference: Jobs →](../reference/jobs.md)
 { .ns-actions }
@@ -72,7 +72,7 @@ stateDiagram-v2
 
 ## Pick another machine
 
-`gpu="h100"` asks Nebius for one H100; in `eu-north1` it picks `gpu-h100-sxm` and `1gpu-16vcpu-200gb`. Use `gpu="h100:8"` for eight, omit `gpu` for the smallest CPU machine, or pass `cpu="amd:16"`. See [Choose a machine and pricing](../guides/machines.md).
+`gpu="h100"` asks Nebius for one H100; in `eu-north1` it picks `gpu-h100-sxm` and `1gpu-16vcpu-200gb`. Use `gpu="h100:8"` for eight, omit `gpu` for the smallest CPU machine, or pass `cpu="amd:16"`. On a GPU, the job runs on spot by default; pass `pricing="on-demand"` for a machine that isn't preempted. See [Choose a machine and pricing](../guides/machines.md).
 
 ## Next
 

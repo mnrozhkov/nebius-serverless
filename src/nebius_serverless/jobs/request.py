@@ -21,6 +21,7 @@ from ..core.recipe import (
     parse_volume,
     quoted_args,
     resolve_shm,
+    resolved_pricing,
     spec_extras,
 )
 from ..errors import UnsupportedFeature
@@ -35,6 +36,7 @@ class Plan:
     region: str
     machine: Machine
     shm: str | None
+    pricing: str
 
 
 def plan(
@@ -51,7 +53,8 @@ def plan(
         region=region,
     )
     machine = resolve_machine(spec.gpu, spec.cpu, spec.platform, spec.preset)
-    if spec.pricing == "spot" and machine.cpu:
+    pricing = resolved_pricing(spec.pricing, spec.gpu, spec.cpu, spec.platform)
+    if pricing == "spot" and machine.cpu:
         raise UnsupportedFeature(
             "Spot pricing is not supported on CPU.",
             operation="create",
@@ -61,6 +64,7 @@ def plan(
         region=region_id,
         machine=machine,
         shm=resolve_shm(spec.shm, cpu=machine.cpu),
+        pricing=pricing,
     )
 
 
@@ -79,7 +83,7 @@ def spec_description(
         gpu=machine.gpu,
         cpu=machine.cpu_selector,
         timeout=spec.timeout,
-        pricing=spec.pricing,
+        pricing=where.pricing,
         subnet_id=spec.subnet_id,
         volumes=spec.volumes,
         inject_files=spec.inject_files,
@@ -107,7 +111,7 @@ def spec_body(spec: JobSpec, where: Plan, name: str) -> dict[str, object]:
         gpu=machine.gpu,
         cpu=machine.cpu_selector,
         timeout=spec.timeout,
-        pricing=spec.pricing,
+        pricing=where.pricing,
         subnet_id=spec.subnet_id,
         volumes=spec.volumes,
         inject_files=load_inject_files(spec.inject_files),

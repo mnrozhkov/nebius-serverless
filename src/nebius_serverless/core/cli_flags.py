@@ -14,7 +14,7 @@ import shlex
 from collections.abc import Sequence
 
 from .machines import resolve_machine
-from .recipe import DISK_DEFAULT, resolve_shm
+from .recipe import DISK_DEFAULT, resolve_shm, resolved_pricing
 
 FLAGS: dict[str, str] = {
     "command": "--container-command",
@@ -77,7 +77,13 @@ def common_flags(
         # The CLI's own default is a GPU; say CPU explicitly.
         flags.append(("--platform", machine.platform))
         flags.append(("--preset", machine.preset))
-    if s.pricing == "spot":  # type: ignore[attr-defined]
+    pricing = resolved_pricing(
+        s.pricing,  # type: ignore[attr-defined]
+        s.gpu,  # type: ignore[attr-defined]
+        s.cpu,  # type: ignore[attr-defined]
+        s.platform,  # type: ignore[attr-defined]
+    )
+    if pricing == "spot":
         flags.append(("--preemptible", None))
         if s.spot_policy is not None:  # type: ignore[attr-defined]
             flags.append(("--spot-pricing-policy-id", s.spot_policy))  # type: ignore[attr-defined]

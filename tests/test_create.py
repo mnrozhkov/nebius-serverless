@@ -55,8 +55,9 @@ def test_nvidia_smi_body_and_a_second_create() -> None:
     assert spec["timeout_seconds"] == 3600
     assert spec["disk"] == "250Gi"
     assert spec["shm_size_bytes"] == 16 * 1024**3
-    assert "preemptible" not in spec
-    assert "follows_spot_price" not in spec
+    # Spot is the default on a GPU machine.
+    assert spec["preemptible"] is True
+    assert spec["follows_spot_price"] is True
     metadata = fake.bodies[0]["metadata"]
     assert metadata == {"parent_id": "project-1", "name": "my-job"}
     second = ns.Job(recipe).create(

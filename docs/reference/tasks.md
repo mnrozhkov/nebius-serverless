@@ -38,7 +38,7 @@ ns.Task(
 | `name` | for a script | The task's name. Defaults to the function's name. Lowercased, with other characters turned into hyphens, at most 40 characters. Each run's job is named `<name>-<UTC time>`. |
 | `bucket` | no | An existing bucket for the task's code, inputs and results, instead of the project's `ns-workspace-<project id>`. Never created. See [Files and the task bucket](#files-and-the-task-bucket). |
 | `key` | no | A caller key: one key, one run. A repeated `submit` with the same key and arguments returns the existing run and creates no job. A non-empty string of at most 256 characters. Usually set with `task.clone(key=...)`. See [Caller keys](#caller-keys). |
-| `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing`, `timeout` (default `24h`), `disk`, `volumes`, `env`, `secrets`, `profile`, `project`, and the rest. They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. `env` and `secrets` cannot use the [names the library sets](#variables-in-a-task-job). |
+| `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing` (spot by default on a GPU), `timeout` (default `24h`), `disk`, `volumes`, `env`, `secrets`, `profile`, `project`, and the rest. They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. `env` and `secrets` cannot use the [names the library sets](#variables-in-a-task-job). |
 
 Constructing a `Task` does not contact Nebius. After construction these attributes are readable: `name`, `function`, `command`, `inputs`, `image`, `local_libs`, `bucket`, `key`.
 

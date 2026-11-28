@@ -40,13 +40,13 @@ job.wait()
 job.display()
 ```
 
-A `JobSpec` is data: it makes no Nebius calls, and `spec.clone(...)` copies it with changes. `gpu="h100"` asks Nebius for one H100, and Nebius picks the platform and preset in the project's region. `ns.Job(spec).create()` creates the job once and returns when Nebius has accepted it. `job.wait()` polls until the job ends and prints each new state. `job.get()` fetches once, `job.cancel()` requests cancellation, and `ns.jobs.get(id)` reloads a job from a saved id. `job.dry_run()` returns the request and creates nothing. The same spec loads from YAML with `ns.JobSpec.from_yaml("job.yaml")`. Logs are `nebius ai job logs <id>`: this library does not stream them.
+A `JobSpec` is data: it makes no Nebius calls, and `spec.clone(...)` copies it with changes. `gpu="h100"` asks Nebius for one H100, and Nebius picks the platform and preset in the project's region. On a GPU, jobs run on spot by default: cheaper, but Nebius can preempt them. Pass `pricing="on-demand"` to avoid that. `ns.Job(spec).create()` creates the job once and returns when Nebius has accepted it. `job.wait()` polls until the job ends and prints each new state. `job.get()` fetches once, `job.cancel()` requests cancellation, and `ns.jobs.get(id)` reloads a job from a saved id. `job.dry_run()` returns the request and creates nothing. The same spec loads from YAML with `ns.JobSpec.from_yaml("job.yaml")`. Logs are `nebius ai job logs <id>`: this library does not stream them.
 <!-- --8<-- [end:job] -->
 
 <!-- --8<-- [start:endpoint] -->
 ## Serve an endpoint
 
-An endpoint is a container that stays up and answers on a managed `https://` URL. It bills for compute while it runs, until you stop or delete it.
+An endpoint is a container that stays up and answers on a managed `https://` URL. It bills for compute while it runs, until you stop or delete it. On a GPU it runs on spot by default: a preemption stops it, and `endpoint.start()` runs it again.
 
 ```python
 spec = ns.EndpointSpec(

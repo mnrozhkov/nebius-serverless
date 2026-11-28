@@ -14,13 +14,13 @@ Serves `Qwen/Qwen3-0.6B` with vLLM's OpenAI-compatible server on one H100 endpoi
 ## Requirements
 
 - A Nebius profile that can create endpoints: see [Install and authenticate](https://mnrozhkov.github.io/nebius-serverless/quickstarts/install/).
-- H100 quota in the project's region.
+- Spot H100 quota in the project's region.
 
 ## Runtime and compute
 
 | | |
 | --- | --- |
-| Machine | `gpu="h100"`, on-demand |
+| Machine | `gpu="h100"`, spot (the default on a GPU). A preemption stops the endpoint; `start()` runs it again |
 | Port | `8000`, served at a managed `https://` URL |
 | Disk | `500Gi` |
 | Image | `vllm/vllm-openai:v0.19.1` |
