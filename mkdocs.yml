@@ -83,6 +83,10 @@ nav:
   - ⚡ Inference:
       - inference/index.md
       - Serve a model with vLLM: inference/vllm-endpoint.md
+  - 🤖 Agents:
+      - agents/index.md
+      - Image agent with an endpoint: agents/endpoints-image-agent.md
+      - Image agent with a task: agents/tasks-image-agent.md
   - 🔌 Integrations:
       - integrations/index.md
       - Prefect: integrations/prefect.md

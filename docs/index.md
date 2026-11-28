@@ -33,6 +33,12 @@ Unofficial Python client for Nebius Serverless AI Jobs and Endpoints. Describe a
 
     Serve a model behind an OpenAI-compatible API.
 
+-   :material-robot-outline: **[Agents](agents/index.md)**
+
+    ---
+
+    Agents that start and stop GPUs as tools, and clean up after themselves.
+
 -   :material-connection: **[Integrations](integrations/index.md)**
 
     ---
