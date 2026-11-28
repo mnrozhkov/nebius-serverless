@@ -1,5 +1,5 @@
 site_name: nebius-serverless
-site_description: Unofficial Python client for Nebius Serverless AI Jobs and Endpoints
+site_description: "Unofficial Python client for Nebius Serverless AI: jobs, endpoints, images and tasks"
 site_url: https://mnrozhkov.github.io/nebius-serverless/
 repo_url: https://github.com/mnrozhkov/nebius-serverless
 repo_name: mnrozhkov/nebius-serverless

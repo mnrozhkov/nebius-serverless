@@ -1,4 +1,5 @@
-"""Unofficial client for Nebius Serverless AI Jobs and Endpoints.
+"""Unofficial Python client for Nebius Serverless AI: jobs, endpoints,
+images and tasks.
 
 Not an official Nebius product, and Nebius does not support it. The
 official Python SDK is https://github.com/nebius/pysdk.

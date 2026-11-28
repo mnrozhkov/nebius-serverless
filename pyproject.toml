@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nebius-serverless"
 version = "0.2.0"
-description = "Unofficial Python client for Nebius Serverless AI Jobs and Endpoints"
+description = "Unofficial Python client for Nebius Serverless AI: jobs, endpoints, images and tasks"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"

@@ -5,7 +5,7 @@ hide:
 
 # nebius-serverless
 
-Unofficial Python client for Nebius Serverless AI Jobs and Endpoints. Describe a container workload in Python or YAML, create it on a Nebius GPU or CPU, and wait for it from a script, a notebook, or CI.
+Unofficial Python client for Nebius Serverless AI: jobs, endpoints, images and tasks. Describe a container workload in Python or YAML, create it on a Nebius GPU or CPU, and wait for it from a script, a notebook, or CI.
 
 [Get started](quickstarts/install.md){ .md-button .md-button--primary } &nbsp; [Browse examples →](examples/index.md) · [Reference →](reference/index.md)
 
