@@ -1,9 +1,9 @@
---8<-- "examples/batch/matrix-multiply/README.md"
+---
+redirect: examples/batch/
+search:
+  exclude: true
+---
 
-## Source
+# Run many jobs at once
 
-??? example "matrix_multiply.py"
-
-    ```python
-    --8<-- "examples/batch/matrix-multiply/matrix_multiply.py"
-    ```
+This page moved to [Examples: parallel matrix multiply](../examples/batch.md).

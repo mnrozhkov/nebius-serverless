@@ -1,7 +1,10 @@
+<!-- --8<-- [start:intro] -->
 # Batch: GPU matrix multiplication
 
 Runs three independent GPU jobs, one matrix size each (`1024`, `2048`, `4096`), then collects and checks one JSON report per job. It shows the batch pattern: submit every job first, then wait for each.
+<!-- --8<-- [end:intro] -->
 
+<!-- --8<-- [start:body] -->
 ## What this example does
 
 - [`matrix_multiply.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/batch/matrix-multiply/matrix_multiply.py) creates all three jobs and prints each id as soon as create is accepted. Then it waits for each job and reads its report from Object Storage.
@@ -12,7 +15,7 @@ Runs three independent GPU jobs, one matrix size each (`1024`, `2048`, `4096`), 
 ## Requirements
 
 - A Nebius profile that can create jobs in a region where `gpu="h100"` exists: see [Install and authenticate](https://mnrozhkov.github.io/nebius-serverless/quickstarts/install/).
-- Quota for up to three one-GPU H100 jobs at once.
+- Spot quota for up to three one-GPU H100 jobs at once.
 - A bucket the jobs can mount as `s3://<bucket>:/data:rw`. Set `BUCKET` in the script; it is the placeholder `my-bucket`. Change `ENDPOINT` when the bucket is not in `eu-north1`.
 - The AWS CLI (v2) with credentials that can read the report objects, and delete them when you clean up. No input files are uploaded, and the controller does not import PyTorch.
 
@@ -21,7 +24,7 @@ Runs three independent GPU jobs, one matrix size each (`1024`, `2048`, `4096`), 
 | | |
 | --- | --- |
 | Jobs | 3, one per size |
-| Machine | `gpu="h100"` each, on-demand |
+| Machine | `gpu="h100"` each, spot (the default on a GPU) |
 | Timeout | `1h` each, the remote deadline |
 | Local wait | `wait(timeout=5400)`: stops the local poll only, never cancels |
 | Image | `pytorch/pytorch@sha256:f894dae26e1ee8557c544f9cfdb9dc011b1552bf3c1e656b422f2e221d380e40` |
@@ -65,3 +68,4 @@ nebius ai job delete <id>
 aws s3 rm --recursive "s3://<bucket>/matrix-multiply/<uuid>/" \
   --endpoint-url https://storage.eu-north1.nebius.cloud
 ```
+<!-- --8<-- [end:body] -->

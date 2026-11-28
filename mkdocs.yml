@@ -1,5 +1,5 @@
 site_name: nebius-serverless
-site_description: Unofficial Python client for Nebius Serverless AI Jobs and Endpoints
+site_description: "Unofficial Python client for Nebius Serverless AI: jobs, endpoints, images and tasks"
 site_url: https://mnrozhkov.github.io/nebius-serverless/
 repo_url: https://github.com/mnrozhkov/nebius-serverless
 repo_name: mnrozhkov/nebius-serverless
@@ -8,13 +8,15 @@ copyright: >-
   Copyright 2026 Mikhail Rozhkov and Evgeny Zholkovskiy. Apache-2.0.
   Unofficial package: not an official Nebius product.
 
-# Page includes for pymdownx.snippets; not pages themselves.
+# Page includes for pymdownx.snippets, and the build's Python hooks: not
+# pages themselves.
 exclude_docs: |
   includes/
+  hooks/
 
 theme:
   name: material
-  custom_dir: overrides  # the "Unofficial package" announcement bar
+  custom_dir: overrides  # the status line on every page, and redirects
   icon:
     logo: material/rocket-launch-outline
     repo: fontawesome/brands/github
@@ -26,7 +28,7 @@ theme:
   palette:
     - media: "(prefers-color-scheme)"
       toggle:
-        icon: material/link
+        icon: material/brightness-auto
         name: Switch to light mode
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -44,7 +46,6 @@ theme:
         name: Switch to system preference
   features:
     - content.action.edit
-    - content.action.view
     - content.code.annotate
     - content.code.copy
     - content.code.select
@@ -66,42 +67,129 @@ theme:
 
 nav:
   - Home: index.md
-  - 🚀 Quickstarts:
+  - Get started:
       - quickstarts/index.md
       - Install and authenticate: quickstarts/install.md
+      - How it works: quickstarts/concepts.md
       - First job: quickstarts/first-job.md
       - First endpoint: quickstarts/first-endpoint.md
+      - First image: quickstarts/first-image.md
+      - First task: quickstarts/first-task.md
+      - First Prefect flow: quickstarts/first-flow.md
       - Notebooks: quickstarts/notebooks.md
-  - 🏋️ Training:
-      - training/index.md
-      - Fine-tune with Axolotl: training/axolotl-finetune.md
-      - Parallel fine-tuning sweep: training/axolotl-sweep.md
-  - ⚡ Inference:
-      - inference/index.md
-      - Serve a model with vLLM: inference/vllm-endpoint.md
-  - 📖 Guides:
+      - "What's new in 0.2.0": whats-new.md
+  # The catalog (examples/index.md) is the only examples index: the groups
+  # below are labels, and their old index URLs redirect to its sections.
+  - Examples:
+      - examples/index.md
+      - Training:
+          - Fine-tune with Axolotl: training/axolotl-finetune.md
+          - Axolotl sweep: training/axolotl-sweep.md
+      - Inference:
+          - Serve a model with vLLM: inference/vllm-endpoint.md
+      - Batch:
+          - Parallel matrix multiply: examples/batch.md
+      - Pipelines:
+          - MNIST task pipeline: training/task-pipeline.md
+      - Agents:
+          - Image agent with an endpoint: agents/endpoints-image-agent.md
+          - Image agent with a task: agents/tasks-image-agent.md
+  # Same three groups as guides/index.md.
+  - Guides:
       - guides/index.md
-      - Choose a machine and pricing: guides/machines.md
-      - Storage and files: guides/storage.md
-      - Secrets and private images: guides/secrets.md
-      - Reload, cancel, and retry safely: guides/reload-cancel.md
-      - Run many jobs at once: guides/many-jobs.md
-      - Progress, logs, and diagnostics: guides/progress.md
-      - Async and notebooks: guides/async.md
-      - Run in CI: guides/ci.md
-      - YAML and the CLI: guides/yaml-cli.md
-  - 📚 Reference:
+      - Compute and data:
+          - Choose a machine and pricing: guides/machines.md
+          - Storage and files: guides/storage.md
+          - Secrets and private images: guides/secrets.md
+      - Execution and recovery:
+          - Reload, cancel, and retry safely: guides/reload-cancel.md
+          - Progress, logs, and diagnostics: guides/progress.md
+          - Async and notebooks: guides/async.md
+      - Automation and configuration:
+          - Run in CI: guides/ci.md
+          - YAML and the CLI: guides/yaml-cli.md
+  - Integrations:
+      - integrations/index.md
+      - Prefect: integrations/prefect.md
+  - Reference:
       - reference/index.md
       - Jobs: reference/jobs.md
       - Endpoints: reference/endpoints.md
+      - Tasks: reference/tasks.md
+      - Images: reference/images.md
       - Session and auth: reference/session.md
       - CLI and API map: reference/cli-api-map.md
       - Errors: reference/errors.md
+
+# Pages that are reached by a link only, not from the sidebar.
+not_in_nav: |
+  /about.md
+  /guides/many-jobs.md
+  /training/index.md
+  /inference/index.md
+  /agents/index.md
 
 plugins:
   - search:
       # Also split on dots and camel case, so "create" finds JobSpec.create.
       separator: '[\s​\-_,:!=\[\]()"`/]+|\.(?!\d)|&[lg]t;|(?!\b)(?=[A-Z][a-z])'
+  # /llms.txt, /llms-full.txt, and a Markdown copy of each page next to
+  # its index.html, with the includes filled in: for agents, and for the
+  # "Copy page as Markdown" action. Sections follow the nav.
+  - llmstxt:
+      markdown_description: >-
+        Unofficial Python client for Nebius Serverless AI: jobs, endpoints,
+        images and tasks. Import it as `ns`.
+      full_output: llms-full.txt
+      autoclean: false  # docs/hooks/llmstxt_preprocess.py runs it
+      preprocess: docs/hooks/llmstxt_preprocess.py
+      # Every page, in nav order. docs/hooks/markdown_pages.py fails the
+      # build when a page is missing here.
+      sections:
+        Get started:
+          - index.md
+          - quickstarts/index.md
+          - quickstarts/install.md
+          - quickstarts/concepts.md
+          - quickstarts/first-job.md
+          - quickstarts/first-endpoint.md
+          - quickstarts/first-image.md
+          - quickstarts/first-task.md
+          - quickstarts/first-flow.md
+          - quickstarts/notebooks.md
+          - whats-new.md
+          - about.md
+        Examples:
+          - examples/index.md
+          - training/axolotl-finetune.md
+          - training/axolotl-sweep.md
+          - inference/vllm-endpoint.md
+          - examples/batch.md
+          - training/task-pipeline.md
+          - agents/endpoints-image-agent.md
+          - agents/tasks-image-agent.md
+        Guides:
+          - guides/index.md
+          - guides/machines.md
+          - guides/storage.md
+          - guides/secrets.md
+          - guides/reload-cancel.md
+          - guides/progress.md
+          - guides/async.md
+          - guides/ci.md
+          - guides/yaml-cli.md
+        Integrations:
+          - integrations/index.md
+          - integrations/prefect.md
+        Reference:
+          - reference/index.md
+          - reference/jobs.md
+          - reference/endpoints.md
+          - reference/tasks.md
+          - reference/images.md
+          - reference/session.md
+          - reference/cli-api-map.md
+          - reference/errors.md
   # CI only, as on the theme's own site: the deployed site serves Google
   # Fonts and other external assets itself (privacy), and has link-preview
   # cards (social, which needs Cairo). Local builds skip both.
@@ -111,6 +199,17 @@ plugins:
         - privacy
         - social:
             cards_layout: default/variant
+
+# The URL and version line in each Markdown copy, and the check that no
+# copy holds an unfilled include.
+hooks:
+  - docs/hooks/markdown_pages.py
+
+extra_css:
+  - stylesheets/extra.css
+
+extra_javascript:
+  - javascripts/copy-page.js
 
 extra:
   social:

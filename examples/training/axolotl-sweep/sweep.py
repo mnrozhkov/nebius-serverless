@@ -8,53 +8,39 @@ bucket and copy checkpoints into separate folders under
 
 import nebius_serverless as ns
 
+IMAGE = "docker.io/axolotlai/axolotl:main-20260309-py3.11-cu128-2.9.1"
+
+
+def train(config: str) -> list[str]:
+    """Train one config, then copy its output to the shared volume."""
+    return [
+        "bash",
+        "-lc",
+        f"axolotl train /workspace/data/configs/{config}.yaml"
+        f" && mkdir -p /workspace/data/output/{config}"
+        " && cp -r /workspace/output/."
+        f" /workspace/data/output/{config}",
+    ]
+
 
 def main() -> None:
     """Create both jobs, wait for each, and display the final records."""
-    specs = (
-        ns.JobSpec(
-            [
-                "bash",
-                "-lc",
-                "axolotl train /workspace/data/configs/qwen_0_5b.yaml"
-                " && mkdir -p /workspace/data/output/qwen_0_5b"
-                " && cp -r /workspace/output/."
-                " /workspace/data/output/qwen_0_5b",
-            ],
-            image=(
-                "docker.io/axolotlai/axolotl:"
-                "main-20260309-py3.11-cu128-2.9.1"
-            ),
-            gpu="h100",
-            pricing="spot",
-            disk="500Gi",
-            timeout="24h",
-            volumes=["s3://fine-tuning-axolotl:/workspace/data:rw"],
-            name="axolotl-qwen-0.5b",
-        ),
-        ns.JobSpec(
-            [
-                "bash",
-                "-lc",
-                "axolotl train /workspace/data/configs/qwen_1_5b.yaml"
-                " && mkdir -p /workspace/data/output/qwen_1_5b"
-                " && cp -r /workspace/output/."
-                " /workspace/data/output/qwen_1_5b",
-            ],
-            image=(
-                "docker.io/axolotlai/axolotl:"
-                "main-20260309-py3.11-cu128-2.9.1"
-            ),
-            gpu="h100",
-            pricing="spot",
-            disk="500Gi",
-            timeout="24h",
-            volumes=["s3://fine-tuning-axolotl:/workspace/data:rw"],
-            name="axolotl-qwen-1.5b",
-        ),
+    # The arguments both jobs share.
+    common = dict(
+        image=IMAGE,
+        gpu="h100",
+        pricing="spot",
+        disk="500Gi",
+        timeout="24h",
+        volumes=["s3://fine-tuning-axolotl:/workspace/data:rw"],
     )
-
-    jobs = [spec.create() for spec in specs]
+    jobs = [
+        ns.Job(command=train(config), name=name, **common).create()
+        for config, name in (
+            ("qwen_0_5b", "axolotl-qwen-0.5b"),
+            ("qwen_1_5b", "axolotl-qwen-1.5b"),
+        )
+    ]
     for job in jobs:
         job.wait()
         job.display()

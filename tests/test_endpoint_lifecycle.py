@@ -16,14 +16,16 @@ WHERE = {"region": "eu-north1", "project": "project-test-0001"}
 @pytest.fixture(autouse=True)
 def _clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
     clock = FakeClock()
-    monkeypatch.setattr("nebius_serverless.poll.monotonic", clock.monotonic)
-    monkeypatch.setattr("nebius_serverless.poll.sleep", clock.sleep)
+    monkeypatch.setattr(
+        "nebius_serverless.core.poll.monotonic", clock.monotonic
+    )
+    monkeypatch.setattr("nebius_serverless.core.poll.sleep", clock.sleep)
     return clock
 
 
 def _endpoint(fake: FakeEndpointTransport) -> ns.Endpoint:
     spec = ns.EndpointSpec(image="vllm/vllm-openai:v0.19.1", port=8000)
-    return spec.create(transport=fake, quiet=True, **WHERE)
+    return ns.Endpoint(spec).create(transport=fake, quiet=True, **WHERE)
 
 
 def test_stop_then_start_round_trip() -> None:
@@ -95,8 +97,8 @@ def test_deleting_ends_both_waits_as_data() -> None:
 
     jobs = FakeTransport()
     jobs.states = ["RUNNING", "DELETING"]
-    spec = ns.JobSpec(["true"], image="busybox:1.37", timeout="1h")
-    job = spec.create(transport=jobs, quiet=True, **WHERE)
+    spec = ns.JobSpec(command=["true"], image="busybox:1.37", timeout="1h")
+    job = ns.Job(spec).create(transport=jobs, quiet=True, **WHERE)
     assert job.wait(quiet=True)["status"]["state"] == "DELETING"
 
 

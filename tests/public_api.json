@@ -1,0 +1,595 @@
+{
+  "AccessError": {
+    "kind": "class",
+    "members": {}
+  },
+  "BuildFailed": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "message:POSITIONAL_OR_KEYWORD",
+        "state:KEYWORD_ONLY=None",
+        "kwargs:VAR_KEYWORD"
+      ]
+    }
+  },
+  "CapacityError": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "message:POSITIONAL_OR_KEYWORD",
+        "violations:KEYWORD_ONLY=()",
+        "kwargs:VAR_KEYWORD"
+      ]
+    }
+  },
+  "Endpoint": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_ONLY",
+        "spec:POSITIONAL_ONLY=None",
+        "fields:VAR_KEYWORD"
+      ],
+      "create": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "region:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "idempotency_key:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False",
+        "transport:KEYWORD_ONLY=None"
+      ],
+      "create_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "region:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "idempotency_key:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False",
+        "transport:KEYWORD_ONLY=None"
+      ],
+      "delete": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "delete_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "display": [
+        "self:POSITIONAL_OR_KEYWORD"
+      ],
+      "dry_run": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "server:KEYWORD_ONLY=False",
+        "region:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "transport:KEYWORD_ONLY=None"
+      ],
+      "get": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "get_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "id": "property",
+      "name": "property",
+      "record": "property",
+      "reveal_token": [
+        "self:POSITIONAL_OR_KEYWORD"
+      ],
+      "reveal_token_async": [
+        "self:POSITIONAL_OR_KEYWORD"
+      ],
+      "spec": "property",
+      "start": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "start_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "status": "property",
+      "stop": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "stop_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "to_cli": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "project:KEYWORD_ONLY=None"
+      ],
+      "token": "property",
+      "url": "property",
+      "urls": "property",
+      "wait": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "timeout:POSITIONAL_OR_KEYWORD=3600.0",
+        "until:KEYWORD_ONLY='ready'",
+        "probe:KEYWORD_ONLY=None",
+        "token:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "wait_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "timeout:POSITIONAL_OR_KEYWORD=3600.0",
+        "until:KEYWORD_ONLY='ready'",
+        "probe:KEYWORD_ONLY=None",
+        "token:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False"
+      ]
+    }
+  },
+  "EndpointSpec": {
+    "fields": [
+      "image",
+      "command=None",
+      "port=None",
+      "ports=None",
+      "gpu=None",
+      "cpu=None",
+      "platform=None",
+      "preset=None",
+      "pricing=None",
+      "auth='token'",
+      "token=None",
+      "token_secret=None",
+      "volumes=()",
+      "inject_files=()",
+      "env={}",
+      "secrets={}",
+      "name=None",
+      "disk=None",
+      "shm=None",
+      "working_dir=None",
+      "registry_secret=None",
+      "spot_policy=None",
+      "subnet_id=None",
+      "profile=None",
+      "project=None"
+    ],
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "image:KEYWORD_ONLY",
+        "command:KEYWORD_ONLY=None",
+        "port:KEYWORD_ONLY=None",
+        "ports:KEYWORD_ONLY=None",
+        "gpu:KEYWORD_ONLY=None",
+        "cpu:KEYWORD_ONLY=None",
+        "platform:KEYWORD_ONLY=None",
+        "preset:KEYWORD_ONLY=None",
+        "pricing:KEYWORD_ONLY=None",
+        "auth:KEYWORD_ONLY='token'",
+        "token:KEYWORD_ONLY=None",
+        "token_secret:KEYWORD_ONLY=None",
+        "volumes:KEYWORD_ONLY=None",
+        "inject_files:KEYWORD_ONLY=None",
+        "env:KEYWORD_ONLY=None",
+        "secrets:KEYWORD_ONLY=None",
+        "name:KEYWORD_ONLY=None",
+        "disk:KEYWORD_ONLY=None",
+        "shm:KEYWORD_ONLY=None",
+        "working_dir:KEYWORD_ONLY=None",
+        "registry_secret:KEYWORD_ONLY=None",
+        "spot_policy:KEYWORD_ONLY=None",
+        "subnet_id:KEYWORD_ONLY=None",
+        "profile:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None"
+      ],
+      "clone": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "changes:VAR_KEYWORD"
+      ],
+      "from_yaml": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "path:POSITIONAL_OR_KEYWORD"
+      ],
+      "model_validate": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "obj:POSITIONAL_OR_KEYWORD",
+        "args:VAR_POSITIONAL",
+        "kwargs:VAR_KEYWORD"
+      ],
+      "model_validate_json": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "json_data:POSITIONAL_OR_KEYWORD",
+        "args:VAR_POSITIONAL",
+        "kwargs:VAR_KEYWORD"
+      ],
+      "to_dict": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "redact:KEYWORD_ONLY=True"
+      ],
+      "to_yaml": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "redact:KEYWORD_ONLY=True"
+      ]
+    }
+  },
+  "Error": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "message:POSITIONAL_OR_KEYWORD",
+        "operation:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "key:KEYWORD_ONLY=None",
+        "resource_id:KEYWORD_ONLY=None",
+        "recovery:KEYWORD_ONLY=None",
+        "diff:KEYWORD_ONLY=()",
+        "request_id:KEYWORD_ONLY=None",
+        "trace_id:KEYWORD_ONLY=None",
+        "status_code:KEYWORD_ONLY=None"
+      ]
+    }
+  },
+  "Image": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "dockerfile:POSITIONAL_OR_KEYWORD=None",
+        "dockerfile_string:KEYWORD_ONLY=None"
+      ],
+      "build": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "dry_run:POSITIONAL_OR_KEYWORD=False",
+        "timeout:KEYWORD_ONLY='1h'",
+        "disk:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False",
+        "transport:KEYWORD_ONLY=None"
+      ],
+      "build_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "dry_run:POSITIONAL_OR_KEYWORD=False",
+        "timeout:KEYWORD_ONLY='1h'",
+        "disk:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False",
+        "transport:KEYWORD_ONLY=None"
+      ],
+      "tag": "property"
+    }
+  },
+  "Job": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_ONLY",
+        "spec:POSITIONAL_ONLY=None",
+        "fields:VAR_KEYWORD"
+      ],
+      "attempts": "property",
+      "cancel": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "cancel_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "create": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "region:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "idempotency_key:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False",
+        "transport:KEYWORD_ONLY=None"
+      ],
+      "create_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "region:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "idempotency_key:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False",
+        "transport:KEYWORD_ONLY=None"
+      ],
+      "display": [
+        "self:POSITIONAL_OR_KEYWORD"
+      ],
+      "dry_run": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "server:KEYWORD_ONLY=False",
+        "region:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "transport:KEYWORD_ONLY=None"
+      ],
+      "get": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "get_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "id": "property",
+      "name": "property",
+      "preemptions": "property",
+      "record": "property",
+      "spec": "property",
+      "status": "property",
+      "to_cli": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "project:KEYWORD_ONLY=None"
+      ],
+      "wait": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "timeout:POSITIONAL_OR_KEYWORD=None",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "wait_async": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "timeout:POSITIONAL_OR_KEYWORD=None",
+        "quiet:KEYWORD_ONLY=False"
+      ]
+    }
+  },
+  "JobSpec": {
+    "fields": [
+      "command",
+      "image",
+      "gpu=None",
+      "cpu=None",
+      "platform=None",
+      "preset=None",
+      "timeout",
+      "pricing=None",
+      "restart_attempts=0",
+      "preemption_retries=None",
+      "volumes=()",
+      "inject_files=()",
+      "env={}",
+      "secrets={}",
+      "name=None",
+      "disk=None",
+      "shm=None",
+      "working_dir=None",
+      "registry_secret=None",
+      "spot_policy=None",
+      "subnet_id=None",
+      "profile=None",
+      "project=None"
+    ],
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "command:KEYWORD_ONLY",
+        "image:KEYWORD_ONLY",
+        "timeout:KEYWORD_ONLY",
+        "gpu:KEYWORD_ONLY=None",
+        "cpu:KEYWORD_ONLY=None",
+        "platform:KEYWORD_ONLY=None",
+        "preset:KEYWORD_ONLY=None",
+        "pricing:KEYWORD_ONLY=None",
+        "restart_attempts:KEYWORD_ONLY=0",
+        "preemption_retries:KEYWORD_ONLY=None",
+        "volumes:KEYWORD_ONLY=None",
+        "inject_files:KEYWORD_ONLY=None",
+        "env:KEYWORD_ONLY=None",
+        "secrets:KEYWORD_ONLY=None",
+        "name:KEYWORD_ONLY=None",
+        "disk:KEYWORD_ONLY=None",
+        "shm:KEYWORD_ONLY=None",
+        "working_dir:KEYWORD_ONLY=None",
+        "registry_secret:KEYWORD_ONLY=None",
+        "spot_policy:KEYWORD_ONLY=None",
+        "subnet_id:KEYWORD_ONLY=None",
+        "profile:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None"
+      ],
+      "clone": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "changes:VAR_KEYWORD"
+      ],
+      "from_yaml": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "path:POSITIONAL_OR_KEYWORD"
+      ],
+      "model_validate": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "obj:POSITIONAL_OR_KEYWORD",
+        "args:VAR_POSITIONAL",
+        "kwargs:VAR_KEYWORD"
+      ],
+      "model_validate_json": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "json_data:POSITIONAL_OR_KEYWORD",
+        "args:VAR_POSITIONAL",
+        "kwargs:VAR_KEYWORD"
+      ],
+      "to_dict": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "redact:KEYWORD_ONLY=True"
+      ],
+      "to_yaml": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "redact:KEYWORD_ONLY=True"
+      ]
+    }
+  },
+  "KeyConflict": {
+    "kind": "class",
+    "members": {}
+  },
+  "SubmissionUncertain": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "message:POSITIONAL_OR_KEYWORD",
+        "idempotency_key:KEYWORD_ONLY=None",
+        "kwargs:VAR_KEYWORD"
+      ]
+    }
+  },
+  "Task": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "function:POSITIONAL_OR_KEYWORD=None",
+        "command:KEYWORD_ONLY=None",
+        "inputs:KEYWORD_ONLY=None",
+        "image:KEYWORD_ONLY",
+        "local_libs:KEYWORD_ONLY=()",
+        "name:KEYWORD_ONLY=None",
+        "bucket:KEYWORD_ONLY=None",
+        "key:KEYWORD_ONLY=None",
+        "job_options:VAR_KEYWORD"
+      ],
+      "clone": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "changes:VAR_KEYWORD"
+      ],
+      "dry_run": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "args:VAR_POSITIONAL",
+        "server:KEYWORD_ONLY=False",
+        "kwargs:VAR_KEYWORD"
+      ],
+      "submit": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "args:VAR_POSITIONAL",
+        "kwargs:VAR_KEYWORD"
+      ]
+    }
+  },
+  "TaskFailed": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "message:POSITIONAL_OR_KEYWORD",
+        "state:KEYWORD_ONLY=None",
+        "remote_traceback:KEYWORD_ONLY=None",
+        "exit_code:KEYWORD_ONLY=None",
+        "outputs:KEYWORD_ONLY=None",
+        "kwargs:VAR_KEYWORD"
+      ]
+    }
+  },
+  "TransportError": {
+    "kind": "class",
+    "members": {}
+  },
+  "UnsupportedFeature": {
+    "kind": "class",
+    "members": {}
+  },
+  "ValidationError": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "message:POSITIONAL_OR_KEYWORD",
+        "details:KEYWORD_ONLY=()",
+        "kwargs:VAR_KEYWORD"
+      ]
+    }
+  },
+  "WaitTimeout": {
+    "kind": "class",
+    "members": {}
+  },
+  "close": {
+    "kind": "function",
+    "parameters": []
+  },
+  "configure": {
+    "kind": "function",
+    "parameters": [
+      "sdk:KEYWORD_ONLY=None",
+      "credentials_file:KEYWORD_ONLY=None",
+      "profile:KEYWORD_ONLY=None",
+      "project:KEYWORD_ONLY=None",
+      "region:KEYWORD_ONLY=None",
+      "bucket:KEYWORD_ONLY=None",
+      "prefix:KEYWORD_ONLY=None"
+    ]
+  },
+  "configure_logging": {
+    "kind": "function",
+    "parameters": [
+      "level:KEYWORD_ONLY='INFO'"
+    ]
+  },
+  "diagnostics": {
+    "kind": "function",
+    "parameters": []
+  },
+  "endpoints": {
+    "kind": "lookup",
+    "members": {
+      "get": [
+        "endpoint_id:POSITIONAL_OR_KEYWORD",
+        "profile:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "transport:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "get_async": [
+        "endpoint_id:POSITIONAL_OR_KEYWORD",
+        "profile:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "transport:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False"
+      ]
+    }
+  },
+  "jobs": {
+    "kind": "lookup",
+    "members": {
+      "get": [
+        "job_id:POSITIONAL_OR_KEYWORD",
+        "profile:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "transport:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False"
+      ],
+      "get_async": [
+        "job_id:POSITIONAL_OR_KEYWORD",
+        "profile:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None",
+        "transport:KEYWORD_ONLY=None",
+        "quiet:KEYWORD_ONLY=False"
+      ]
+    }
+  },
+  "tasks": {
+    "kind": "lookup",
+    "members": {
+      "get": [
+        "run_id:POSITIONAL_OR_KEYWORD",
+        "bucket:KEYWORD_ONLY=None",
+        "profile:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None"
+      ]
+    }
+  },
+  "whoami": {
+    "kind": "function",
+    "parameters": [
+      "profile:KEYWORD_ONLY=None",
+      "project:KEYWORD_ONLY=None",
+      "quiet:KEYWORD_ONLY=False"
+    ]
+  },
+  "whoami_async": {
+    "kind": "function",
+    "parameters": [
+      "profile:KEYWORD_ONLY=None",
+      "project:KEYWORD_ONLY=None",
+      "quiet:KEYWORD_ONLY=False"
+    ]
+  }
+}

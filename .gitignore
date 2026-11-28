@@ -11,3 +11,5 @@ dist/
 .DS_Store
 site/
 .cache/
+# Local secrets, such as an example's .env copied from .env.example
+.env

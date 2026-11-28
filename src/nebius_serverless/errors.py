@@ -5,7 +5,7 @@ category, not a backend reason code. ``request_id`` is set only when
 the Nebius exception already exposes one.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 _DEFAULT_RECOVERY = (
     "If you have a job id, reload it with jobs.get. "
@@ -83,9 +83,24 @@ class Error(Exception):
 
 
 class ValidationError(Error):
-    """The call was rejected before Nebius was contacted."""
+    """The call was rejected before Nebius was contacted.
+
+    ``details`` lists each problem for tools, as dicts with ``loc``
+    (the field path), ``msg`` and ``type``. It never holds the values
+    that were passed.
+    """
 
     code = "validation"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: Iterable[Mapping[str, object]] = (),
+        **kwargs: object,
+    ) -> None:
+        super().__init__(message, **kwargs)  # type: ignore[arg-type]
+        self.details = [dict(item) for item in details]
 
 
 class UnsupportedFeature(ValidationError):
@@ -150,7 +165,12 @@ class SubmissionUncertain(Error):
 
 
 class KeyConflict(Error):
-    """The API reports an existing resource and its id is known."""
+    """The API reports an existing resource and its id is known.
+
+    Also raised by a task with a caller key whose run was made by a
+    different call: ``resource_id`` is the run id, ``key`` the caller
+    key, and ``diff`` what differs.
+    """
 
     code = "key_conflict"
     _recovery = _CONFLICT_RECOVERY
@@ -164,6 +184,54 @@ class WaitTimeout(Error):
 
     code = "wait_timeout"
     _recovery = _WAIT_RECOVERY
+
+
+class BuildFailed(Error):
+    """An image build job ended in a state other than ``COMPLETED``.
+
+    ``resource_id`` is the build job id and ``state`` its final state.
+    """
+
+    code = "build_failed"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        state: str | None = None,
+        **kwargs: object,
+    ) -> None:
+        super().__init__(message, **kwargs)  # type: ignore[arg-type]
+        self.state = state
+
+
+class TaskFailed(Error):
+    """A task's job, function or script failed.
+
+    ``resource_id`` is the job id and ``state`` its final state.
+    ``remote_traceback`` is the traceback from the job when a function
+    raised. For a shell task, ``exit_code`` is the script's exit code
+    and ``outputs`` holds what it had set in ``outputs`` before it
+    stopped.
+    """
+
+    code = "task_failed"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        state: str | None = None,
+        remote_traceback: str | None = None,
+        exit_code: int | None = None,
+        outputs: dict[str, str] | None = None,
+        **kwargs: object,
+    ) -> None:
+        super().__init__(message, **kwargs)  # type: ignore[arg-type]
+        self.state = state
+        self.remote_traceback = remote_traceback
+        self.exit_code = exit_code
+        self.outputs = dict(outputs or {})
 
 
 def recovery_for(code: str, noun: str) -> str | None:

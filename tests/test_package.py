@@ -4,8 +4,8 @@ import nebius_serverless as ns
 
 
 def test_version_and_section_10_errors() -> None:
-    assert ns.__version__ == "0.1.0"
-    from nebius_serverless.sdk_transport import _USER_AGENT
+    assert ns.__version__ == "0.2.0"
+    from nebius_serverless.core.sdk_transport import _USER_AGENT
 
     assert _USER_AGENT == f"nebius-serverless/{ns.__version__}"
     assert ns.diagnostics()["version"] == ns.__version__
@@ -13,9 +13,11 @@ def test_version_and_section_10_errors() -> None:
     assert issubclass(ns.ValidationError, ns.Error)
     for name in (
         "AccessError",
+        "BuildFailed",
         "CapacityError",
         "KeyConflict",
         "SubmissionUncertain",
+        "TaskFailed",
         "TransportError",
         "WaitTimeout",
     ):
@@ -25,14 +27,18 @@ def test_version_and_section_10_errors() -> None:
 def test_public_surface() -> None:
     assert ns.__all__ == [
         "AccessError",
+        "BuildFailed",
         "CapacityError",
         "Endpoint",
         "EndpointSpec",
         "Error",
+        "Image",
         "Job",
         "JobSpec",
         "KeyConflict",
         "SubmissionUncertain",
+        "Task",
+        "TaskFailed",
         "TransportError",
         "UnsupportedFeature",
         "ValidationError",
@@ -43,6 +49,7 @@ def test_public_surface() -> None:
         "diagnostics",
         "endpoints",
         "jobs",
+        "tasks",
         "whoami",
         "whoami_async",
     ]

@@ -6,7 +6,7 @@ import pytest
 from fakes import FakeTransport
 
 import nebius_serverless as ns
-from nebius_serverless.sdk_transport import (
+from nebius_serverless.core.sdk_transport import (
     _result_when_id_known,
     build_create_request,
 )
@@ -23,8 +23,8 @@ def _job(**kwargs: object) -> ns.JobSpec:
         "env": {"TOKEN": SECRET},
     }
     fields.update(kwargs)
-    command = fields.pop("command", ["nvidia-smi"])
-    return ns.JobSpec(command, **fields)  # type: ignore[arg-type]
+    fields.setdefault("command", ["nvidia-smi"])
+    return ns.JobSpec(**fields)  # type: ignore[arg-type]
 
 
 def _spec(body: dict[str, object]) -> dict[str, object]:
@@ -35,8 +35,8 @@ def _spec(body: dict[str, object]) -> dict[str, object]:
 
 def test_nvidia_smi_body_and_a_second_create() -> None:
     fake = FakeTransport()
-    job = _job(name="my-job", command=["bash", "-c", "echo hello world"])
-    run = job.create(
+    recipe = _job(name="my-job", command=["bash", "-c", "echo hello world"])
+    run = ns.Job(recipe).create(
         region="eu-north1",
         project="project-1",
         transport=fake,
@@ -55,11 +55,12 @@ def test_nvidia_smi_body_and_a_second_create() -> None:
     assert spec["timeout_seconds"] == 3600
     assert spec["disk"] == "250Gi"
     assert spec["shm_size_bytes"] == 16 * 1024**3
-    assert "preemptible" not in spec
-    assert "follows_spot_price" not in spec
+    # Spot is the default on a GPU machine.
+    assert spec["preemptible"] is True
+    assert spec["follows_spot_price"] is True
     metadata = fake.bodies[0]["metadata"]
     assert metadata == {"parent_id": "project-1", "name": "my-job"}
-    second = job.create(
+    second = ns.Job(recipe).create(
         region="eu-north1",
         project="project-1",
         transport=fake,
@@ -71,9 +72,10 @@ def test_nvidia_smi_body_and_a_second_create() -> None:
 
 def test_spot_flags_and_dry_run_skips_create() -> None:
     fake = FakeTransport()
-    job = _job(pricing="spot", disk="500Gi", volumes=["data:/work:ro"])
-    described = job.create(
-        dry_run=True,
+    job = ns.Job(
+        _job(pricing="spot", disk="500Gi", volumes=["data:/work:ro"])
+    )
+    described = job.dry_run(
         region="eu-north1",
         project="project-1",
         transport=fake,
@@ -106,8 +108,7 @@ def test_inject_files_read_on_create(tmp_path: Path) -> None:
     local.write_text("base_model: demo\n", encoding="utf-8")
     inject = f"{local}:/workspace/config.yaml"
     fake = FakeTransport()
-    described = _job(inject_files=[inject]).create(
-        dry_run=True,
+    described = ns.Job(_job(inject_files=[inject])).dry_run(
         region="eu-north1",
         project="project-1",
         transport=fake,
@@ -116,7 +117,7 @@ def test_inject_files_read_on_create(tmp_path: Path) -> None:
     assert described["inject_files"] == [inject]
     assert fake.bodies == []
 
-    _job(inject_files=[inject], env={}).create(
+    ns.Job(_job(inject_files=[inject], env={})).create(
         region="eu-north1",
         project="project-1",
         transport=fake,
@@ -136,8 +137,9 @@ def test_inject_files_read_on_create(tmp_path: Path) -> None:
 
     too_big = tmp_path / "big.bin"
     too_big.write_bytes(b"x" * (64 * 1024 + 1))
+    big = _job(inject_files=[f"{too_big}:/workspace/big.bin"], env={})
     with pytest.raises(ns.ValidationError, match="64 KiB"):
-        _job(inject_files=[f"{too_big}:/workspace/big.bin"], env={}).create(
+        ns.Job(big).create(
             region="eu-north1",
             project="project-1",
             transport=fake,
@@ -149,9 +151,9 @@ def test_a_lost_id_is_resent_with_one_key_a_definite_failure_is_not() -> (
 ):
     lost = FakeTransport()
     lost.drop_id = True
-    job = _job()
+    spec = _job()
     with pytest.raises(ns.SubmissionUncertain) as uncertain:
-        job.create(
+        ns.Job(spec).create(
             region="eu-north1",
             project="project-1",
             transport=lost,
@@ -163,7 +165,7 @@ def test_a_lost_id_is_resent_with_one_key_a_definite_failure_is_not() -> (
     failed = FakeTransport()
     failed.failure = "transport"
     with pytest.raises(ns.TransportError) as caught:
-        job.create(
+        ns.Job(spec).create(
             region="eu-north1",
             project="project-1",
             transport=failed,
@@ -191,7 +193,7 @@ def test_create_errors_hide_env_values(
     fake.failure = failure
     fake.conflict_id = conflict_id
     with pytest.raises(error) as caught:
-        _job().create(
+        ns.Job(_job()).create(
             region="eu-north1",
             project="project-1",
             transport=fake,
@@ -210,9 +212,8 @@ def test_explicit_location_skips_the_profile(
     def boom(profile: str | None = None, **kwargs: object) -> tuple[str, str]:
         raise AssertionError(profile)
 
-    monkeypatch.setattr("nebius_serverless.profile.load_profile", boom)
-    described = _job().create(
-        dry_run=True,
+    monkeypatch.setattr("nebius_serverless.core.profile.load_profile", boom)
+    described = ns.Job(_job()).dry_run(
         region="eu-north1",
         project="project-1",
     )
@@ -229,10 +230,10 @@ def test_missing_profile_fails_before_create(
     ) -> tuple[str, str]:
         raise ns.ValidationError("missing", operation="create")
 
-    monkeypatch.setattr("nebius_serverless.profile.load_profile", missing)
+    monkeypatch.setattr("nebius_serverless.core.profile.load_profile", missing)
     fake = FakeTransport()
     with pytest.raises(ns.ValidationError):
-        _job().create(transport=fake)
+        ns.Job(_job()).create(transport=fake)
     assert fake.bodies == []
 
 
@@ -251,7 +252,7 @@ def test_profile_file_supplies_project_and_region(tmp_path: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
-    from nebius_serverless.profile import load_profile
+    from nebius_serverless.core.profile import load_profile
 
     assert load_profile(config_file=path) == ("project-123", "eu-north1")
     empty = tmp_path / "empty.yaml"
@@ -307,13 +308,13 @@ def test_project_region_fills_a_global_profile(
         assert project_id == "project-123"
         return "eu-north1"
 
-    monkeypatch.setattr("nebius_serverless.session.has_cli_config", _yes)
-    monkeypatch.setattr("nebius_serverless.profile.load_profile", load)
+    monkeypatch.setattr("nebius_serverless.core.session.has_cli_config", _yes)
+    monkeypatch.setattr("nebius_serverless.core.profile.load_profile", load)
     monkeypatch.setattr(
-        "nebius_serverless.sdk_transport.project_region",
+        "nebius_serverless.core.sdk_transport.project_region",
         region,
     )
-    described = _job().create(dry_run=True)
+    described = ns.Job(_job()).dry_run()
     assert isinstance(described, dict)
     assert described["region"] == "eu-north1"
     assert described["project"] == "project-123"
@@ -332,23 +333,23 @@ def test_explicit_region_skips_the_project_lookup(
     def region(profile: str | None, project_id: str) -> str:
         raise AssertionError(project_id)
 
-    monkeypatch.setattr("nebius_serverless.session.has_cli_config", _yes)
-    monkeypatch.setattr("nebius_serverless.profile.load_profile", load)
+    monkeypatch.setattr("nebius_serverless.core.session.has_cli_config", _yes)
+    monkeypatch.setattr("nebius_serverless.core.profile.load_profile", load)
     monkeypatch.setattr(
-        "nebius_serverless.sdk_transport.project_region",
+        "nebius_serverless.core.sdk_transport.project_region",
         region,
     )
-    described = _job().create(dry_run=True, region="eu-north1")
+    described = ns.Job(_job()).dry_run(region="eu-north1")
     assert isinstance(described, dict)
     assert described["region"] == "eu-north1"
 
 
 def test_sdk_request_omits_on_demand_flags() -> None:
-    from nebius_serverless.recipe import request_body
-    from nebius_serverless.sdk_transport import (
+    from nebius_serverless.core.sdk_transport import (
         build_create_request,
         classify_code,
     )
+    from nebius_serverless.jobs.request import request_body
 
     body = request_body(
         command=["nvidia-smi"],
@@ -458,7 +459,7 @@ def test_create_polls_until_the_id_and_stops_before_completion(
 ) -> None:
     slept: list[float] = []
     monkeypatch.setattr(
-        "nebius_serverless.sdk_transport.time.sleep",
+        "nebius_serverless.core.sdk_transport.time.sleep",
         slept.append,
     )
     operation = _Operation("")

@@ -30,14 +30,8 @@ def _load(path: Path) -> ModuleType:
     return module
 
 
-def _describe(job: ns.JobSpec) -> dict[str, object]:
-    described = job.create(
-        dry_run=True,
-        region=REGION,
-        project=PROJECT,
-    )
-    assert isinstance(described, dict)
-    return described
+def _describe(spec: ns.JobSpec) -> dict[str, object]:
+    return ns.Job(spec).dry_run(region=REGION, project=PROJECT)
 
 
 def _without_name(request: dict[str, object]) -> dict[str, object]:
@@ -54,12 +48,57 @@ def test_readme_points_at_the_contract() -> None:
     assert "job.get()" in text
     assert "job.wait()" in text
     assert "job.cancel()" in text
-    assert "ns.JobSpec(" in text
+    assert "ns.Job(\n    command=" in text  # Job-first (spec 06)
+    assert "ns.JobSpec(" not in text
     assert "ns.jobs.get" in text
     assert "examples/quickstarts/job_quickstart.py" in text
     lowered = text.lower()
     assert "local backend" not in lowered
     assert "live nebius run" not in lowered
+
+
+def _task_parts(tree: ast.Module) -> tuple[str, dict[str, object]]:
+    """The ``count_words`` function and the options of its ``ns.Task``."""
+    constants = {
+        target.id: ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "count_words"
+    )
+    call = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "ns.Task"
+        and [ast.unparse(arg) for arg in node.args] == ["count_words"]
+    )
+    options = {
+        str(keyword.arg): (
+            constants[keyword.value.id]
+            if isinstance(keyword.value, ast.Name)
+            else ast.literal_eval(keyword.value)
+        )
+        for keyword in call.keywords
+    }
+    return ast.dump(function), options
+
+
+def test_the_readme_task_is_the_task_quickstart() -> None:
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = text.split("<!-- --8<-- [start:task] -->", 1)[1]
+    code = section.split("```python\n", 1)[1].split("```", 1)[0]
+    compile(code, "README.md", "exec")
+    quickstart = EXAMPLES / "quickstarts" / "task_quickstart.py"
+    assert _task_parts(ast.parse(code)) == _task_parts(
+        ast.parse(quickstart.read_text(encoding="utf-8"))
+    )
 
 
 def test_examples_pass_gpu_aliases() -> None:
@@ -75,7 +114,7 @@ def test_examples_pass_gpu_aliases() -> None:
 
 def test_nvidia_smi_matches_the_readme_and_the_yaml() -> None:
     job = ns.JobSpec(
-        ["nvidia-smi"],
+        command=["nvidia-smi"],
         image=CUDA,
         gpu="h100",
         timeout="1h",
@@ -92,14 +131,14 @@ def test_nvidia_smi_matches_the_readme_and_the_yaml() -> None:
     assert python_request["gpu"] == "h100"
     assert "platform" not in python_request
     assert python_request["timeout"] == 3600
-    assert python_request["pricing"] == "on-demand"
+    assert python_request["pricing"] == "spot"  # the GPU default
     assert python_request["disk"] == "250Gi"
     assert python_request["shm"] == "16Gi"
 
 
 def test_axolotl_recipe() -> None:
     job = ns.JobSpec(
-        ["bash", "-lc", "axolotl train /workspace/data/config.yaml"],
+        command=["bash", "-lc", "axolotl train /workspace/data/config.yaml"],
         image=AXOLOTL,
         gpu="h100",
         pricing="spot",
@@ -155,7 +194,7 @@ def test_parallel_jobs_axolotl_sweep_recipe(
 
     jobs = (
         ns.JobSpec(
-            [
+            command=[
                 "bash",
                 "-lc",
                 f"axolotl train {config}"
@@ -208,13 +247,13 @@ def test_parallel_jobs_axolotl_sweep_recipe(
             events.append(("display", self._name))
             print(f"{self.id}  {self._name}\n  {self.status}")
 
-    def create(
-        self: ns.JobSpec, *_args: object, **_kwargs: object
-    ) -> _SweepRun:
-        events.append(("create", self.name))
-        return _SweepRun(f"run-{self.name}", self.name)
+    def create(self: ns.Job, *_args: object, **_kwargs: object) -> _SweepRun:
+        name = self.spec.name
+        assert name is not None
+        events.append(("create", name))
+        return _SweepRun(f"run-{name}", name)
 
-    monkeypatch.setattr(module.ns.JobSpec, "create", create)
+    monkeypatch.setattr(module.ns.Job, "create", create)
     module.main()
     out = capsys.readouterr().out
     assert [kind for kind, _name in events] == [
@@ -238,7 +277,7 @@ def test_axolotl_finetuning_recipe() -> None:
     assert "output_dir: /workspace/output" in config_text
 
     job = ns.JobSpec(
-        [
+        command=[
             "bash",
             "-lc",
             "RUN_ID=run-$(date +%Y%m%d-%H%M%S)"
@@ -337,10 +376,11 @@ def _install(
     failed = fail_create or set()
     waiting = raise_wait or set()
 
-    def create(self: ns.JobSpec, *_args: object, **_kwargs: object) -> _Run:
-        size = int(self.command[-1])
+    def create(self: ns.Job, *_args: object, **_kwargs: object) -> _Run:
+        spec = self.spec
+        size = int(spec.command[-1])
         events.append(("create", size))
-        jobs.append(self)
+        jobs.append(spec)
         if size in failed:
             raise RuntimeError("quota")
         status = "COMPLETED" if status_of is None else status_of(size)
@@ -373,7 +413,7 @@ def _install(
             stderr="",
         )
 
-    monkeypatch.setattr(module.ns.JobSpec, "create", create)
+    monkeypatch.setattr(module.ns.Job, "create", create)
     monkeypatch.setattr(module.subprocess, "run", aws)
     if clock is not None:
         monkeypatch.setattr(module.time, "monotonic", clock.monotonic)
@@ -391,12 +431,12 @@ def test_matrix_import_is_idle(monkeypatch: pytest.MonkeyPatch) -> None:
     def run(*_args: object, **_kwargs: object) -> None:
         calls.append("run")
 
-    def create(self: ns.JobSpec, *_args: object, **_kwargs: object) -> None:
+    def create(self: ns.Job, *_args: object, **_kwargs: object) -> None:
         calls.append("create")
         raise AssertionError("create during import")
 
     monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(ns.JobSpec, "create", create)
+    monkeypatch.setattr(ns.Job, "create", create)
     module = _matrix()
     assert calls == []
     assert "torch" not in sys.modules
@@ -535,8 +575,8 @@ def test_matrix_jobs_are_submitted_before_any_wait(
         )
         assert job.image == module.IMAGE
         assert job.gpu == "h100"
-        assert job.timeout_seconds == 3600
-        assert job.pricing == "on-demand"
+        assert job.timeout == 3600
+        assert job.pricing is None  # spot: the GPU default
         assert job.volumes == (volume,)
         wait = next(
             event

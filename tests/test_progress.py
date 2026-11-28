@@ -17,9 +17,9 @@ import pytest
 from fakes import FakeClock, FakeTransport
 
 import nebius_serverless as ns
+from nebius_serverless.core.transport import CreateResult, finish_create
 from nebius_serverless.errors import exposed_request_id
-from nebius_serverless.output import _coordinator
-from nebius_serverless.transport import CreateResult, finish_create
+from nebius_serverless.ui.output import _coordinator
 
 SECRET = "super-secret-value"
 MARKER = "payload-marker"
@@ -73,8 +73,8 @@ def _job(**kwargs: object) -> ns.JobSpec:
         "env": {"TOKEN": SECRET},
     }
     fields.update(kwargs)
-    command = fields.pop("command", ["nvidia-smi"])
-    return ns.JobSpec(command, **fields)  # type: ignore[arg-type]
+    fields.setdefault("command", ["nvidia-smi"])
+    return ns.JobSpec(**fields)  # type: ignore[arg-type]
 
 
 def _create(
@@ -83,7 +83,7 @@ def _create(
     quiet: bool = False,
     **kwargs: object,
 ) -> ns.Job:
-    created = _job(**kwargs).create(
+    created = ns.Job(_job(**kwargs)).create(
         region="eu-north1",
         project="project-1",
         transport=fake,
@@ -112,8 +112,10 @@ def _named(job_id: str, states: list[str]) -> FakeTransport:
 
 
 def _clock(monkeypatch: pytest.MonkeyPatch, clock: FakeClock) -> None:
-    monkeypatch.setattr("nebius_serverless.poll.monotonic", clock.monotonic)
-    monkeypatch.setattr("nebius_serverless.poll.sleep", clock.sleep)
+    monkeypatch.setattr(
+        "nebius_serverless.core.poll.monotonic", clock.monotonic
+    )
+    monkeypatch.setattr("nebius_serverless.core.poll.sleep", clock.sleep)
 
 
 def _terminal(monkeypatch: pytest.MonkeyPatch, stream: io.StringIO) -> None:
@@ -172,8 +174,7 @@ def test_dry_run_stays_silent(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(rich_console, "Console", capture)
-    described = _job().create(
-        dry_run=True,
+    described = ns.Job(_job()).dry_run(
         region="eu-north1",
         project="project-1",
     )
@@ -250,10 +251,10 @@ def test_quiet_on_each_async_call(
 ) -> None:
     fake = FakeTransport()
     fake.states = ["COMPLETED"]
-    job = _job()
+    spec = _job()
 
     async def follow() -> None:
-        created = await job.create_async(
+        created = await ns.Job(spec).create_async(
             region="eu-north1",
             project="project-1",
             transport=fake,
@@ -274,7 +275,7 @@ def test_quiet_on_each_async_call(
     assert capsys.readouterr().err == ""
 
     async def loud() -> None:
-        await job.create_async(
+        await ns.Job(spec).create_async(
             region="eu-north1",
             project="project-1",
             transport=fake,
@@ -559,7 +560,7 @@ def test_cancelling_wait_async_prints_nothing_more(
 ) -> None:
     stream = _TTY()
     _terminal(monkeypatch, stream)
-    monkeypatch.setattr("nebius_serverless.poll.monotonic", lambda: 1.0)
+    monkeypatch.setattr("nebius_serverless.core.poll.monotonic", lambda: 1.0)
     started = threading.Event()
     release = threading.Event()
     calls = {"n": 0}
@@ -599,7 +600,7 @@ def test_overlapping_waits_and_a_later_spinner(
     stream = _TTY()
     _terminal(monkeypatch, stream)
     monkeypatch.setattr(
-        "nebius_serverless.poll.sleep", lambda _seconds, _stop=None: None
+        "nebius_serverless.core.poll.sleep", lambda _seconds, _stop=None: None
     )
     barrier = threading.Barrier(2)
 
@@ -942,7 +943,7 @@ import sys
 import time
 
 import nebius_serverless as ns
-from nebius_serverless.transport import CreateResult
+from nebius_serverless.core.transport import CreateResult
 
 mode = sys.argv[1]
 clock = {"now": 0.0}
@@ -953,7 +954,7 @@ def monotonic():
 def sleep(seconds, stop=None):
     clock["now"] += seconds
 
-import nebius_serverless.poll as poll_mod
+import nebius_serverless.core.poll as poll_mod
 poll_mod.monotonic = monotonic
 poll_mod.sleep = sleep
 
@@ -998,14 +999,14 @@ states = {
 fake = Fake(states)
 if mode == "debug":
     ns.configure_logging(level="DEBUG")
-job = ns.JobSpec(
-    ["nvidia-smi"],
+spec = ns.JobSpec(
+    command=["nvidia-smi"],
     image="python:3.12-slim",
     gpu="h100",
     timeout="1h",
     name="my-job",
 )
-run = job.create(
+run = ns.Job(spec).create(
     region="eu-north1",
     project="project-1",
     transport=fake,

@@ -1,15 +1,9 @@
-# ⚡ Inference
+---
+redirect: examples/#inference
+search:
+  exclude: true
+---
 
-Endpoint serving and batch inference workloads.
+# Inference examples
 
-<div class="grid cards" markdown>
-
--   :material-message-text-outline: **[Serve a model with vLLM](vllm-endpoint.md)**
-
-    ---
-
-    `Qwen/Qwen3-0.6B` behind an OpenAI-compatible API and a bearer token, on one H100.
-
-</div>
-
-For many independent GPU runs, see [Run many jobs at once](../guides/many-jobs.md).
+This page moved to [Examples: Inference](../examples/index.md#inference).

@@ -9,7 +9,7 @@ import pytest
 from fakes import FakeClock, FakeEndpointTransport
 
 import nebius_serverless as ns
-from nebius_serverless.sdk_transport import build_endpoint_request
+from nebius_serverless.core.sdk_transport import build_endpoint_request
 
 VLLM = "vllm/vllm-openai:v0.19.1"
 SECRET = "super-secret-value"
@@ -30,12 +30,11 @@ def _endpoint(**kwargs: object) -> ns.EndpointSpec:
         "env": {"HF_TOKEN": SECRET},
     }
     fields.update(kwargs)
-    command = fields.pop("command", None)
-    return ns.EndpointSpec(command, **fields)  # type: ignore[arg-type]
+    return ns.EndpointSpec(**fields)  # type: ignore[arg-type]
 
 
 def _create(fake: FakeEndpointTransport, **kwargs: object) -> ns.Endpoint:
-    service = _endpoint(**kwargs).create(
+    service = ns.Endpoint(_endpoint(**kwargs)).create(
         region="eu-north1",
         project="project-1",
         transport=fake,
@@ -52,9 +51,9 @@ def _spec(body: dict[str, object]) -> dict[str, object]:
 
 def _install_clock(monkeypatch: pytest.MonkeyPatch, clock: FakeClock) -> None:
     monkeypatch.setattr(
-        "nebius_serverless.poll.monotonic", clock.monotonic
+        "nebius_serverless.core.poll.monotonic", clock.monotonic
     )
-    monkeypatch.setattr("nebius_serverless.poll.sleep", clock.sleep)
+    monkeypatch.setattr("nebius_serverless.core.poll.sleep", clock.sleep)
 
 
 # Recipe validation
@@ -66,8 +65,8 @@ def test_constructing_does_not_contact_nebius() -> None:
     assert endpoint.port == 8000
     assert endpoint.auth == "token"
     assert endpoint.token is None
-    assert endpoint.pricing == "on-demand"
-    assert endpoint.env == (("HF_TOKEN", SECRET),)
+    assert endpoint.pricing is None  # spot: the GPU default
+    assert endpoint.env == {"HF_TOKEN": SECRET}
     assert endpoint.name == "qwen-tiny"
     assert _endpoint().name is None
 
@@ -85,8 +84,9 @@ def test_auth_and_token_rules() -> None:
     with pytest.raises(ns.ValidationError, match="auth='token'") as caught:
         _endpoint(auth="none", token=TOKEN)
     assert TOKEN not in str(caught.value)
-    assert _endpoint(token=TOKEN).token == TOKEN
-    assert _endpoint(auth="token", token=TOKEN).token == TOKEN
+    assert _endpoint(token=TOKEN).token.get_secret_value() == TOKEN
+    token = _endpoint(auth="token", token=TOKEN).token
+    assert token is not None and token.get_secret_value() == TOKEN
     assert TOKEN not in repr(_endpoint(auth="token", token=TOKEN))
 
 
@@ -141,7 +141,7 @@ def test_create_body_keeps_entrypoint_when_command_is_omitted() -> None:
     assert spec["disk"] == "250Gi"
     assert spec["shm_size_bytes"] == 16 * 1024**3
     assert "auth_token" not in spec
-    assert "preemptible" not in spec
+    assert spec["preemptible"] is True  # the GPU default
     assert spec["environment_variables"] == [
         {"name": "HF_TOKEN", "value": SECRET}
     ]
@@ -173,7 +173,8 @@ def test_create_body_with_command_spot_and_token() -> None:
     assert spec["subnet_id"] == "subnet-1"
     assert spec["volumes"] == [
         {
-            "source": "s3://models",
+            # Nebius mounts a bucket by id: the name is looked up.
+            "source": "storagebucket-models",
             "container_path": "/models",
             "mode": "ro",
         }
@@ -183,10 +184,10 @@ def test_create_body_with_command_spot_and_token() -> None:
 def test_token_auth_without_token_generates_one_per_create() -> None:
     fake = FakeEndpointTransport()
     endpoint = _endpoint(auth="token")
-    first = endpoint.create(
+    first = ns.Endpoint(endpoint).create(
         region="eu-north1", project="p", transport=fake
     )
-    second = endpoint.create(
+    second = ns.Endpoint(endpoint).create(
         region="eu-north1", project="p", transport=fake
     )
     assert isinstance(first, ns.Endpoint)
@@ -201,13 +202,14 @@ def test_token_auth_without_token_generates_one_per_create() -> None:
 
 def test_dry_run_hides_env_values_and_token() -> None:
     fake = FakeEndpointTransport()
-    described = _endpoint(
-        command=SERVE,
-        auth="token",
-        token=TOKEN,
-        name="qwen-tiny",
-    ).create(
-        dry_run=True,
+    described = ns.Endpoint(
+        _endpoint(
+            command=SERVE,
+            auth="token",
+            token=TOKEN,
+            name="qwen-tiny",
+        )
+    ).dry_run(
         region="eu-north1",
         project="project-1",
         transport=fake,
@@ -221,7 +223,7 @@ def test_dry_run_hides_env_values_and_token() -> None:
         "project": "project-1",
         "region": "eu-north1",
         "gpu": "l40s",
-        "pricing": "on-demand",
+        "pricing": "spot",
         "auth": "token",
         "token": "provided",
         "env": ["HF_TOKEN"],
@@ -231,8 +233,8 @@ def test_dry_run_hides_env_values_and_token() -> None:
     }
     assert SECRET not in repr(described)
     assert TOKEN not in repr(described)
-    generated = _endpoint(auth="token").create(
-        dry_run=True, region="eu-north1", project="p"
+    generated = ns.Endpoint(_endpoint(auth="token")).dry_run(
+        region="eu-north1", project="p"
     )
     assert isinstance(generated, dict)
     assert generated["token"] == "generated"
@@ -480,27 +482,29 @@ def test_error_state_progress_says_it_is_not_billed(
 # Async twins
 
 
-def test_sync_calls_inside_a_loop_name_the_twin() -> None:
+def test_sync_calls_inside_a_loop_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_clock(monkeypatch, FakeClock())
     fake = FakeEndpointTransport()
-    service = _create(fake)
 
-    async def inside() -> None:
-        with pytest.raises(ns.ValidationError, match="create_async"):
-            _endpoint().create(dry_run=True, region="eu-north1", project="p")
-        with pytest.raises(ns.ValidationError, match="wait_async"):
-            service.wait()
-        with pytest.raises(ns.ValidationError, match="stop_async"):
-            service.stop()
-        with pytest.raises(ns.ValidationError, match="delete_async"):
-            service.delete()
-        with pytest.raises(
-            ns.ValidationError, match="endpoints.get_async"
-        ):
-            ns.endpoints.get(service.id, transport=fake)
+    async def inside() -> tuple[ns.Endpoint, ns.Endpoint, str | None]:
+        service = ns.Endpoint(_endpoint()).create(
+            region="eu-north1", project="p", transport=fake, quiet=True
+        )
+        assert service.wait(quiet=True)["status"]["state"] == "RUNNING"
+        loaded = ns.endpoints.get(str(service.id), transport=fake)
+        revealed = loaded.reveal_token()
+        service.stop(quiet=True)
+        service.delete(quiet=True)
+        return service, loaded, revealed
 
-    asyncio.run(inside())
-    assert fake.stops == []
-    assert fake.deletes == []
+    service, loaded, revealed = asyncio.run(inside())
+    assert service.id == loaded.id == "endpoint-1"
+    assert revealed is not None and revealed == service.token
+    assert len(fake.bodies) == 1
+    assert fake.stops == ["endpoint-1"]
+    assert fake.deletes == ["endpoint-1"]
 
 
 def test_awaited_twins(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -509,7 +513,7 @@ def test_awaited_twins(monkeypatch: pytest.MonkeyPatch) -> None:
     endpoint = _endpoint()
 
     async def flow() -> None:
-        service = await endpoint.create_async(
+        service = await ns.Endpoint(endpoint).create_async(
             region="eu-north1",
             project="p",
             transport=fake,
@@ -666,7 +670,7 @@ class _FakeEndpointClient:
 def test_sdk_endpoint_transport_round_trip(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from nebius_serverless.sdk_transport import SdkEndpointTransport
+    from nebius_serverless.core.sdk_transport import SdkEndpointTransport
 
     client = _FakeEndpointClient()
     monkeypatch.setattr(SdkEndpointTransport, "_client", lambda self: client)
@@ -702,15 +706,12 @@ def test_quickstart_matches_the_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     built: list[ns.EndpointSpec] = []
-    original = ns.EndpointSpec.create
 
-    def capture(
-        self: ns.EndpointSpec, *args: object, **kwargs: object
-    ) -> None:
-        built.append(self)
+    def capture(self: ns.Endpoint, *args: object, **kwargs: object) -> None:
+        built.append(self.spec)
         raise SystemExit("stop before create")
 
-    monkeypatch.setattr(ns.EndpointSpec, "create", capture)
+    monkeypatch.setattr(ns.Endpoint, "create", capture)
     with pytest.raises(SystemExit):
         module.main()
     from_file = ns.EndpointSpec.from_yaml(
@@ -718,9 +719,7 @@ def test_quickstart_matches_the_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     def described(endpoint: ns.EndpointSpec) -> object:
-        return original(
-            endpoint, dry_run=True, region="eu-north1", project="p"
-        )
+        return ns.Endpoint(endpoint).dry_run(region="eu-north1", project="p")
 
     assert described(built[0]) == described(from_file)
 
@@ -743,9 +742,11 @@ def test_quickstart_stops_on_error_even_with_a_url(
     fake = FakeEndpointTransport()
     fake.states = ["ERROR"]
     fake.urls = ["https://ep.example.nebius.cloud"]
-    original = ns.EndpointSpec.create
+    original = ns.Endpoint.create
 
-    def create(self: ns.EndpointSpec, *args: object, **kwargs: object):
+    def create(
+        self: ns.Endpoint, *args: object, **kwargs: object
+    ) -> ns.Endpoint:
         return original(
             self, region="eu-north1", project="p", transport=fake, quiet=True
         )
@@ -753,8 +754,10 @@ def test_quickstart_stops_on_error_even_with_a_url(
     def no_probe(_request: object, timeout: float) -> None:
         raise AssertionError("probed the model of an ERROR endpoint")
 
-    monkeypatch.setattr(ns.EndpointSpec, "create", create)
-    monkeypatch.setattr("nebius_serverless.endpoint.open_url", no_probe)
+    monkeypatch.setattr(ns.Endpoint, "create", create)
+    monkeypatch.setattr(
+        "nebius_serverless.endpoints.endpoint.open_url", no_probe
+    )
     with pytest.raises(SystemExit, match="ended ERROR"):
         module.main()
     assert fake.deletes == ["endpoint-1"]

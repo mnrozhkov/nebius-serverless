@@ -128,3 +128,149 @@ def test_placeholders_pass(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert find_ids([path], tmp_path) == []
+
+
+# 0.1.0 calls that no longer exist (removed in 0.2.0, no aliases).
+OLD_CALLS = re.compile(
+    r"\bspec\.create(_async)?\("
+    r"|\bcreate(_async)?\(\s*dry_run"
+    r"|\bspec\.to_cli\("
+    r"|\b(Job|Endpoint)Spec\(\s*\["
+)
+# The release notes show the old calls next to their replacements.
+OLD_CALLS_ALLOWED = {Path("docs/whats-new.md")}
+
+
+def find_old_calls(paths: Iterable[Path], root: Path) -> list[str]:
+    """Return ``file:line`` for each 0.1.0 call."""
+    found: list[str] = []
+    for path in paths:
+        where = path.relative_to(root)
+        if where in OLD_CALLS_ALLOWED:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for match in OLD_CALLS.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            found.append(f"{where}:{line} {match.group(0).strip()}")
+    return found
+
+
+def test_docs_examples_and_readme_use_no_0_1_0_calls() -> None:
+    files = [
+        path
+        for path in tracked_files(ROOT)
+        if path.relative_to(ROOT).parts[0] in {"docs", "examples", "README.md"}
+    ]
+    assert any(path.suffix == ".md" for path in files)
+    assert find_old_calls(files, ROOT) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "job = spec.create()",
+        "spec.create(dry_run=True)",
+        "await spec.create_async(quiet=True)",
+        "print(spec.to_cli())",
+        'ns.JobSpec(\n    ["python", "x.py"],\n    image="a:b",\n)',
+        'ns.EndpointSpec(["vllm"], image="a:b")',
+    ],
+)
+def test_an_old_call_is_caught(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "page.md"
+    path.write_text(text + "\n", encoding="utf-8")
+    assert find_old_calls([path], tmp_path) != []
+
+
+def test_new_calls_pass(tmp_path: Path) -> None:
+    path = tmp_path / "page.md"
+    path.write_text(
+        "ns.Job(spec).create()\njob.dry_run(server=True)\n"
+        "job.to_cli()\nns.JobSpec(command=['python'], image='a:b')\n"
+        "ns.Job(command=['python'], image='a:b', timeout='1h')\n",
+        encoding="utf-8",
+    )
+    assert find_old_calls([path], tmp_path) == []
+
+
+# Job-first and Endpoint-first (spec 06): the pages a new user copies from
+# build with ns.Job(...) and ns.Endpoint(...). A spec appears only where a
+# page is about a spec feature: the reference pages and What's new. Loading
+# YAML (JobSpec.from_yaml) is allowed everywhere.
+SPEC_FIRST = re.compile(r"\bns\.(?:Job|Endpoint)Spec\(")
+UNNAMED_COMMAND = re.compile(r"\bns\.(?:Job|Endpoint)\(\s*[\[(\"']")
+
+
+def getting_started_pages(root: Path) -> list[Path]:
+    """The README, the homepage, the quickstarts and the guides."""
+    return [
+        path
+        for path in tracked_files(root)
+        if path.relative_to(root).as_posix() in ("README.md", "docs/index.md")
+        or path.relative_to(root).parts[:2]
+        in (("docs", "quickstarts"), ("docs", "guides"))
+    ]
+
+
+def find_pattern(
+    pattern: re.Pattern[str], paths: Iterable[Path], root: Path
+) -> list[str]:
+    found = []
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for match in pattern.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            found.append(f"{path.relative_to(root)}:{line}")
+    return found
+
+
+def test_getting_started_pages_build_jobs_and_endpoints_directly() -> None:
+    pages = getting_started_pages(ROOT)
+    assert any(path.name == "first-job.md" for path in pages)
+    assert find_pattern(SPEC_FIRST, pages, ROOT) == []
+
+
+def test_no_command_is_passed_unnamed() -> None:
+    files = [
+        path
+        for path in tracked_files(ROOT)
+        if path.relative_to(ROOT).parts[0] in {"docs", "examples", "README.md"}
+    ]
+    assert find_pattern(UNNAMED_COMMAND, files, ROOT) == []
+
+
+@pytest.mark.parametrize(
+    ("pattern", "text"),
+    [
+        (SPEC_FIRST, "spec = ns.JobSpec(command=['x'], image='a:b')"),
+        (SPEC_FIRST, "ns.EndpointSpec(image='a:b', port=80)"),
+        (UNNAMED_COMMAND, "ns.Job(['nvidia-smi'], image='a:b')"),
+        (UNNAMED_COMMAND, "ns.Job(\n    [\"python\", \"x.py\"],\n)"),
+        (UNNAMED_COMMAND, 'ns.Endpoint(["vllm"], image="a:b")'),
+        (UNNAMED_COMMAND, "ns.Job('nvidia-smi', image='a:b')"),
+    ],
+)
+def test_spec_first_and_unnamed_calls_are_caught(
+    tmp_path: Path, pattern: re.Pattern[str], text: str
+) -> None:
+    path = tmp_path / "page.md"
+    path.write_text(text + "\n", encoding="utf-8")
+    assert find_pattern(pattern, [path], tmp_path) != []
+
+
+def test_job_first_calls_and_yaml_pass(tmp_path: Path) -> None:
+    path = tmp_path / "page.md"
+    path.write_text(
+        "ns.Job(command=['x'], image='a:b', timeout='1h')\n"
+        "ns.Job(ns.JobSpec.from_yaml('job.yaml'))\n"
+        "ns.Endpoint(image='a:b', port=80)\nns.Job(spec)\n",
+        encoding="utf-8",
+    )
+    assert find_pattern(SPEC_FIRST, [path], tmp_path) == []
+    assert find_pattern(UNNAMED_COMMAND, [path], tmp_path) == []

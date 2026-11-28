@@ -55,16 +55,19 @@ Every create sends an idempotency key: a new one per call, or the one you pass. 
 Pass your own key to re-run a notebook cell or a script and reconnect to what it already created:
 
 ```python
-job = spec.create(idempotency_key="lr-3e-4")
+job = ns.Job(spec).create(idempotency_key="lr-3e-4")
 ```
 
-If the outcome is still unknown after 3 tries, `create` raises `SubmissionUncertain`. Retry with the same recipe and the key it carries:
+If the outcome is still unknown after 3 tries, `create` raises `SubmissionUncertain`. The `Job` has no id then, so create it again with the key the error carries:
 
 ```python
+job = ns.Job(spec)
 try:
-    job = spec.create()
+    job.create()
 except ns.SubmissionUncertain as exc:
-    job = spec.create(idempotency_key=exc.idempotency_key)
+    job.create(idempotency_key=exc.idempotency_key)
 ```
 
-A key you pass on an endpoint with token auth needs `token=` or `token_secret=`, because a token generated in another process would differ. How long Nebius remembers a key is not documented. Details are under [`JobSpec.create`](../reference/jobs.md#jobspeccreate).
+A key you pass on an endpoint with token auth needs `token=` or `token_secret=`, because a token generated in another process would differ. How long Nebius remembers a key is not documented. Details are under [`Job.create`](../reference/jobs.md#jobcreate).
+
+For tasks, a caller key does the same across processes: `task.clone(key="l24-keyframe").submit(...)` returns the existing run instead of starting a second job. See [Caller keys](../reference/tasks.md#caller-keys).

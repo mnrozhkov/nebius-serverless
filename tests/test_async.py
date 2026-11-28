@@ -1,7 +1,9 @@
-"""Awaited twins and the sync-in-loop guard."""
+"""Awaited twins, and sync calls inside a running event loop."""
 
+import _thread
 import asyncio
 import threading
+import time
 
 import pytest
 from fakes import FakeTransport
@@ -9,43 +11,122 @@ from fakes import FakeTransport
 import nebius_serverless as ns
 
 
-def _job() -> ns.JobSpec:
+def _spec() -> ns.JobSpec:
     return ns.JobSpec(
-        ["nvidia-smi"],
+        command=["nvidia-smi"],
         image="python:3.12-slim",
         gpu="h100",
         timeout="1h",
     )
 
 
-def test_sync_call_inside_a_loop_names_the_twin() -> None:
-    job = _job()
+def _job() -> ns.Job:
+    return ns.Job(_spec())
 
-    async def create() -> None:
-        job.create(dry_run=True, region="eu-north1", project="p")
 
-    with pytest.raises(ns.ValidationError, match="create_async"):
-        asyncio.run(create())
+def test_a_dry_run_inside_a_loop_matches_one_outside() -> None:
+    spec = _spec().clone(name="same")
+    outside = ns.Job(spec).dry_run(region="eu-north1", project="p")
+
+    async def inside() -> dict[str, object]:
+        return ns.Job(spec).dry_run(region="eu-north1", project="p")
+
+    assert asyncio.run(inside()) == outside
+
+
+def test_sync_calls_inside_a_loop_run_off_the_loop() -> None:
+    fake = FakeTransport()
+    fake.states = ["RUNNING", "COMPLETED"]
+    threads: list[str] = []
+    original = fake.get
+
+    def get(job_id: str) -> dict[str, object]:
+        threads.append(threading.current_thread().name)
+        return original(job_id)
+
+    fake.get = get  # type: ignore[method-assign]
+
+    async def inside() -> tuple[ns.Job, str, str]:
+        job = _job().create(
+            region="eu-north1", project="p", transport=fake, quiet=True
+        )
+        first = job.get(quiet=True)["status"]["state"]  # type: ignore[index]
+        last = job.wait(quiet=True)["status"]["state"]  # type: ignore[index]
+        return job, first, last
+
+    job, first, last = asyncio.run(inside())
+    assert (job.id, first, last) == ("job-1", "RUNNING", "COMPLETED")
+    assert threads and all(name.startswith("ns-sync") for name in threads)
+
+
+def test_ctrl_c_in_a_loop_stops_polling_and_cancels_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A long poll interval: the worker must stop well before it ends.
+    monkeypatch.setattr("nebius_serverless.jobs.job.POLL_SECONDS", 30.0)
+    fake = FakeTransport()
+    fake.states = ["RUNNING"]
+    job = _job().create(
+        region="eu-north1", project="p", transport=fake, quiet=True
+    )
+    original = fake.get
+
+    def get(job_id: str) -> dict[str, object]:
+        record = original(job_id)
+        _thread.interrupt_main()  # Ctrl-C in the waiting thread
+        return record
+
+    fake.get = get  # type: ignore[method-assign]
+
+    async def inside() -> None:
+        job.wait(quiet=True)
+
+    # As in a Jupyter kernel: the loop does not handle SIGINT itself.
+    loop = asyncio.new_event_loop()
+    started = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            loop.run_until_complete(inside())
+    finally:
+        loop.close()
+    workers = [
+        thread
+        for thread in threading.enumerate()
+        if thread.name.startswith("ns-sync")
+    ]
+    for thread in workers:
+        thread.join(timeout=5)
+    assert not any(thread.is_alive() for thread in workers)
+    assert time.monotonic() - started < 5
+    assert fake.gets == ["job-1"]
+    assert fake.cancels == []
 
 
 def test_awaited_twins_match_the_sync_calls() -> None:
-    job = _job()
-    sync = job.create(dry_run=True, region="eu-north1", project="p")
+    spec = _spec()
+    sync_fake = FakeTransport()
+    awaited_fake = FakeTransport()
+    sync = ns.Job(spec).create(
+        region="eu-north1", project="p", transport=sync_fake
+    )
 
-    async def once() -> dict[str, object]:
-        described = await job.create_async(
-            dry_run=True,
+    async def once() -> ns.Job:
+        return await ns.Job(spec).create_async(
             region="eu-north1",
             project="p",
+            transport=awaited_fake,
         )
-        assert isinstance(described, dict)
-        return described
 
     awaited = asyncio.run(once())
-    # Each create, dry runs included, generates its own default name.
-    for described in (awaited, sync):
-        assert str(described.pop("name")).startswith("job-")
-    assert awaited == sync
+    assert isinstance(awaited, ns.Job)
+    assert (awaited.id, sync.id) == ("job-1", "job-1")
+    # Each create generates its own default name.
+    bodies = [awaited_fake.bodies[0], sync_fake.bodies[0]]
+    for body in bodies:
+        metadata = body["metadata"]
+        assert isinstance(metadata, dict)
+        assert str(metadata.pop("name")).startswith("job-")
+    assert bodies[0] == bodies[1]
 
 
 def test_async_get_wait_and_cancel() -> None:
@@ -115,12 +196,14 @@ kind = sys.argv[1]
 if kind == "job":
     fake = FakeTransport()
     fake.states = ["RUNNING"]
-    handle = ns.JobSpec(["x"], image="a:b", timeout="1h").create(
+    spec = ns.JobSpec(command=["x"], image="a:b", timeout="1h")
+    handle = ns.Job(spec).create(
         region="eu-north1", project="p", transport=fake, quiet=True)
 else:
     fake = FakeEndpointTransport()
     fake.states = ["PROVISIONING"]
-    handle = ns.EndpointSpec(image="a:b", port=80).create(
+    spec = ns.EndpointSpec(image="a:b", port=80)
+    handle = ns.Endpoint(spec).create(
         region="eu-north1", project="p", transport=fake, quiet=True)
 
 async def main():

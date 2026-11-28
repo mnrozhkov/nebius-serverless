@@ -314,8 +314,8 @@ def main() -> None:
     jobs: list[tuple[int, ns.Job]] = []
     for size in SIZES:
         try:
-            job = ns.JobSpec(
-                ["python", "-c", WORKER, prefix, str(size)],
+            job = ns.Job(
+                command=["python", "-c", WORKER, prefix, str(size)],
                 image=IMAGE,
                 gpu=GPU,
                 timeout=TIMEOUT,

@@ -3,7 +3,7 @@
 import copy
 from collections.abc import Mapping
 
-from nebius_serverless.transport import CreateResult
+from nebius_serverless.core.transport import CreateResult
 
 
 class FakeTransport:
@@ -11,6 +11,7 @@ class FakeTransport:
 
     def __init__(self) -> None:
         self.bodies: list[dict[str, object]] = []
+        self.dry_runs: list[dict[str, object]] = []
         self.keys: list[str] = []
         # Results returned, in order, before the normal behaviour.
         self.outcomes: list[CreateResult] = []
@@ -19,6 +20,10 @@ class FakeTransport:
         self.drop_id = False
         self.failure: str | None = None
         self.conflict_id: str | None = None
+        # Buckets by name, for s3:// volumes. None: every name exists,
+        # as storagebucket-<name>. Lookups made, in order.
+        self.buckets: dict[str, str] | None = None
+        self.bucket_lookups: list[tuple[str, str]] = []
         self.state: str | None = "PROVISIONING"
         self.states = ["RUNNING"]
         self._n = 0
@@ -48,6 +53,13 @@ class FakeTransport:
             state=self.state,
         )
 
+    def dry_run(self, body: Mapping[str, object]) -> CreateResult:
+        """Records the body. Creates nothing; ``failure`` rejects it."""
+        self.dry_runs.append(copy.deepcopy(dict(body)))
+        if self.failure is not None:
+            return CreateResult(accepted=False, failure=self.failure)
+        return CreateResult(accepted=True)
+
     def get(self, job_id: str) -> dict[str, object]:
         self.gets.append(job_id)
         index = min(self._get_i, len(self.states) - 1)
@@ -65,6 +77,12 @@ class FakeTransport:
     def cancel(self, job_id: str) -> dict[str, object]:
         self.cancels.append(job_id)
         return {"id": job_id, "accepted": True}
+
+    def bucket_id(self, name: str, project: str) -> str | None:
+        self.bucket_lookups.append((name, project))
+        if self.buckets is None:
+            return f"storagebucket-{name}"
+        return self.buckets.get(name)
 
 
 class FakeClock:
@@ -91,6 +109,7 @@ class FakeEndpointTransport:
 
     def __init__(self) -> None:
         self.bodies: list[dict[str, object]] = []
+        self.dry_runs: list[dict[str, object]] = []
         self.keys: list[str] = []
         # Results returned, in order, before the normal behaviour.
         self.outcomes: list[CreateResult] = []
@@ -101,6 +120,10 @@ class FakeEndpointTransport:
         self.deletes: list[str] = []
         self.drop_id = False
         self.failure: str | None = None
+        # Buckets by name, for s3:// volumes. None: every name exists,
+        # as storagebucket-<name>. Lookups made, in order.
+        self.buckets: dict[str, str] | None = None
+        self.bucket_lookups: list[tuple[str, str]] = []
         self.state: str | None = "PROVISIONING"
         self.states = ["RUNNING"]
         self.urls: list[str | None] = ["https://ep.example.nebius.cloud"]
@@ -135,6 +158,18 @@ class FakeEndpointTransport:
             accepted=True,
             state=self.state,
         )
+
+    def dry_run(self, body: Mapping[str, object]) -> CreateResult:
+        """Records the body. Creates nothing; ``failure`` rejects it."""
+        self.dry_runs.append(copy.deepcopy(dict(body)))
+        if self.failure is not None:
+            return CreateResult(
+                accepted=False,
+                failure=self.failure,
+                code=self.code,
+                message=self.message,
+            )
+        return CreateResult(accepted=True)
 
     def get(self, endpoint_id: str) -> dict[str, object]:
         self.gets.append(endpoint_id)
@@ -173,3 +208,9 @@ class FakeEndpointTransport:
     def delete(self, endpoint_id: str) -> dict[str, object]:
         self.deletes.append(endpoint_id)
         return {"id": endpoint_id, "resource_id": endpoint_id}
+
+    def bucket_id(self, name: str, project: str) -> str | None:
+        self.bucket_lookups.append((name, project))
+        if self.buckets is None:
+            return f"storagebucket-{name}"
+        return self.buckets.get(name)

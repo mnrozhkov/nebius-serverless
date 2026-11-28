@@ -1,0 +1,15 @@
+{#- Page actions: "Edit this page", and "Copy page as Markdown", which
+    copies the page's index.md from mkdocs-llmstxt
+    (docs/javascripts/copy-page.js). Material's "View source" is left out:
+    it shows the Markdown before the includes are filled in. -#}
+{% if page.edit_url and "content.action.edit" in features %}
+  <a href="{{ page.edit_url }}" title="{{ lang.t('action.edit') }}" class="md-content__button md-icon" rel="edit">
+    {% set icon = config.theme.icon.edit or "material/file-edit-outline" %}
+    {% include ".icons/" ~ icon ~ ".svg" %}
+  </a>
+{% endif %}
+{% if not (page.meta and page.meta.redirect) %}
+  <button type="button" class="md-content__button md-icon" title="Copy page as Markdown" aria-label="Copy page as Markdown" data-copy-page>
+    {% include ".icons/material/language-markdown-outline.svg" %}
+  </button>
+{% endif %}

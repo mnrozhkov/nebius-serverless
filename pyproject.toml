@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nebius-serverless"
-version = "0.1.0"
-description = "Unofficial Python client for Nebius Serverless AI Jobs and Endpoints"
+version = "0.2.0"
+description = "Unofficial Python client for Nebius Serverless AI: jobs, endpoints, images and tasks"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -31,9 +31,14 @@ classifiers = [
 # uv.lock keeps the exact versions for development and CI.
 dependencies = [
     "nebius>=0.6.43,<0.7",
+    "pydantic>=2,<3",
     "PyYAML>=6",
     "rich>=13",
 ]
+
+[project.optional-dependencies]
+# Integrations, one extra each. The core does not need them.
+prefect = ["prefect>=3,<4"]
 
 [project.urls]
 Documentation = "https://mnrozhkov.github.io/nebius-serverless/"
@@ -48,7 +53,9 @@ nebius_serverless = ["py.typed"]
 
 [dependency-groups]
 dev = [
+    "ipython==9.19.1 ; python_full_version >= '3.11'",
     "mypy==2.4.1",
+    "prefect==3.9.5 ; python_full_version >= '3.11'",
     "pytest==9.0.3",
     "ruff==0.14.2",
     "typing-extensions==4.16.0",
@@ -58,6 +65,9 @@ dev = [
 # the docs workflow builds on 3.12.
 docs = [
     "mkdocs-material[imaging]==9.8.2; python_version >= '3.11'",
+    # /llms.txt and a Markdown copy of each page, for agents and for
+    # "Copy page as Markdown".
+    "mkdocs-llmstxt==0.5.1; python_version >= '3.11'",
 ]
 
 [tool.ruff]

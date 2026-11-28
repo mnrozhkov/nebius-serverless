@@ -29,12 +29,13 @@ ns.configure(
     credentials_file=os.environ["NEBIUS_CREDENTIALS_FILE"],
     project=os.environ["NEBIUS_PROJECT"],
 )
-job = ns.JobSpec(["python", "train.py"], image="…", gpu="h100", timeout="2h").create()
+job = ns.Job(command=["python", "train.py"], image="…", gpu="h100", timeout="2h")
+job.create()
 job.wait()
 ```
 
 A short-lived token works too: set `NEBIUS_IAM_TOKEN` and pass `project=`; no `configure` call is needed.
 
-Without a CLI config file there is no profile to read a project from, so `create()` raises `ValidationError` until `project=` or `configure(project=…)` names one. Add `ns.whoami()` as a first step: it checks the credentials and prints where jobs would go, without creating anything.
+Without a CLI config file there is no profile to read a project from, so `create()` raises `ValidationError` until `project=` or `configure(project=…)` names one. Add `ns.whoami()` as a first step: it checks the credentials and prints where jobs would go, without creating anything. `job.dry_run(server=True)` goes one step further: Nebius validates the request and creates nothing.
 
 The order in which credentials are picked up is under [`configure`](../reference/session.md#configure).

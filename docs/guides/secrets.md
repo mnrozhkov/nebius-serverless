@@ -3,8 +3,8 @@
 Keep tokens in MysteryBox instead of `env`. The ids below are placeholders.
 
 ```python
-spec = ns.JobSpec(
-    ["python", "train.py", "--config", "config.yaml"],
+job = ns.Job(
+    command=["python", "train.py", "--config", "config.yaml"],
     image="registry.example.com/team/trainer:1.4",
     gpu="h100",
     timeout="24h",
@@ -17,7 +17,7 @@ spec = ns.JobSpec(
     registry_secret="mbsecver-...",  # (3)!
     volumes=["s3://my-data:/workspace/data:ro"],
 )
-print(spec.create(dry_run=True))  # (4)!
+print(job.dry_run())  # (4)!
 ```
 
 1.  Plain values. They are sent on create and left out of dry-run descriptions and exception text. Do not put tokens here.
@@ -30,7 +30,7 @@ print(spec.create(dry_run=True))  # (4)!
 An endpoint takes the same `working_dir`, `secrets`, `registry_secret`, and `spot_policy`. `token_secret` reads the bearer token from a secret whose payload has `AUTH_TOKEN`, so the token stays the same across creates. `Endpoint.token` is then `None`; clients read the token from MysteryBox.
 
 ```python
-spec = ns.EndpointSpec(
+endpoint = ns.Endpoint(
     image="vllm/vllm-openai:v0.19.1",
     port=8000,
     gpu="h100",

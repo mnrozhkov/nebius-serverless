@@ -18,11 +18,13 @@ The client checks only the shape (`h100:0`, `:8` and `gpu="cpu"` raise `Validati
 
 ## On-demand or spot
 
-`pricing="on-demand"` is the default. `pricing="spot"` is preemptible and follows the current spot price: cheaper, but Nebius can stop the machine. `"spot"` on CPU raises `UnsupportedFeature`.
+On a GPU machine, jobs, endpoints and tasks run on spot unless you pass `pricing="on-demand"`. A CPU machine runs on-demand: spot is not available on CPU, and `pricing="spot"` there raises `UnsupportedFeature`.
+
+Spot is preemptible and follows the current spot price: cheaper, but Nebius can stop the machine. A preempted job ends in `ERROR`, and `preemption_retries=N` creates it again while `wait()` runs. A preempted endpoint goes to `STOPPED`, and `start()` runs it again. The default needs spot GPU quota in the project's region. Pass `pricing="on-demand"` for a machine that must not be preempted, or when the project has on-demand quota only.
 
 ```python
-spec = ns.JobSpec(
-    ["python", "train.py"],
+job = ns.Job(
+    command=["python", "train.py"],
     image="registry.example.com/team/trainer:1.4",
     gpu="h100",
     timeout="24h",
@@ -37,7 +39,7 @@ spec = ns.JobSpec(
 
 `restart_attempts` restarts the container on the same machine after the command fails: `N` allows up to `N` restarts after the first run, and `-1` restarts without limit. A successful exit is never restarted.
 
-Nebius never restarts after preemption, lack of capacity, an unexpected machine stop, a startup failure, or a timeout: the job ends in `ERROR`. For a spot job with `restart_attempts` set, this client creates the job again when `wait()` sees it preempted, up to `restart_attempts` times (10 for `-1`). See [Spot preemption](../reference/jobs.md#spot-preemption).
+Nebius never restarts after preemption, lack of capacity, an unexpected machine stop, a startup failure, or a timeout: the job ends in `ERROR`. For a spot job, this client creates the job again when `wait()` sees it preempted, up to `preemption_retries` times. Without `preemption_retries`, the number comes from `restart_attempts` (10 for `-1`). See [Spot preemption](../reference/jobs.md#spot-preemption).
 
 !!! warning "Resubmission happens only while `wait()` runs"
     If the script or notebook stops, nothing is resubmitted. Each attempt starts over with the full `timeout`, so save checkpoints to a mounted volume and resume from them.

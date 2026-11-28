@@ -1,6 +1,6 @@
-# 🚀 Quickstarts
+# Get started
 
-Lowest-friction first runs.
+Install, then make a first run of each kind. New in 0.2.0? Read [What's new](../whats-new.md).
 
 <div class="grid cards" markdown>
 
@@ -9,6 +9,12 @@ Lowest-friction first runs.
     ---
 
     Install the package, sign in with the Nebius CLI, and check where jobs will go.
+
+-   :material-state-machine: **[How jobs, endpoints and tasks work](concepts.md)**
+
+    ---
+
+    Which one to use, the states each one goes through, and the calls that move it.
 
 -   :material-play-circle-outline: **[First job](first-job.md)**
 
@@ -21,6 +27,24 @@ Lowest-friction first runs.
     ---
 
     Serve a small model with vLLM, call it, and delete it.
+
+-   :material-docker: **[First image](first-image.md)**
+
+    ---
+
+    Build a Dockerfile on Nebius, push it to a registry, and run a job on it.
+
+-   :material-function-variant: **[First task](first-task.md)**
+
+    ---
+
+    Run a Python function and a bash script as jobs, and chain them.
+
+-   :material-sitemap-outline: **[First Prefect flow](first-flow.md)**
+
+    ---
+
+    Run a pipeline of tasks as a Prefect flow on a Nebius job.
 
 -   :material-notebook-outline: **[Notebooks](notebooks.md)**
 

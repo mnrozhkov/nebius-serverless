@@ -2,7 +2,7 @@
 
 ## Keep recipes in YAML
 
-A YAML document holds the same recipe as the Python arguments. `JobSpec.from_yaml` and `EndpointSpec.from_yaml` load one; nothing contacts Nebius until `create()`.
+A YAML document holds the same parameters as the Python arguments, as a spec. `JobSpec.from_yaml` and `EndpointSpec.from_yaml` load one, and `ns.Job(spec)` or `ns.Endpoint(spec)` builds from it; nothing contacts Nebius until `create()`. `spec.to_yaml()` writes one, with env values hidden unless `redact=False`.
 
 === "Jobs"
 
@@ -11,8 +11,8 @@ A YAML document holds the same recipe as the Python arguments. `JobSpec.from_yam
     ```
 
     ```python
-    spec = ns.JobSpec.from_yaml("examples/quickstarts/job_quickstart.yaml")
-    job = spec.create()
+    job = ns.Job(ns.JobSpec.from_yaml("examples/quickstarts/job_quickstart.yaml"))
+    job.create()
     ```
 
 === "Endpoints"
@@ -23,17 +23,18 @@ A YAML document holds the same recipe as the Python arguments. `JobSpec.from_yam
 
     ```python
     spec = ns.EndpointSpec.from_yaml("examples/inference/vllm-endpoint/endpoint.yaml")
-    endpoint = spec.create()
+    endpoint = ns.Endpoint(spec)
+    endpoint.create()
     ```
 
-`schema_version: 1` and `kind` are required. Unknown keys, duplicate keys, anchors, tags, merge keys, and a document over 1 MiB are rejected. An endpoint document may not hold a `token`, because YAML files are often committed: use `token_secret`. The allowed keys are under [`JobSpec.from_yaml`](../reference/jobs.md#jobspecfrom_yaml) and [`EndpointSpec.from_yaml`](../reference/endpoints.md#endpointspecfrom_yaml).
+`schema_version: 1` and `kind` are required. Unknown keys, duplicate keys, aliases, anchors, tags, merge keys, and a document over 1 MiB are rejected. A job document whose `kind` or `execution` is `function` raises `UnsupportedFeature`. An endpoint document may not hold a `token`, because YAML files are often committed: use `token_secret`. The allowed keys are under [`JobSpec.from_yaml`](../reference/jobs.md#jobspecfrom_yaml) and [`EndpointSpec.from_yaml`](../reference/endpoints.md#endpointspecfrom_yaml).
 
-## Print the CLI command for a recipe
+## Print the CLI command for a job
 
-`spec.to_cli()` returns the `nebius ai job create` (or `nebius ai endpoint create`) command that sends the same request as `create()`, one flag per line. It does not contact Nebius.
+`job.to_cli()` returns the `nebius ai job create` command that sends the same request as `create()`, one flag per line, and `endpoint.to_cli()` the `nebius ai endpoint create` one. It does not contact Nebius.
 
 ```python
-print(spec.to_cli())
+print(job.to_cli())
 ```
 
 ```bash title="examples/quickstarts/job_quickstart.sh"
