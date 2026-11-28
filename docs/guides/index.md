@@ -12,7 +12,7 @@ One page per question that cuts across the examples.
 
 - [Reload, cancel, and retry safely](reload-cancel.md): come back to a job by id, cancel it, and retry a create without making two.
 - [Progress, logs, and diagnostics](progress.md): what the calls print, how to quiet them, and where the logs are.
-- [Async and notebooks](async.md): the awaited twins, for Jupyter and other event loops.
+- [Async and notebooks](async.md): sync calls in notebooks, and the awaited twins for async code.
 
 ## Automation and configuration
 

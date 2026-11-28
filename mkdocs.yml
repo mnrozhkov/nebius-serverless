@@ -70,7 +70,6 @@ nav:
   - Get started:
       - quickstarts/index.md
       - Install and authenticate: quickstarts/install.md
-      - "What's new in 0.2.0": whats-new.md
       - How it works: quickstarts/concepts.md
       - First job: quickstarts/first-job.md
       - First endpoint: quickstarts/first-endpoint.md
@@ -78,6 +77,7 @@ nav:
       - First task: quickstarts/first-task.md
       - First Prefect flow: quickstarts/first-flow.md
       - Notebooks: quickstarts/notebooks.md
+      - "What's new in 0.2.0": whats-new.md
   # The catalog (examples/index.md) is the only examples index: the groups
   # below are labels, and their old index URLs redirect to its sections.
   - Examples:
@@ -150,7 +150,6 @@ plugins:
           - index.md
           - quickstarts/index.md
           - quickstarts/install.md
-          - whats-new.md
           - quickstarts/concepts.md
           - quickstarts/first-job.md
           - quickstarts/first-endpoint.md
@@ -158,6 +157,7 @@ plugins:
           - quickstarts/first-task.md
           - quickstarts/first-flow.md
           - quickstarts/notebooks.md
+          - whats-new.md
           - about.md
         Examples:
           - examples/index.md

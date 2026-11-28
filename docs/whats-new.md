@@ -32,7 +32,7 @@ job = ns.Job(spec).create()
 ## Jobs and endpoints
 
 - **Specs are data.** `JobSpec` and `EndpointSpec` are frozen and compare by value, with `clone(**changes)`, `to_dict()`, `to_yaml()` and a JSON schema (`model_json_schema()`). See [Specs are data](reference/jobs.md#specs-are-data).
-- **Create once on the handle.** `ns.Job(spec).create()` and `ns.Endpoint(spec).create()` create once and return the handle. `id` is `None` before `create()`. `ns.Job(spec)` and `ns.Endpoint(spec)` check the spec again, so a spec from Pydantic's `model_copy` can't skip the checks.
+- **Create once on the handle.** `ns.Job(spec).create()` and `ns.Endpoint(spec).create()` create once and return the handle. `id` is `None` before `create()`. `ns.Job(spec)` and `ns.Endpoint(spec)` check the spec they get.
 - **Spot by default on a GPU.** Jobs, endpoints and tasks on a GPU machine run on spot unless `pricing="on-demand"` is set. CPU machines run on-demand. See [On-demand or spot](guides/machines.md#on-demand-or-spot).
 - **Server dry run.** `dry_run(server=True)` asks Nebius to validate the request, and creates nothing.
 - **Spot preemption.** `preemption_retries=N` on a spot `JobSpec` creates a preempted job again while `wait()` runs. See [Spot preemption](reference/jobs.md#spot-preemption).
