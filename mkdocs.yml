@@ -14,7 +14,7 @@ exclude_docs: |
 
 theme:
   name: material
-  custom_dir: overrides  # the "Unofficial package" announcement bar
+  custom_dir: overrides  # the status line on every page, and redirects
   icon:
     logo: material/rocket-launch-outline
     repo: fontawesome/brands/github
@@ -120,6 +120,7 @@ nav:
 
 # Pages that are reached by a link only, not from the sidebar.
 not_in_nav: |
+  /about.md
   /guides/many-jobs.md
 
 plugins:
