@@ -39,7 +39,7 @@ How an endpoint moves through its states, and the calls that move it. [How jobs,
 
 Constructing an `Endpoint` or an `EndpointSpec`, loading YAML, or importing the package does not authenticate, upload, or create. Only `create()` creates the endpoint, once. For another endpoint, build another `ns.Endpoint(...)`. Each one bills for compute while it runs. A stopped endpoint is not billed for compute or its disk; mounted volumes still bill ([pricing](https://docs.nebius.com/serverless/pricing-quotas)).
 
-Synchronous methods also work inside a running event loop, such as a Jupyter cell: there they run on a worker thread and block until they end. The awaited twins (`create_async`, `get_async`, `wait_async`, `stop_async`, `start_async`, `delete_async`, `endpoints.get_async`) keep the loop responsive. Cancelling an await does not delete the endpoint. Only `delete` / `delete_async` requests deletion.
+Sync calls work in a notebook cell, and the awaited twins keep an event loop responsive: see [Async and notebooks](../guides/async.md). Only `delete` / `delete_async` deletes an endpoint: interrupting or cancelling a call doesn't.
 
 `create`, `get`, `wait`, `delete`, and `endpoints.get`, plus their awaited twins, print progress on stderr the same way as the job calls ([Progress, logs, and diagnostics](../guides/progress.md)). `wait` ends with the URL under the `RUNNING` line. `quiet=True` is keyword-only and suppresses progress for that call only. `dry_run()` prints nothing.
 
