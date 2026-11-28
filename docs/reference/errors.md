@@ -1,3 +1,8 @@
+---
+search:
+  boost: 2
+---
+
 # Errors
 
 Every error is an `Error`. `UnsupportedFeature` is a `ValidationError`. Exception text includes the operation and the job id when those are known. It does not include env values, tokens, or registry passwords.

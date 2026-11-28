@@ -1,3 +1,8 @@
+---
+search:
+  boost: 2
+---
+
 # Jobs
 
 `JobSpec` is data: what one job runs. `Job` is one Nebius job built from a spec, created once with `create()`. `ns.jobs` reloads a job from a saved id. Import the package as `ns`.

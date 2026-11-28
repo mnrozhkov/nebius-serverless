@@ -1,3 +1,8 @@
+---
+search:
+  boost: 2
+---
+
 # Tasks
 
 `ns.Task` runs a Python function or a bash script as a Nebius job. Calling the task starts the job, waits for it, and returns the result. `submit` returns a `TaskRun` at once, and a run can be passed to another task, which then starts when the run has finished.

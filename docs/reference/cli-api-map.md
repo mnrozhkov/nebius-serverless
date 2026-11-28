@@ -1,3 +1,8 @@
+---
+search:
+  boost: 2
+---
+
 # CLI and API map
 
 Each spec argument, the `nebius ai job create` / `nebius ai endpoint create` flag that does the same, and the API field it fills. Checked against Nebius CLI 0.12.309 `--help` and the `nebius` Python SDK 0.6.43 descriptors. `job.to_cli()` and `endpoint.to_cli()` print these flags. `tests/test_flag_map.py` fails when a `JobSpec` or `EndpointSpec` argument has no row here.

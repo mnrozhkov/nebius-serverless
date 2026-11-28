@@ -1,3 +1,8 @@
+---
+search:
+  boost: 2
+---
+
 # Images
 
 `ns.Image` is a Dockerfile that Nebius builds for you. `build()` runs the build on a CPU serverless job, pushes the image to a Container Registry in your project, and returns a reference for `JobSpec(image=...)`, `EndpointSpec(image=...)`, or `Task(image=...)`. There is no Docker on your machine and no registry setup.

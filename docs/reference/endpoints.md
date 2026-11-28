@@ -1,3 +1,8 @@
+---
+search:
+  boost: 2
+---
+
 # Endpoints
 
 Reference for the endpoints surface of `nebius_serverless`. The jobs surface is in [Jobs](jobs.md).

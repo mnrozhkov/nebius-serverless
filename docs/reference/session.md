@@ -1,3 +1,8 @@
+---
+search:
+  boost: 2
+---
+
 # Session and auth
 
 Calls that apply to the whole process: who it is signed in as, how it authenticates, the shared Nebius SDK, and diagnostic logs. Import the package as `ns`.
