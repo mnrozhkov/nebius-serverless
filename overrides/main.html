@@ -1,5 +1,14 @@
 {% extends "base.html" %}
 
+{#- A page with `redirect: <path from the site root>` in its front matter
+    sends the browser there: old URLs keep working without a plugin. -#}
+{% block extrahead %}
+  {{ super() }}
+  {% if page and page.meta and page.meta.redirect %}
+    <meta http-equiv="refresh" content="0; url={{ base_url }}/{{ page.meta.redirect }}">
+  {% endif %}
+{% endblock %}
+
 {% block announce %}
   <strong>Unofficial package.</strong>
   Not an official Nebius product, and Nebius does not support it.

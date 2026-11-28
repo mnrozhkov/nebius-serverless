@@ -12,4 +12,4 @@ Endpoint serving and batch inference workloads.
 
 </div>
 
-For many independent GPU runs, see [Run many jobs at once](../guides/many-jobs.md).
+For many independent GPU runs, see [Batch: parallel matrix multiply](../examples/batch.md).

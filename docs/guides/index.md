@@ -28,12 +28,6 @@ Tasks that cut across the examples: one page per question.
 
     Come back to a job by id, cancel it, and retry a create without making two.
 
--   :material-view-grid-plus-outline: **[Run many jobs at once](many-jobs.md)**
-
-    ---
-
-    Submit every job first, then wait, with a worked batch example.
-
 -   :material-console-line: **[Progress, logs, and diagnostics](progress.md)**
 
     ---

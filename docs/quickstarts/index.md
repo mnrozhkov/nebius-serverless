@@ -1,6 +1,6 @@
-# 🚀 Quickstarts
+# Get started
 
-Lowest-friction first runs.
+Install, then make a first run of each kind. New in 0.2.0? Read [What's new](../whats-new.md).
 
 <div class="grid cards" markdown>
 

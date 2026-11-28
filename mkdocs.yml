@@ -66,51 +66,61 @@ theme:
 
 nav:
   - Home: index.md
-  - What's new in 0.2.0: whats-new.md
-  - 🚀 Quickstarts:
+  - Get started:
       - quickstarts/index.md
       - Install and authenticate: quickstarts/install.md
+      - "What's new in 0.2.0": whats-new.md
       - First job: quickstarts/first-job.md
       - First endpoint: quickstarts/first-endpoint.md
       - First image: quickstarts/first-image.md
       - First task: quickstarts/first-task.md
       - First Prefect flow: quickstarts/first-flow.md
       - Notebooks: quickstarts/notebooks.md
-  - 🏋️ Training:
-      - training/index.md
-      - Fine-tune with Axolotl: training/axolotl-finetune.md
-      - Parallel fine-tuning sweep: training/axolotl-sweep.md
-      - Pipeline of tasks: training/task-pipeline.md
-  - ⚡ Inference:
-      - inference/index.md
-      - Serve a model with vLLM: inference/vllm-endpoint.md
-  - 🤖 Agents:
-      - agents/index.md
-      - Image agent with an endpoint: agents/endpoints-image-agent.md
-      - Image agent with a task: agents/tasks-image-agent.md
-  - 🔌 Integrations:
-      - integrations/index.md
-      - Prefect: integrations/prefect.md
-  - 📖 Guides:
+  # The catalog (examples/index.md) lists every example, and links to the
+  # ones that live in another section instead of listing them twice.
+  - Examples:
+      - examples/index.md
+      - Training:
+          - training/index.md
+          - Fine-tune with Axolotl: training/axolotl-finetune.md
+          - Axolotl sweep: training/axolotl-sweep.md
+      - Inference:
+          - inference/index.md
+          - Serve a model with vLLM: inference/vllm-endpoint.md
+      - Batch:
+          - Parallel matrix multiply: examples/batch.md
+      - Pipelines:
+          - MNIST task pipeline: training/task-pipeline.md
+      - Agents:
+          - agents/index.md
+          - Image agent with an endpoint: agents/endpoints-image-agent.md
+          - Image agent with a task: agents/tasks-image-agent.md
+  - Guides:
       - guides/index.md
       - Choose a machine and pricing: guides/machines.md
       - Storage and files: guides/storage.md
       - Secrets and private images: guides/secrets.md
       - Reload, cancel, and retry safely: guides/reload-cancel.md
-      - Run many jobs at once: guides/many-jobs.md
       - Progress, logs, and diagnostics: guides/progress.md
       - Async and notebooks: guides/async.md
       - Run in CI: guides/ci.md
       - YAML and the CLI: guides/yaml-cli.md
-  - 📚 Reference:
+  - Integrations:
+      - integrations/index.md
+      - Prefect: integrations/prefect.md
+  - Reference:
       - reference/index.md
       - Jobs: reference/jobs.md
       - Endpoints: reference/endpoints.md
-      - Images: reference/images.md
       - Tasks: reference/tasks.md
+      - Images: reference/images.md
       - Session and auth: reference/session.md
       - CLI and API map: reference/cli-api-map.md
       - Errors: reference/errors.md
+
+# Pages that are reached by a link only, not from the sidebar.
+not_in_nav: |
+  /guides/many-jobs.md
 
 plugins:
   - search:
