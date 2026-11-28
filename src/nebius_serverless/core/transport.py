@@ -19,6 +19,7 @@ from ..errors import (
     quota_text,
     recovery_for,
 )
+from .buckets import missing_bucket
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,9 @@ class Transport(Protocol):
     def cancel(self, job_id: str) -> dict[str, object]:
         """Request cancellation once."""
 
+    def bucket_id(self, name: str, project: str) -> str | None:
+        """The id of the bucket ``name`` in ``project``, or ``None``."""
+
 
 class EndpointTransport(Protocol):
     """The endpoint calls the client makes after a recipe is valid."""
@@ -94,17 +98,65 @@ class EndpointTransport(Protocol):
     def delete(self, endpoint_id: str) -> dict[str, object]:
         """Request deletion once."""
 
+    def bucket_id(self, name: str, project: str) -> str | None:
+        """The id of the bucket ``name`` in ``project``, or ``None``."""
 
-class _DryRuns(Protocol):
+
+class _FindsBuckets(Protocol):
+    def bucket_id(self, name: str, project: str) -> str | None: ...
+
+
+class _DryRuns(_FindsBuckets, Protocol):
     def dry_run(self, body: Mapping[str, object]) -> CreateResult: ...
 
 
-class _Creates(Protocol):
+class _Creates(_FindsBuckets, Protocol):
     def create(
         self,
         body: Mapping[str, object],
         idempotency_key: str,
     ) -> CreateResult: ...
+
+
+_S3 = "s3://"
+
+
+def resolve_buckets(
+    transport: _FindsBuckets, body: Mapping[str, object]
+) -> Mapping[str, object]:
+    """``body`` with each ``s3://<name>`` volume source replaced by the
+    bucket's id. Nebius mounts a bucket by id.
+
+    One lookup per distinct name, in the body's project. A bucket that
+    is missing, or that this account cannot see, raises ``AccessError``
+    naming it, before anything is sent. A body without such a volume is
+    returned as it is, with no lookup.
+    """
+    spec = body.get("spec")
+    volumes = spec.get("volumes") if isinstance(spec, Mapping) else None
+    if not isinstance(volumes, list) or not any(
+        str(item.get("source", "")).startswith(_S3) for item in volumes
+    ):
+        return body
+    metadata = body.get("metadata")
+    project = str(
+        metadata.get("parent_id") if isinstance(metadata, Mapping) else ""
+    )
+    ids: dict[str, str] = {}
+    resolved = []
+    for item in volumes:
+        source = str(item.get("source", ""))
+        if source.startswith(_S3):
+            name = source.removeprefix(_S3)
+            if name not in ids:
+                found = transport.bucket_id(name, project)
+                if found is None:
+                    raise missing_bucket(name, project)
+                ids[name] = found
+            item = {**item, "source": ids[name]}
+        resolved.append(item)
+    assert isinstance(spec, Mapping)
+    return {**body, "spec": {**spec, "volumes": resolved}}
 
 
 # An ambiguous create is sent again with the same key: Nebius returns
@@ -219,8 +271,10 @@ def call_transport(
     ``idempotency_key`` and body, so Nebius returns the resource it may
     already have made instead of making a second one. Definite errors
     are not retried. Returns the id, or raises what ``finish_create``
-    maps.
+    maps. ``s3://<name>`` volumes are looked up first
+    (``resolve_buckets``).
     """
+    body = resolve_buckets(transport, body)
     for attempt in range(CREATE_ATTEMPTS):
         try:
             result = scrub_result(
@@ -257,7 +311,9 @@ def call_dry_run(
 
     Returns the server's answer. A rejection raises what a create would
     raise: ``ValidationError``, ``AccessError`` or ``CapacityError``.
+    ``s3://<name>`` volumes are looked up first, as for a create.
     """
+    body = resolve_buckets(transport, body)
     try:
         result = scrub_result(transport.dry_run(body), body)
     except Error:

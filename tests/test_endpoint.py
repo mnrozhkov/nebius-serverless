@@ -173,7 +173,8 @@ def test_create_body_with_command_spot_and_token() -> None:
     assert spec["subnet_id"] == "subnet-1"
     assert spec["volumes"] == [
         {
-            "source": "s3://models",
+            # Nebius mounts a bucket by id: the name is looked up.
+            "source": "storagebucket-models",
             "container_path": "/models",
             "mode": "ro",
         }

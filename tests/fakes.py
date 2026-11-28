@@ -20,6 +20,10 @@ class FakeTransport:
         self.drop_id = False
         self.failure: str | None = None
         self.conflict_id: str | None = None
+        # Buckets by name, for s3:// volumes. None: every name exists,
+        # as storagebucket-<name>. Lookups made, in order.
+        self.buckets: dict[str, str] | None = None
+        self.bucket_lookups: list[tuple[str, str]] = []
         self.state: str | None = "PROVISIONING"
         self.states = ["RUNNING"]
         self._n = 0
@@ -74,6 +78,12 @@ class FakeTransport:
         self.cancels.append(job_id)
         return {"id": job_id, "accepted": True}
 
+    def bucket_id(self, name: str, project: str) -> str | None:
+        self.bucket_lookups.append((name, project))
+        if self.buckets is None:
+            return f"storagebucket-{name}"
+        return self.buckets.get(name)
+
 
 class FakeClock:
     """Monotonic clock that advances only when sleep is called."""
@@ -110,6 +120,10 @@ class FakeEndpointTransport:
         self.deletes: list[str] = []
         self.drop_id = False
         self.failure: str | None = None
+        # Buckets by name, for s3:// volumes. None: every name exists,
+        # as storagebucket-<name>. Lookups made, in order.
+        self.buckets: dict[str, str] | None = None
+        self.bucket_lookups: list[tuple[str, str]] = []
         self.state: str | None = "PROVISIONING"
         self.states = ["RUNNING"]
         self.urls: list[str | None] = ["https://ep.example.nebius.cloud"]
@@ -194,3 +208,9 @@ class FakeEndpointTransport:
     def delete(self, endpoint_id: str) -> dict[str, object]:
         self.deletes.append(endpoint_id)
         return {"id": endpoint_id, "resource_id": endpoint_id}
+
+    def bucket_id(self, name: str, project: str) -> str | None:
+        self.bucket_lookups.append((name, project))
+        if self.buckets is None:
+            return f"storagebucket-{name}"
+        return self.buckets.get(name)

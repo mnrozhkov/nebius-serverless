@@ -64,6 +64,13 @@ class _SdkSession:
 
         return get_sdk(self._profile)
 
+    def bucket_id(self, name: str, project: str) -> str | None:
+        """The id of the bucket ``name`` in ``project``, or ``None``."""
+        from .buckets import find_bucket
+
+        found = find_bucket(name, project=project, profile=self._profile)
+        return None if found is None else found.id
+
 
 class SdkTransport(_SdkSession):
     """Create, get, and cancel through ``JobServiceClient``.

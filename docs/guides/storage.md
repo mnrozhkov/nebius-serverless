@@ -2,11 +2,11 @@
 
 ## Mount a bucket or a volume
 
-`volumes` takes mount strings and passes them through: `source:container_path[:mode]`, or `s3://bucket:/container_path[:mode]` for an Object Storage bucket. The mode is `ro` or `rw` (default `rw`). The client does not check that the objects exist.
+`volumes` takes mount strings: `s3://<bucket name>:/container_path[:mode]` for an Object Storage bucket, or `source:container_path[:mode]` for a bucket id (`storagebucket-...`) or a filesystem. The mode is `ro` or `rw` (default `rw`).
 
 ```python
 spec = ns.JobSpec(
-    ["python", "train.py"],
+    command=["python", "train.py"],
     image="registry.example.com/team/trainer:1.4",
     gpu="h100",
     timeout="24h",
@@ -16,6 +16,8 @@ spec = ns.JobSpec(
     ],
 )
 ```
+
+Nebius mounts a bucket by its id. So on `create()` and `dry_run(server=True)`, each bucket name is looked up in the job's or endpoint's project, and its id is sent. A bucket that doesn't exist, or that your account can't see, raises `AccessError` naming it, before anything is created. The lookup needs the right to view Object Storage buckets in the project. A bucket id or a filesystem is sent as it is, with no lookup. `dry_run()` without `server=True` makes no lookup and shows the name as given. `to_cli()` prints the name too: the `nebius` CLI takes `s3://<bucket>` itself.
 
 An `s3://` string with a fourth `:profile` part raises `UnsupportedFeature`. A stopped endpoint is not billed for compute or its disk, but mounted volumes still bill.
 

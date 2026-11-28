@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..core.buckets import find_bucket
 from ..errors import AccessError, Error, TransportError
 from .runtime import MOUNT_ENV
 
@@ -210,21 +211,9 @@ class SdkTaskBackend:
         self, project: str, name: str, root: str, *, chosen: bool = True
     ) -> Bucket:
         """Look up a bucket. Never creates one."""
-        from nebius.aio.service_error import RequestError
-        from nebius.api.nebius.storage.v1 import (
-            BucketServiceClient,
-            GetBucketByNameRequest,
-        )
-
-        from ..core.session import get_sdk
-
-        sdk: Any = get_sdk(self._profile)
-        client = BucketServiceClient(sdk)
-        lookup = GetBucketByNameRequest(parent_id=project, name=name)
-        try:
-            record = client.get_by_name(lookup).wait()
-        except RequestError as exc:
-            if code_of(exc) == "NOT_FOUND" and not chosen:
+        found = find_bucket(name, project=project, profile=self._profile)
+        if found is None:
+            if not chosen:
                 raise Error(
                     f"The project's task bucket {name} does not exist in "
                     f"project {project}, so it holds no task runs.",
@@ -235,28 +224,26 @@ class SdkTaskBackend:
                         "or project= if it is in another project."
                     ),
                     status_code="NOT_FOUND",
-                ) from None
-            if code_of(exc) == "NOT_FOUND":
-                raise AccessError(
-                    f"The bucket {name} was not found in project "
-                    f"{project}. A bucket you choose must exist; this "
-                    "package never creates it.",
-                    operation="task",
-                    project=project,
-                    recovery=(
-                        "Create the bucket, or check its name in "
-                        "Task(bucket=), ns.configure(bucket=) or NS_BUCKET. "
-                        "Leave all three unset to use the project's "
-                        "default bucket."
-                    ),
-                    status_code="NOT_FOUND",
-                ) from None
-            _raise_bucket(exc, name, project, chosen=True)
+                )
+            raise AccessError(
+                f"The bucket {name} was not found in project {project}. "
+                "A bucket you choose must exist; this package never "
+                "creates it.",
+                operation="task",
+                project=project,
+                recovery=(
+                    "Create the bucket, or check its name in "
+                    "Task(bucket=), ns.configure(bucket=) or NS_BUCKET. "
+                    "Leave all three unset to use the project's default "
+                    "bucket."
+                ),
+                status_code="NOT_FOUND",
+            )
         return Bucket(
-            id=str(record.metadata.id),
+            id=found.id,
             name=name,
-            endpoint=f"https://{record.status.domain_name}",
-            region=str(record.status.region),
+            endpoint=found.endpoint,
+            region=found.region,
             root=root,
             chosen=chosen,
         )
