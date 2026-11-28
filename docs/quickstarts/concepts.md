@@ -7,8 +7,10 @@ The library runs three kinds of workloads on Nebius Serverless AI. This page sho
 | | Job | Endpoint | Task |
 | --- | --- | --- | --- |
 | Runs | one command, then stops | a server, until stopped or deleted | one Python function or script, as a job |
-| Bills | while running | while running, idle or not | while its job runs |
+| Bills | while it runs | while it runs, idle or not; not while stopped | while its job runs |
 | Use for | training, batch | serving, interactive use | functions with results, pipelines, notebooks, agents |
+
+Billing follows the [Serverless pricing page](https://docs.nebius.com/serverless/pricing-quotas): a running job or endpoint is billed for its compute and storage, and a stopped endpoint is not. A mounted bucket or filesystem is billed separately, also while the endpoint is stopped.
 
 ## Job
 
