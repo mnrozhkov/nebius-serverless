@@ -15,7 +15,7 @@ uv run python examples/inference/vllm-endpoint/serve.py
 
 ## What happens
 
-1. `ns.EndpointSpec(...)` builds a local recipe. Token auth is the default.
+1. `ns.EndpointSpec(...)` is data: what to serve. `ns.Endpoint(spec)` is the endpoint built from it. Token auth is the default. Nothing contacts Nebius yet.
 2. `create()` returns once Nebius has accepted the endpoint. It generates a random bearer token, keeps it in `endpoint.token`, and prints a notice.
 3. `wait(probe="/v1/models")` waits for `RUNNING` with a managed `https://` URL, then until `/v1/models` answers. `RUNNING` alone means the tunnel is up, not that vLLM has loaded the model. Pulling the image and loading the model take a few minutes.
 4. The script sends one request to `/v1/chat/completions` with `Authorization: Bearer <token>`, prints the reply, and deletes the endpoint.

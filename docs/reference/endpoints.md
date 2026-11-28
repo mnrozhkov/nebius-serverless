@@ -10,47 +10,54 @@ Import the package as `ns`. Machine selection (`gpu`, `cpu`), pricing, volumes, 
 
 | Name | Role |
 | --- | --- |
-| `EndpointSpec` | Local recipe. No cloud id. |
-| `Endpoint` | One Nebius endpoint after create. |
+| `EndpointSpec` | Data: what one endpoint runs. No cloud id. |
+| `Endpoint` | One Nebius endpoint built from a spec, created once with `create()`. |
 | `endpoints` | Fetch an endpoint from a saved id. |
 
-Constructing an `EndpointSpec`, loading YAML, or importing the package does not authenticate, upload, or create. A second `create()` starts another endpoint and returns another `Endpoint`. Each one bills for compute while it runs. A stopped endpoint is not billed for compute or its disk; mounted volumes still bill ([pricing](https://docs.nebius.com/serverless/pricing-quotas)).
+```python
+spec = ns.EndpointSpec(image="vllm/vllm-openai:v0.19.1", port=8000, gpu="h100")
+endpoint = ns.Endpoint(spec).create()
+endpoint.wait(probe="/v1/models")
+```
+
+Constructing an `EndpointSpec` or an `Endpoint`, loading YAML, or importing the package does not authenticate, upload, or create. Only `create()` creates the endpoint, once. For another endpoint, build another: `ns.Endpoint(spec).create()`. Each one bills for compute while it runs. A stopped endpoint is not billed for compute or its disk; mounted volumes still bill ([pricing](https://docs.nebius.com/serverless/pricing-quotas)).
 
 Synchronous methods also work inside a running event loop, such as a Jupyter cell: there they run on a worker thread and block until they end. The awaited twins (`create_async`, `get_async`, `wait_async`, `stop_async`, `start_async`, `delete_async`, `endpoints.get_async`) keep the loop responsive. Cancelling an await does not delete the endpoint. Only `delete` / `delete_async` requests deletion.
 
 This package does not stream endpoint logs. Log access stays on the CLI and the web console.
 
-`create`, `get`, `wait`, `delete`, and `endpoints.get`, plus their awaited twins, print progress on stderr the same way as the job calls ([Progress, logs, and diagnostics](../guides/progress.md)). `wait` ends with the URL under the `RUNNING` line. `quiet=True` is keyword-only and suppresses progress for that call only. `create(dry_run=True)` prints nothing.
+`create`, `get`, `wait`, `delete`, and `endpoints.get`, plus their awaited twins, print progress on stderr the same way as the job calls ([Progress, logs, and diagnostics](../guides/progress.md)). `wait` ends with the URL under the `RUNNING` line. `quiet=True` is keyword-only and suppresses progress for that call only. `dry_run()` prints nothing.
 
 ### `EndpointSpec`
 
 ```python
 ns.EndpointSpec(
-    command=None,
     *,
     image,
+    command=None,
     port=None,
     ports=None,
     gpu=None,
+    cpu=None,
     platform=None,
     preset=None,
     pricing="on-demand",
-    auth="none",
+    auth="token",
     token=None,
-    subnet_id=None,
+    token_secret=None,
     volumes=None,
     inject_files=None,
     env=None,
+    secrets=None,
     name=None,
     disk=None,
-    profile=None,
-    project=None,
-    token_secret=None,
+    shm=None,
     working_dir=None,
-    secrets=None,
     registry_secret=None,
     spot_policy=None,
-    shm=None,
+    subnet_id=None,
+    profile=None,
+    project=None,
 )
 ```
 
@@ -68,7 +75,7 @@ ns.EndpointSpec(
 | `auth` | no | `"token"` (default) or `"none"`. With `"token"`, callers send `Authorization: Bearer <token>`. `"none"` is a public URL: anyone who has it can call the endpoint, and you pay for it. The default differs from the CLI's `--auth none` on purpose and matches Nebius's own endpoint templates. Token auth needs exactly one HTTP port, which this contract already requires. Any other value raises `ValidationError`. |
 | `token` | no | Bearer token sent when `auth="token"`. Setting it with `auth="none"` raises `ValidationError`. When omitted, the client generates a random token on each create, sets `Endpoint.token`, and prints a notice. `Endpoint.reveal_token()` fetches it again later. The value is left out of `repr`, dry-run descriptions, and exception text. |
 | `subnet_id` | no | Sent when set. Omit it when the project has a single subnet. |
-| `volumes` | no | Mount strings, passed through, same form as `JobSpec`. The `s3://` `:profile` suffix raises `UnsupportedFeature`. |
+| `volumes` | no | Mount strings, same form as `JobSpec`: an `s3://<bucket name>` is looked up and sent as the bucket's id on `create()` and `dry_run(server=True)`. The `s3://` `:profile` suffix raises `UnsupportedFeature`. |
 | `inject_files` | no | `local_path:container_path` strings, same form and 64 KiB limit as `JobSpec`. Files are read on create. Not a YAML key, as for `JobSpec`. |
 | `env` | no | `dict[str, str]`. Values are sent on create and left out of dry-run descriptions and exception text. Use `secrets` for tokens. |
 | `name` | no | Console label (`metadata.name`), sent unchanged on every create. When omitted, each `create()` generates a new `endpoint-` plus 12 hex characters and the returned handle's `name` is the one sent, so a loop over one recipe gives distinct names. A dry run generates one too, so it cannot predict the name a later create sends. The recipe's `name` attribute stays `None`. It is not a lookup key. |
@@ -84,7 +91,9 @@ ns.EndpointSpec(
 
 There is no `timeout` or `restart_attempts` parameter. An endpoint has no job deadline, and the endpoint API has no restart count. `shm` follows the job rule: `16Gi` on GPU, none on CPU, unless set.
 
-After construction these attributes are readable: `command`, `image`, `port` (`None` when `ports` was used), `ports` (normalized strings such as `"8000/http"`), `gpu`, `platform`, `preset`, `pricing`, `auth`, `token`, `subnet_id`, `volumes`, `inject_files`, `env`, `name`, `disk`, `profile`, `project`, `token_secret`, `working_dir`, `secrets`, `registry_secret`, `spot_policy`, `shm`. `token` is the value passed in, or `None` when it will be generated or read from `token_secret`. `command` is `None` when the image entrypoint is kept. `env` and `secrets` are tuples of `(key, value)` pairs.
+Each argument is readable as an attribute of the same name. `port` is `None` when `ports` was used, and `ports` holds normalized strings such as `"8000/http"`. `token` is a Pydantic `SecretStr`: `spec.token.get_secret_value()` reads it, and it is `None` when it will be generated or read from `token_secret`. `command` is `None` when the image entrypoint is kept. `env` and `secrets` are dicts.
+
+`EndpointSpec` is data, as [`JobSpec`](jobs.md#specs-are-data) is: frozen, compared by value, with `clone(**changes)`, `to_dict(redact=True)`, `to_yaml(redact=True)`, `from_yaml(path)`, `model_json_schema()` and `model_validate(data)`. `to_dict` and `to_yaml` write the token as `"<hidden>"` unless `redact=False`.
 
 ### `EndpointSpec.from_yaml`
 
@@ -94,66 +103,82 @@ ns.EndpointSpec.from_yaml(path) -> EndpointSpec
 
 Load a schema-version-1 endpoint document. Relative strings inside the document are not expanded.
 
-Allowed keys: `schema_version`, `kind`, `image`, `command`, `port`, `ports`, `gpu`, `platform`, `preset`, `pricing`, `auth`, `subnet_id`, `volumes`, `env`, `name`, `disk`, `token_secret`, `working_dir`, `secrets`, `registry_secret`, `spot_policy`, `shm`.
+Allowed keys: `schema_version`, `kind`, `image`, `command`, `port`, `ports`, `gpu`, `cpu`, `platform`, `preset`, `pricing`, `auth`, `subnet_id`, `volumes`, `env`, `name`, `disk`, `token_secret`, `working_dir`, `secrets`, `registry_secret`, `spot_policy`, `shm`.
 
 `schema_version` must be `1` and `kind` must be `endpoint`. A `kind: job` document is rejected and points at `JobSpec.from_yaml`; `JobSpec.from_yaml` does the same for `kind: endpoint`. `command` may be omitted. When present it is a list of strings. `port` is an integer; `ports` is a list in the Python form, and only one of them may be set. `gpu` may be omitted for CPU. `gpu: cpu` is rejected. Unknown keys, duplicate keys, aliases, anchors, tags, merge keys, and a document over 1 MiB are rejected. `env` values are treated like the Python values: sent on create, omitted from dry-run descriptions and exception text. A `token` key is rejected with `ValidationError`, because YAML files are often committed: store the token in MysteryBox and set `token_secret`, or pass `token=` in Python. The error never contains the value.
 
-### `EndpointSpec.create`
-
-```python
-spec.create(dry_run=False, *, region=None, project=None, quiet=False, idempotency_key=None) -> Endpoint
-spec.create(dry_run=True, *, region=None, project=None, quiet=False) -> dict
-```
-
-`create()` blocks until Nebius has accepted the endpoint and the id is known, then returns an `Endpoint`. It does not wait until the URL is ready. Acceptance is not readiness.
-
-`create(dry_run=True)` builds the request, returns that description, and does not call create. Project and region come from `project=` / `region=` when passed, otherwise from the active SDK profile (`profile=` on the `EndpointSpec` selects it). A missing or ambiguous project or region raises `ValidationError` before create.
-
-The description includes `image`, `command` and `args` when a command was set, `ports` (normalized strings such as `["8000/http", "6379/tcp"]`), `project`, `region`, `platform`, `preset`, `pricing`, `auth`, `token` when `auth="token"`, `subnet_id` when set, `volumes` when set, `inject_files` when set, `env` (key names only), `name`, `disk`, and `shm` when sent. `token` is the word `"provided"` or `"generated"`, never the value. Env values and inject-file contents are not included.
-
-`region` is the project region shown in the description; Nebius resolves `gpu`/`cpu` there at create. `project` on this call overrides `EndpointSpec.project`.
-
-An optional `transport=` keyword replaces the Nebius SDK client. Tests use it. Scripts leave it unset.
-
-`idempotency_key=` works as for jobs ([`JobSpec.create`](jobs.md#jobspeccreate)). With a key you pass, token auth needs `token=` or `token_secret=`: a token generated in another process would differ, so a reconnected endpoint would not match it.
-
-### `EndpointSpec.to_cli`
-
-```python
-spec.to_cli(*, project=None) -> str
-```
-
-The `nebius ai endpoint create` command for this recipe, as for [`JobSpec.to_cli`](jobs.md#jobspecto_cli): `--container-port` per port, `--auth`, and `--token-secret` by id. A `token=` value is never printed; a `#` note says to add `--token` yourself.
-
-### `EndpointSpec.create_async`
-
-```python
-await spec.create_async(dry_run=False, *, region=None, project=None, quiet=False)
-```
-
-Same call as `create`. Cancelling the await leaves the endpoint running when create was already accepted.
-
 ### Changing a spec
 
-A spec is frozen data. `spec.clone(**changes)` returns a copy with the changes, checked like the constructor's arguments, so a mistake raises `ValidationError` at once. `spec.clone()` equals `spec`.
+Use `spec.clone(**changes)`, which checks a change like the constructor's arguments. `spec.clone()` equals `spec`.
 
 Pydantic's `model_copy(update=...)` and `model_construct()` skip those checks. `ns.Endpoint(spec)` checks the spec it gets again and raises `ValidationError` with the constructor's message, without env values or tokens. So a spec made that way cannot be created, dry-run, or turned into a CLI command. A valid spec is kept as it is: `ns.Endpoint(spec).spec == spec`.
 
 ## Endpoint
 
-One Nebius endpoint id. You get an `Endpoint` from `EndpointSpec.create()` or `endpoints.get()`. Do not construct it yourself.
+One endpoint on Nebius: built from a spec, created once, then used.
+
+```python
+ns.Endpoint(spec)
+ns.Endpoint(*, image, **fields)           # the EndpointSpec fields
+ns.Endpoint(command, *, image, **fields)  # with a command
+```
+
+Building an `Endpoint` contacts nothing. `create()` sends the endpoint once and sets `id` and `token`. The other calls need a created endpoint. `ns.Endpoint(spec)` checks the spec again (see [Changing a spec](#changing-a-spec)).
+
+[`ns.endpoints.get(id)`](#endpointsget) returns an `Endpoint` for one that already exists. Its spec is not known, so `spec`, `dry_run`, `to_cli` and `create` raise on it. Use `record`.
 
 Property reads do not perform I/O.
 
 | Property | Meaning |
 | --- | --- |
-| `id` | Nebius endpoint id. |
-| `name` | Display name from the recipe, or from the fetched metadata. Lookup ignores it. |
+| `spec` | The spec this endpoint was built from. Raises on one from `endpoints.get`. |
+| `id` | Nebius endpoint id, or `None` before `create()`. |
+| `name` | Display name: the spec's `name`, or the one `create()` generated. |
 | `status` | Raw `status.state` string. Before the first successful fetch, this is the state from the create response, or `None` when create did not include one. |
 | `record` | Last fetched endpoint JSON, or `None` before the first successful `get` or `wait`. `spec.auth_token` is removed from fetched JSON. |
 | `url` | The first managed `https://` URL in the last fetch, or `None` when it has none. |
 | `urls` | Every managed URL in the last fetch, in API order: `https://` for HTTP ports, `tls://` for TCP ports. |
-| `token` | Bearer token from this create call, or `None` on an endpoint loaded by `endpoints.get` and when `auth="none"`. |
+| `token` | Bearer token from this create call or from `reveal_token()`. `None` when `auth="none"`, with `token_secret`, and on an endpoint from `endpoints.get` until `reveal_token()`. |
+
+### `Endpoint.dry_run`
+
+```python
+endpoint.dry_run(*, server=False, region=None, project=None) -> dict
+```
+
+The create request as data. Creates nothing. Project and region come from `project=` / `region=` when passed, otherwise from the active SDK profile (`profile=` on the spec selects it). A missing or ambiguous project or region raises `ValidationError`.
+
+The description includes `image`, `command` and `args` when a command was set, `ports` (normalized strings such as `["8000/http", "6379/tcp"]`), `project`, `region`, `gpu`, `cpu` or `platform` and `preset`, `pricing`, `auth`, `token` when `auth="token"`, `subnet_id` when set, `volumes` when set, `inject_files` when set, `env` (key names only), `name`, `disk`, and `shm` when sent. `token` is the word `"provided"` or `"generated"`, never the value. Env values and inject-file contents are not included.
+
+`server=True` also sends the request to Nebius with `dry_run` set: Nebius validates it and creates nothing. Its answer is under `"server"`. A rejection raises what `create()` would raise. Bucket names in `volumes` are looked up first.
+
+### `Endpoint.to_cli`
+
+```python
+endpoint.to_cli(*, project=None) -> str
+```
+
+The `nebius ai endpoint create` command for this spec, as for [`Job.to_cli`](jobs.md#jobto_cli): `--container-port` per port, `--auth`, and `--token-secret` by id. A `token=` value is never printed; a `#` note says to add `--token` yourself.
+
+### `Endpoint.create`
+
+```python
+endpoint.create(*, region=None, project=None, idempotency_key=None, quiet=False) -> Endpoint
+```
+
+Creates the endpoint on Nebius, once, and returns this `Endpoint`. It blocks until Nebius has accepted the endpoint and the id is known. It does not wait until the URL is ready: acceptance is not readiness. A second `create()` on the same `Endpoint` raises `ValidationError`. Without `token` or `token_secret`, a random token is generated, kept in `endpoint.token`, and a notice is printed.
+
+`region` and `project` work as for `dry_run`. `project` on this call overrides `EndpointSpec.project`. An optional `transport=` keyword replaces the Nebius SDK client. Tests use it. Scripts leave it unset.
+
+`idempotency_key=` works as for jobs ([`Job.create`](jobs.md#jobcreate)). With a key you pass, token auth needs `token=` or `token_secret=`: a token generated in another process would differ, so a reconnected endpoint would not match it.
+
+### `Endpoint.create_async`
+
+```python
+await endpoint.create_async(*, region=None, project=None, idempotency_key=None, quiet=False) -> Endpoint
+```
+
+Same call as `create`. Cancelling the await leaves the endpoint running when create was already accepted.
 
 ### `Endpoint.get`
 
@@ -259,7 +284,7 @@ ns.endpoints.get(endpoint_id, *, profile=None, project=None, quiet=False) -> End
 
 One `nebius ai endpoint get`, starting from an id string. Returns an `Endpoint` whose `record` is already filled. Does not create an endpoint. `token` is `None`; call `reveal_token()` to fetch it.
 
-`profile` and `project` select the SDK profile for this fetch. `transport=` is the same test injection as on `EndpointSpec.create`.
+`profile` and `project` select the SDK profile for this fetch. `transport=` is the same test injection as on `Endpoint.create`.
 
 ### `endpoints.get_async`
 
@@ -274,11 +299,11 @@ Same fetch as `endpoints.get`.
 - HTTP helpers, inference clients, and application health probes. The caller uses `endpoint.url`.
 - A context manager that deletes on exit. Process death would leave the endpoint billing, and the API has no remote lifetime to enforce.
 - `--public` / a public IP. The managed `https://` URL does not need it.
-- `restart`, `list`, `delete` of a recipe that was never created, `get-by-name`, and `wait(until="deleted")`. `stop` and `start` are supported.
+- `restart`, `list`, `delete` of an endpoint that was never created, `get-by-name`, and `wait(until="deleted")`. `stop` and `start` are supported.
 - Secret selectors by name or `ID@VERSION`, which the CLI resolves. `secrets`, `token_secret`, and `registry_secret` take MysteryBox ids.
 - Source upload and Python function serving.
 - DevLabs, scaling, and extra replicas. One preset is one machine.
 
 ## Names
 
-This surface names each type after the API. `EndpointSpec` is the recipe, as in the API's `EndpointSpec`. `Endpoint` is the cloud resource with an `aiendpoint-…` id, as in the API, the CLI (`nebius ai endpoint`), the console, and the `endpoints.get` collection. Jobs follow the same rule: `JobSpec` is the recipe and `Job` is the `aijob-…` resource. One recipe can create many resources, because each `create()` makes a new id. `create` and `delete` match `nebius ai endpoint create` and `nebius ai endpoint delete`. `auth` defaults to `"token"`, unlike the CLI's `--auth none`: a billing GPU URL is public only when the code says `auth="none"`. `pricing` defaults to `"on-demand"`, matching `JobSpec`.
+This surface names each type after the API. `EndpointSpec` is the spec, as in the API's `EndpointSpec`. `Endpoint` is the cloud resource with an `aiendpoint-…` id, as in the API, the CLI (`nebius ai endpoint`), the console, and the `endpoints.get` collection. Jobs follow the same rule: `JobSpec` is the spec and `Job` is the `aijob-…` resource. One spec can make many resources: each `ns.Endpoint(spec).create()` makes a new id. `create` and `delete` match `nebius ai endpoint create` and `nebius ai endpoint delete`. `auth` defaults to `"token"`, unlike the CLI's `--auth none`: a billing GPU URL is public only when the code says `auth="none"`. `pricing` defaults to `"on-demand"`, matching `JobSpec`.

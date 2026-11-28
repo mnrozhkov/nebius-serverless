@@ -2,7 +2,7 @@
 
 ## Progress
 
-`create`, `get`, `wait`, `cancel`, and `jobs.get`, plus their awaited twins, print progress on stderr. An interactive terminal shows a Rich spinner. The job id is cyan, an in-progress state is yellow, success is green, and failure is red. The words stay in the line, so color is not the only signal. A notebook, a CI run (`CI`, `GITHUB_ACTIONS`, or `GITLAB_CI`), a pipe, or a dumb terminal gets append-only lines with no color. `NO_COLOR` turns color off and keeps the spinner. `create(dry_run=True)` prints nothing.
+`create`, `get`, `wait`, `cancel`, and `jobs.get`, plus their awaited twins, print progress on stderr. An interactive terminal shows a Rich spinner. The job id is cyan, an in-progress state is yellow, success is green, and failure is red. The words stay in the line, so color is not the only signal. A notebook, a CI run (`CI`, `GITHUB_ACTIONS`, or `GITLAB_CI`), a pipe, or a dumb terminal gets append-only lines with no color. `NO_COLOR` turns color off and keeps the spinner. `dry_run()` prints nothing.
 
 Endpoint calls print the same way, and `wait` ends with the URL under the `RUNNING` line.
 
@@ -11,18 +11,18 @@ Endpoint calls print the same way, and `wait` ends with the URL under the `RUNNI
 `quiet=True` is keyword-only. It suppresses progress for that call only. It is not stored on the `Job`, it does not suppress exceptions or diagnostic logs, and it is not sent to Nebius. Stdout still gets what your code prints:
 
 ```python
-job = spec.create(quiet=True)
+job = ns.Job(spec).create(quiet=True)
 print(job.id)
 record = job.wait(quiet=True)
 print(job.id, record["status"]["state"])
 ```
 
 ```python
-job = spec.create()      # submission line
-job.wait()               # state, spinner, outcome
+job = ns.Job(spec).create()  # submission line
+job.wait()                   # state, spinner, outcome
 
-job = spec.create(quiet=True)
-job.wait()               # progress is visible again
+job = ns.Job(spec).create(quiet=True)
+job.wait()                   # progress is visible again
 job.wait(quiet=True)
 ```
 

@@ -4,7 +4,7 @@ Keep tokens in MysteryBox instead of `env`. The ids below are placeholders.
 
 ```python
 spec = ns.JobSpec(
-    ["python", "train.py", "--config", "config.yaml"],
+    command=["python", "train.py", "--config", "config.yaml"],
     image="registry.example.com/team/trainer:1.4",
     gpu="h100",
     timeout="24h",
@@ -17,7 +17,7 @@ spec = ns.JobSpec(
     registry_secret="mbsecver-...",  # (3)!
     volumes=["s3://my-data:/workspace/data:ro"],
 )
-print(spec.create(dry_run=True))  # (4)!
+print(ns.Job(spec).dry_run())  # (4)!
 ```
 
 1.  Plain values. They are sent on create and left out of dry-run descriptions and exception text. Do not put tokens here.

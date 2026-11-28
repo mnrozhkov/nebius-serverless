@@ -66,6 +66,7 @@ theme:
 
 nav:
   - Home: index.md
+  - What's new in 0.2.0: whats-new.md
   - 🚀 Quickstarts:
       - quickstarts/index.md
       - Install and authenticate: quickstarts/install.md

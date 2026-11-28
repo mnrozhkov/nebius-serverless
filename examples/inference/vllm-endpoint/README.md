@@ -5,7 +5,7 @@ Serves `Qwen/Qwen3-0.6B` with vLLM's OpenAI-compatible server on one H100 endpoi
 ## What this example does
 
 - [`serve.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/inference/vllm-endpoint/serve.py) creates the endpoint, waits until `/v1/models` answers, sends one request to `/v1/chat/completions`, prints the reply, and deletes the endpoint in `finally`, also when a step fails or you press Ctrl-C.
-- [`endpoint.yaml`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/inference/vllm-endpoint/endpoint.yaml) is the same recipe as YAML.
+- [`endpoint.yaml`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/inference/vllm-endpoint/endpoint.yaml) is the same spec as YAML.
 - The endpoint uses token auth, the default: `create()` generates a random token, keeps it in `endpoint.token`, and callers send `Authorization: Bearer <token>`.
 
 ## Requirements
@@ -30,13 +30,13 @@ An endpoint bills for compute from create until it is stopped or deleted. Closin
 uv run python examples/inference/vllm-endpoint/serve.py
 ```
 
-The same recipe from YAML:
+The same spec from YAML:
 
 ```python
 import nebius_serverless as ns
 
 spec = ns.EndpointSpec.from_yaml("examples/inference/vllm-endpoint/endpoint.yaml")
-print(spec.create(dry_run=True))  # the create request; nothing is created
+print(ns.Endpoint(spec).dry_run())  # the create request; nothing is created
 ```
 
 ## Expected output

@@ -31,13 +31,13 @@ Run `nvidia-smi` on one on-demand H100, wait for it, and print the record. The s
     --8<-- "examples/quickstarts/job_quickstart.sh"
     ```
 
-    `spec.to_cli()` prints this command for any recipe. See [YAML and the CLI](../guides/yaml-cli.md).
+    `job.to_cli()` prints this command for any job. See [YAML and the CLI](../guides/yaml-cli.md).
 
-`create(dry_run=True)` returns the create request and creates nothing: use it to check a recipe first.
+`job.dry_run()` returns the create request and creates nothing: use it to check a job first. `job.dry_run(server=True)` also asks Nebius to validate it, and still creates nothing.
 
 ## What happens
 
-1. `ns.JobSpec(...)` builds a local recipe. Nothing contacts Nebius yet.
+1. `ns.JobSpec(...)` is data: what to run. `ns.Job(spec)` is the job built from it. Nothing contacts Nebius yet.
 2. `create()` sends the request and returns once Nebius has accepted the job and its id is known. It prints the id. It does not wait for the container.
 3. `wait()` polls about every 10 seconds and prints each new state until a final one.
 4. `display()` prints the record: the machine Nebius picked, disk, timings, and the final state.

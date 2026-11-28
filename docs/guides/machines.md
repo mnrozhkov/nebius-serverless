@@ -22,7 +22,7 @@ The client checks only the shape (`h100:0`, `:8` and `gpu="cpu"` raise `Validati
 
 ```python
 spec = ns.JobSpec(
-    ["python", "train.py"],
+    command=["python", "train.py"],
     image="registry.example.com/team/trainer:1.4",
     gpu="h100",
     timeout="24h",
