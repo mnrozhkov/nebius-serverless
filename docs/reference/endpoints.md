@@ -29,7 +29,7 @@ How an endpoint moves through its states, and the calls that move it. [How jobs,
 
 --8<-- "docs/includes/diagrams/endpoint.md"
 
-## Contract
+## Overview
 
 | Name | Role |
 | --- | --- |
@@ -40,8 +40,6 @@ How an endpoint moves through its states, and the calls that move it. [How jobs,
 Constructing an `Endpoint` or an `EndpointSpec`, loading YAML, or importing the package does not authenticate, upload, or create. Only `create()` creates the endpoint, once. For another endpoint, build another `ns.Endpoint(...)`. Each one bills for compute while it runs. A stopped endpoint is not billed for compute or its disk; mounted volumes still bill ([pricing](https://docs.nebius.com/serverless/pricing-quotas)).
 
 Synchronous methods also work inside a running event loop, such as a Jupyter cell: there they run on a worker thread and block until they end. The awaited twins (`create_async`, `get_async`, `wait_async`, `stop_async`, `start_async`, `delete_async`, `endpoints.get_async`) keep the loop responsive. Cancelling an await does not delete the endpoint. Only `delete` / `delete_async` requests deletion.
-
-This package does not stream endpoint logs. Log access stays on the CLI and the web console.
 
 `create`, `get`, `wait`, `delete`, and `endpoints.get`, plus their awaited twins, print progress on stderr the same way as the job calls ([Progress, logs, and diagnostics](../guides/progress.md)). `wait` ends with the URL under the `RUNNING` line. `quiet=True` is keyword-only and suppresses progress for that call only. `dry_run()` prints nothing.
 
@@ -329,16 +327,13 @@ The keys are `schema_version`, `kind`, and the same keys as the parameters, exce
 
 Use `spec.clone(**changes)`, which checks a change like the constructor's arguments. Pydantic's `model_copy(update=...)` and `model_construct()` skip the checks, so `ns.Endpoint(spec)` checks the spec again: an invalid one raises `ValidationError` with the constructor's message, without env values or tokens, and a valid one is kept as it is (`ns.Endpoint(spec).spec == spec`).
 
-## Out of scope
+## Not supported
 
-- HTTP helpers, inference clients, and application health probes. The caller uses `endpoint.url`.
-- A context manager that deletes on exit. Process death would leave the endpoint billing, and the API has no remote lifetime to enforce.
-- `--public` / a public IP. The managed `https://` URL does not need it.
-- `restart`, `list`, `delete` of an endpoint that was never created, `get-by-name`, and `wait(until="deleted")`. `stop` and `start` are supported.
-- Secret selectors by name or `ID@VERSION`, which the CLI resolves. `secrets`, `token_secret`, and `registry_secret` take MysteryBox ids.
-- Source upload and Python function serving.
-- DevLabs, scaling, and extra replicas. One preset is one machine.
+Things you might look for, and what to use instead:
 
-## Names
-
-This surface names each type after the API. `EndpointSpec` is the spec, as in the API's `EndpointSpec`. `Endpoint` is the cloud resource with an `aiendpoint-…` id, as in the API, the CLI (`nebius ai endpoint`), the console, and the `endpoints.get` collection. Jobs follow the same rule: `JobSpec` is the spec and `Job` is the `aijob-…` resource. One spec can make many resources: each `ns.Endpoint(spec).create()` makes a new id. `create` and `delete` match `nebius ai endpoint create` and `nebius ai endpoint delete`. `auth` defaults to `"token"`, unlike the CLI's `--auth none`: a billing GPU URL is public only when the code says `auth="none"`. `pricing` defaults to spot on a GPU machine, matching `JobSpec`.
+- **Listing endpoints, or getting one by name.** Use `nebius ai endpoint list`. `ns.endpoints.get` takes an id.
+- **Logs.** Use the Nebius CLI or the web console. This package does not stream them.
+- **A context manager that deletes on exit.** A process that dies would leave the endpoint billing, and the API has no remote lifetime to enforce. Call `delete()` in a `finally`, as [First endpoint](../quickstarts/first-endpoint.md) does.
+- **A public IP** (`--public`). The managed `https://` URL doesn't need one.
+- **Secret names.** `secrets`, `token_secret` and `registry_secret` take MysteryBox ids, not the names or `ID@VERSION` selectors the CLI resolves.
+- **Scaling and replicas.** One preset is one machine.

@@ -46,7 +46,7 @@ The same types as above. The endpoint id is stored on `resource_id` when it is k
 | Type | When |
 | --- | --- |
 | `ValidationError` | Bad command, image, port, auth, machine selector, YAML, a create Nebius rejected (with its code and reason), or missing project or region. |
-| `UnsupportedFeature` | Spot on CPU, and the shapes under [Out of scope](endpoints.md#out-of-scope). |
+| `UnsupportedFeature` | Spot on CPU, an `s3://` volume with a `:profile` part, and a function YAML document. |
 | `AccessError` | Authentication or permission failure from the SDK. |
 | `CapacityError` | The API rejected the endpoint for quota or capacity. |
 | `TransportError` | The call failed and there is no reason to think create was accepted. |
