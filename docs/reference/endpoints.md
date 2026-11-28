@@ -133,6 +133,12 @@ await spec.create_async(dry_run=False, *, region=None, project=None, quiet=False
 
 Same call as `create`. Cancelling the await leaves the endpoint running when create was already accepted.
 
+### Changing a spec
+
+A spec is frozen data. `spec.clone(**changes)` returns a copy with the changes, checked like the constructor's arguments, so a mistake raises `ValidationError` at once. `spec.clone()` equals `spec`.
+
+Pydantic's `model_copy(update=...)` and `model_construct()` skip those checks. `ns.Endpoint(spec)` checks the spec it gets again and raises `ValidationError` with the constructor's message, without env values or tokens. So a spec made that way cannot be created, dry-run, or turned into a CLI command. A valid spec is kept as it is: `ns.Endpoint(spec).spec == spec`.
+
 ## Endpoint
 
 One Nebius endpoint id. You get an `Endpoint` from `EndpointSpec.create()` or `endpoints.get()`. Do not construct it yourself.

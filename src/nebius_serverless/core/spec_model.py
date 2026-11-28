@@ -152,6 +152,19 @@ class SpecModel(BaseModel):
         values.update(changes)
         return type(self)(**values)
 
+    def _checked(self: _S) -> _S:
+        """This spec, run through the constructor's checks again.
+
+        ``model_copy(update=...)`` and ``model_construct()`` make specs
+        that skipped the checks. ``Job`` and ``Endpoint`` call this on
+        the spec they get, so such a spec cannot reach Nebius. Raises
+        ``ValidationError`` as the constructor would. A valid spec is
+        returned as it is; one whose values the checks change, such as
+        a ``timeout`` given as text, comes back as the checks leave it.
+        """
+        checked = type(self).model_validate(self.model_dump(warnings=False))
+        return self if checked == self else checked
+
     def to_dict(self, *, redact: bool = True) -> dict[str, Any]:
         """The spec as JSON values.
 

@@ -62,6 +62,10 @@ class Job:
     Its ``spec`` is not known, so ``spec``, ``dry_run``, ``to_cli`` and
     ``create`` raise on it. Use ``record``.
 
+    ``ns.Job(spec)`` checks the spec again, so a spec changed with
+    Pydantic's ``model_copy`` or made with ``model_construct`` cannot
+    skip the checks. Change a spec with ``spec.clone(...)``.
+
     Property reads do not perform I/O. ``wait`` polls until the state is
     terminal or the local timeout expires. It does not cancel the job.
 
@@ -124,7 +128,9 @@ class Job:
                     operation=_OP,
                     recovery="Use spec.clone(...) to change a spec.",
                 )
-            self._spec: JobSpec | None = spec
+            # A spec from model_copy() or model_construct() skipped the
+            # checks: check it again here.
+            self._spec: JobSpec | None = spec._checked()
         else:
             self._spec = JobSpec(command=spec, **fields)
         self._id: str | None = None

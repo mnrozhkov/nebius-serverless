@@ -137,6 +137,10 @@ class Endpoint:
     already exists. Its ``spec`` is not known, so ``spec``, ``dry_run``,
     ``to_cli`` and ``create`` raise on it. Use ``record``.
 
+    ``ns.Endpoint(spec)`` checks the spec again, so a spec changed with
+    Pydantic's ``model_copy`` or made with ``model_construct`` cannot
+    skip the checks. Change a spec with ``spec.clone(...)``.
+
     Property reads do not perform I/O. ``wait`` polls until the endpoint
     is ready or will not become ready. Nothing here stops the endpoint
     except ``stop``, and nothing deletes it except ``delete``.
@@ -191,7 +195,9 @@ class Endpoint:
                     operation=_OP,
                     recovery="Use spec.clone(...) to change a spec.",
                 )
-            self._spec: EndpointSpec | None = spec
+            # A spec from model_copy() or model_construct() skipped the
+            # checks: check it again here.
+            self._spec: EndpointSpec | None = spec._checked()
         else:
             self._spec = EndpointSpec(command=spec, **fields)
         self._id: str | None = None
