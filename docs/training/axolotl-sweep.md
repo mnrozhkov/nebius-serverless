@@ -1,4 +1,9 @@
---8<-- "examples/training/axolotl-sweep/README.md"
+--8<-- "examples/training/axolotl-sweep/README.md:intro"
+
+[View example files ↗](https://github.com/mnrozhkov/nebius-serverless/tree/main/examples/training/axolotl-sweep) · [Related reference: Jobs →](../reference/jobs.md)
+{ .ns-actions }
+
+--8<-- "examples/training/axolotl-sweep/README.md:body"
 
 ## Source
 

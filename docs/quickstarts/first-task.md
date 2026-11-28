@@ -1,6 +1,9 @@
 # First task
 
-Run a Python function and a bash script on Nebius as if they were local calls, and pass the result of one to the next:
+Run a Python function and a bash script on Nebius as if they were local calls, and pass the result of one to the next.
+
+View example files ↗: [`task_quickstart.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/task_quickstart.py) · [Related reference: Tasks →](../reference/tasks.md)
+{ .ns-actions }
 
 ```python title="examples/quickstarts/task_quickstart.py"
 --8<-- "examples/quickstarts/task_quickstart.py"

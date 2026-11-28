@@ -1,7 +1,10 @@
+<!-- --8<-- [start:intro] -->
 # Serve a model with vLLM
 
 Serves `Qwen/Qwen3-0.6B` with vLLM's OpenAI-compatible server on one H100 endpoint behind a bearer token, sends one chat request, and deletes the endpoint.
+<!-- --8<-- [end:intro] -->
 
+<!-- --8<-- [start:body] -->
 ## What this example does
 
 - [`serve.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/inference/vllm-endpoint/serve.py) creates the endpoint, waits until `/v1/models` answers, sends one request to `/v1/chat/completions`, prints the reply, and deletes the endpoint in `finally`, also when a step fails or you press Ctrl-C.
@@ -89,3 +92,4 @@ endpoint.wait(probe="/v1/models")  # the model loads again
 - **`RUNNING`, but requests fail.** `RUNNING` with a URL means the tunnel is up, not that vLLM has loaded the model. Wait with `probe=`, as `serve.py` does.
 - **`AccessError` from the probe.** The endpoint answered 401 or 403: the handle has no token or the wrong one. Call `reveal_token()` or pass `token=` to `wait`.
 - **`WaitTimeout` after 60 minutes.** The endpoint is unchanged and may still be billing. Call `wait()` again, or `delete()`.
+<!-- --8<-- [end:body] -->

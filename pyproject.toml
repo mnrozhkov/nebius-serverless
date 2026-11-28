@@ -65,6 +65,9 @@ dev = [
 # the docs workflow builds on 3.12.
 docs = [
     "mkdocs-material[imaging]==9.8.2; python_version >= '3.11'",
+    # /llms.txt and a Markdown copy of each page, for agents and for
+    # "Copy page as Markdown".
+    "mkdocs-llmstxt==0.5.1; python_version >= '3.11'",
 ]
 
 [tool.ruff]

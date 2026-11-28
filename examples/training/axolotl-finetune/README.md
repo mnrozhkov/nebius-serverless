@@ -1,7 +1,10 @@
+<!-- --8<-- [start:intro] -->
 # Fine-tune a model with Axolotl
 
 Fine-tunes `Qwen/Qwen2.5-0.5B` with QLoRA on one spot H100, then copies the checkpoints and adapter to Object Storage. It is the Python version of the [Serverless AI Cookbook Axolotl recipe](https://github.com/nebius/serverless-ai-cookbook/blob/main/training/axolotl-finetuning/README.md).
+<!-- --8<-- [end:intro] -->
 
+<!-- --8<-- [start:body] -->
 ## What this example does
 
 - [`finetune.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/training/axolotl-finetune/finetune.py) creates one job running `axolotl train` in `docker.io/axolotlai/axolotl:main-20260309-py3.11-cu128-2.9.1`, waits for it, and prints the final record.
@@ -58,3 +61,4 @@ nebius ai job logs <job-id>
 - **Writes to `debug.log` fail on the bucket.** Axolotl appends to `debug.log` in its `output_dir`, and the S3 mount does not support that. Keep `output_dir: /workspace/output` on the local disk, as `config.yaml` does, and copy the result after training.
 - **The job ends in `ERROR`.** The final `wait()` line and `display()` show the reason in `status.state_details`, for example `NotEnoughResources` or `Preempted`. Try again, switch to on-demand, or set `preemption_retries`.
 - **`CapacityError` on create.** The project's quota is too small. The message names the quota, the amount requested, and the limit.
+<!-- --8<-- [end:body] -->

@@ -1,6 +1,9 @@
 # First job
 
-Run `nvidia-smi` on one on-demand H100, wait for it, and print the record. The same job in three forms:
+Run `nvidia-smi` on one on-demand H100, wait for it, and print the record. The same job in three forms.
+
+View example files ↗: [`job_quickstart.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/job_quickstart.py) · [`job_quickstart.yaml`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/job_quickstart.yaml) · [`job_quickstart.sh`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/job_quickstart.sh) · [Related reference: Jobs →](../reference/jobs.md)
+{ .ns-actions }
 
 === "Python"
 

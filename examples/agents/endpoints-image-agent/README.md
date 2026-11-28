@@ -1,9 +1,12 @@
+<!-- --8<-- [start:intro] -->
 # An image agent with an endpoint
 
 A [Pydantic AI](https://pydantic.dev/docs/ai/) agent makes the keyframe for a video ad. It starts a Sana endpoint on an H100, generates an image, looks at it, and stops the endpoint. Our code deletes every endpoint the run created, however the run ends.
 
 It follows lessons 2.2 and 2.3 of the course *Production AI agents for media generation*, with `ns.Endpoint` in place of the course's CLI wrappers.
+<!-- --8<-- [end:intro] -->
 
+<!-- --8<-- [start:body] -->
 ## What this example does
 
 - [`tools.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/agents/endpoints-image-agent/tools.py) has the GPU tools. It uses the library only, with no agent framework.
@@ -83,3 +86,4 @@ nebius ai endpoint delete --id <endpoint-id>
 | `RuntimeError: The sana endpoint ... is ERROR` | No free GPU, or the container failed | See the endpoint's logs in the console. `run_agent` deletes it |
 | `WaitTimeout` from `start_endpoint` | The model didn't answer within 30 minutes | See the endpoint's logs. `run_agent` deletes it |
 | An `agent-sana-...` endpoint exists after the run | The process died, or an interrupt landed during `create()` | Delete it with `nebius ai endpoint delete --id <endpoint-id>` |
+<!-- --8<-- [end:body] -->

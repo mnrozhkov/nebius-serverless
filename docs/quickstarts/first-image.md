@@ -1,6 +1,9 @@
 # First image
 
-Build a container image from a Dockerfile on Nebius, then run a job on it. There is no Docker on your machine and no registry setup:
+Build a container image from a Dockerfile on Nebius, then run a job on it. There is no Docker on your machine and no registry setup.
+
+View example files ↗: [`image_quickstart.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/image_quickstart.py) · [Related reference: Images →](../reference/images.md)
+{ .ns-actions }
 
 ```python title="examples/quickstarts/image_quickstart.py"
 --8<-- "examples/quickstarts/image_quickstart.py"

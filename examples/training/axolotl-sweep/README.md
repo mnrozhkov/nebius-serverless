@@ -1,7 +1,10 @@
+<!-- --8<-- [start:intro] -->
 # Parallel fine-tuning sweep
 
 Fine-tunes two models at the same time, one spot H100 job each, and saves each result to its own folder in one bucket.
+<!-- --8<-- [end:intro] -->
 
+<!-- --8<-- [start:body] -->
 ## What this example does
 
 - [`sweep.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/training/axolotl-sweep/sweep.py) builds two `JobSpec` recipes, creates both jobs, then waits for each and prints its record. The second job is created before the first one is waited on, so they can run in parallel.
@@ -49,3 +52,4 @@ Two job ids, one per `create()`. Then, for each job in turn, the state changes a
 
 - **Writes to `debug.log` fail on the bucket.** Both configs keep `output_dir: /workspace/output` on the local disk, because Axolotl's appends to `debug.log` are not supported on the S3 mount. Keep it that way in new configs.
 - **One job waits in `PROVISIONING`, or ends in `ERROR`.** The project may not have spot capacity or quota for two H100s at once. The final record shows the reason.
+<!-- --8<-- [end:body] -->

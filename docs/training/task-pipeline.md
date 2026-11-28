@@ -2,6 +2,9 @@
 
 Train a small image classifier on MNIST with four learning rates at once, evaluate each result, and pick the best one. Every step is an [`ns.Task`](../reference/tasks.md), and the same pipeline runs as plain Python or as a [Prefect flow](../integrations/prefect.md).
 
+[View example files ↗](https://github.com/mnrozhkov/nebius-serverless/tree/main/examples/tasks/mnist) · [Related reference: Tasks →](../reference/tasks.md)
+{ .ns-actions }
+
 ```mermaid
 flowchart LR
     prepare["prepare<br>CPU"] --> t1["train lr=0.3<br>spot H100"] & t2["train lr=0.1"] & t3["train lr=0.03"] & t4["train lr=0.01"]

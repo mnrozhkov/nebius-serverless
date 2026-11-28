@@ -1,9 +1,12 @@
+<!-- --8<-- [start:intro] -->
 # An image agent with a task
 
 A [Pydantic AI](https://pydantic.dev/docs/ai/) agent picks the keyframe for a video ad. It writes up to four prompts, and one task makes all the images in one GPU job on a spot H100. The job stops by itself. The agent looks at small previews and picks one.
 
 It follows lessons 2.2 and 2.3 of the course *Production AI agents for media generation* ("keyframe options in one Job"), with `ns.Task` in place of the course's CLI wrappers.
+<!-- --8<-- [end:intro] -->
 
+<!-- --8<-- [start:body] -->
 ## What this example does
 
 - [`tools.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/agents/tasks-image-agent/tools.py) has the task and the GPU tool. It uses the library only, with no agent framework.
@@ -81,3 +84,4 @@ No job of the run should be `RUNNING`. The run folders stay in the task bucket, 
 | `AccessError` about S3 credentials | No Object Storage key on this machine | Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
 | `TaskFailed` with a traceback from the job | The function failed in the job | Read `remote_traceback`, or `nebius ai job logs <job-id>` |
 | `TaskFailed`: preempted, budget used up | The spot GPU was taken back twice | Call again with other prompts, or later |
+<!-- --8<-- [end:body] -->

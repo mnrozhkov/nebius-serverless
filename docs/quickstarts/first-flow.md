@@ -1,6 +1,9 @@
 # First Prefect flow
 
-Run a pipeline of tasks as a [Prefect](https://www.prefect.io/) flow. The flow itself runs on a small Nebius job, so it keeps going after your script ends, and every task is a Prefect task run with a link to its job:
+Run a pipeline of tasks as a [Prefect](https://www.prefect.io/) flow. The flow itself runs on a small Nebius job, so it keeps going after your script ends, and every task is a Prefect task run with a link to its job.
+
+View example files ↗: [`flow_quickstart.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/flow_quickstart.py) · [Related reference: Prefect →](../integrations/prefect.md)
+{ .ns-actions }
 
 ```python title="examples/quickstarts/flow_quickstart.py"
 --8<-- "examples/quickstarts/flow_quickstart.py"

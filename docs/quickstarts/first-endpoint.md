@@ -2,6 +2,9 @@
 
 Serve `Qwen/Qwen3-0.6B` with vLLM on one H100, wait until the model answers, send one chat request, and delete the endpoint.
 
+View example files ↗: [`serve.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/inference/vllm-endpoint/serve.py) · [Related reference: Endpoints →](../reference/endpoints.md)
+{ .ns-actions }
+
 !!! warning "An endpoint bills while it runs"
     From create until it is stopped or deleted. Closing the process does neither. This script deletes the endpoint in `finally`, also when a step fails or you press ++ctrl+c++.
 

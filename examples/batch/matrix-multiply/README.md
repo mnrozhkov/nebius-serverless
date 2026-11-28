@@ -1,7 +1,10 @@
+<!-- --8<-- [start:intro] -->
 # Batch: GPU matrix multiplication
 
 Runs three independent GPU jobs, one matrix size each (`1024`, `2048`, `4096`), then collects and checks one JSON report per job. It shows the batch pattern: submit every job first, then wait for each.
+<!-- --8<-- [end:intro] -->
 
+<!-- --8<-- [start:body] -->
 ## What this example does
 
 - [`matrix_multiply.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/batch/matrix-multiply/matrix_multiply.py) creates all three jobs and prints each id as soon as create is accepted. Then it waits for each job and reads its report from Object Storage.
@@ -65,3 +68,4 @@ nebius ai job delete <id>
 aws s3 rm --recursive "s3://<bucket>/matrix-multiply/<uuid>/" \
   --endpoint-url https://storage.eu-north1.nebius.cloud
 ```
+<!-- --8<-- [end:body] -->

@@ -2,6 +2,9 @@
 
 These notebooks walk through a lifecycle one cell at a time. Synchronous calls such as `job.wait()` work in a notebook cell. The job, endpoint and image notebooks use the awaited twins (`create_async`, `wait_async`, …), which keep the kernel responsive while they wait. The task notebook uses sync calls only. See [Async and notebooks](../guides/async.md).
 
+[View example files ↗](https://github.com/mnrozhkov/nebius-serverless/tree/main/examples/quickstarts/notebooks) · [Related reference: Jobs, Endpoints, Tasks →](../reference/index.md)
+{ .ns-actions }
+
 ## Job lifecycle
 
 [`job_lifecycle.ipynb`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/notebooks/job_lifecycle.ipynb) runs one GPU job: checks the account, describes the job, dry-runs it, creates it, checks its status without blocking, waits, reads the logs, reloads it by id, and cancels it.
