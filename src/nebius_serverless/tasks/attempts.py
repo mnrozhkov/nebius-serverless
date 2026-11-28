@@ -8,6 +8,7 @@ same way as the process that started it, without the caller's code.
 
 import tempfile
 import threading
+import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -27,6 +28,11 @@ if TYPE_CHECKING:
 # Set in each task job to its run id, so the run can be found from the
 # job id.
 RUN_ENV = "NS_TASK_RUN"
+
+# The namespace of each attempt's idempotency key (uuid5).
+ATTEMPT_NAMESPACE = uuid.uuid5(
+    uuid.NAMESPACE_URL, "https://github.com/mnrozhkov/nebius-serverless/attempt"
+)
 
 
 class Attempts:
@@ -124,12 +130,13 @@ class Attempts:
         self, name: str, progress: Progress, *, reason: str, again: bool
     ) -> Job:
         assert self.payload is not None
+        attempt = self.latest + 1
         with self._lock, attempt_spec(
             self.task,
             self.run,
             self.bucket,
             self.payload,
-            attempt=self.latest + 1,
+            attempt=attempt,
             name=name,
         ) as spec:
             job = Job(spec)._create(
@@ -137,7 +144,7 @@ class Attempts:
                 project=str(self.run["project"]),
                 transport=submit.job_transport(),
                 progress=progress,
-                idempotency_key=None,
+                idempotency_key=attempt_key(self.bucket, self.run_id, attempt),
                 resubmit=self.resubmit if again else None,
             )
             assert job.id is not None
@@ -156,6 +163,17 @@ class Attempts:
                 region=None,
             )
         return self._region
+
+
+def attempt_key(bucket: Bucket, run_id: str, attempt: int) -> str:
+    """The idempotency key of one attempt's create.
+
+    Derived from the run's folder and the attempt number, so a create
+    sent again, by this process or by another one that started the
+    same keyed run, gets the job the first one made.
+    """
+    where = f"{bucket.name}/{bucket.key(run_id)}#{attempt}"
+    return str(uuid.uuid5(ATTEMPT_NAMESPACE, where))
 
 
 @contextmanager

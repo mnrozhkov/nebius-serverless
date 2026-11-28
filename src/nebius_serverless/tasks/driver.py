@@ -332,7 +332,7 @@ class Driver:
             progress,
             run_name=launch.stamp,
             job_name=launch.job_name,
-            key=f"{launch.folder}/{DRIVER_FOLDER}",
+            run_id=f"{launch.folder}/{DRIVER_FOLDER}",
         )
         run.inputs = launch.parameters
         return run

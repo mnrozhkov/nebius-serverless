@@ -62,7 +62,8 @@ def run_key(
 
     In a pipeline: ``flows/<pipeline>/<run>/<task>``, where ``<task>``
     is the name of the task's job, such as
-    ``train-baseline-20261125-121050``.
+    ``train-baseline-20261125-121050``. A task with a caller key has
+    ``k-<hash>`` in place of the time.
     The pipeline passes its run's folder, or its driver job sets it in
     ``NS_TASK_FOLDER``. A task run on its own has no pipeline:
     ``tasks/<task name>/<UTC time>``.
@@ -169,18 +170,18 @@ def submit_run(
     *,
     run_name: str | None = None,
     job_name: str | None = None,
-    key: str | None = None,
+    run_id: str | None = None,
 ) -> TaskRun:
     """Start one run with its names given: its time stamp, its job's
-    name, and its folder in the bucket. The arguments must not hold
-    other runs."""
+    name, and its folder in the bucket (its run id). The arguments must
+    not hold other runs."""
     return task._submit(
         tuple(args),
         dict(kwargs),
         progress,
         run_name=run_name,
         job_name=job_name,
-        key=key,
+        run_id=run_id,
     )
 
 

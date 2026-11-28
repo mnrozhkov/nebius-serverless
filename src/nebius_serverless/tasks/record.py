@@ -13,7 +13,9 @@ and the job options) and the attempts. The arguments stay in
 one writer per run is assumed.
 """
 
+import hashlib
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -34,8 +36,14 @@ def new(
     scripted: bool,
     definition: dict[str, Any],
     preemption_retries: int,
+    caller_key: str | None = None,
+    args_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """A record with no attempts yet."""
+    """A record with no attempts yet.
+
+    ``caller_key`` is the task's key, when it has one. ``args_sha256``
+    identifies the arguments, so a repeated keyed call can be compared.
+    """
     return {
         "schema_version": SCHEMA_VERSION,
         "id": run_id,
@@ -52,7 +60,17 @@ def new(
         "definition": definition,
         "attempts": [],
         "preemption_retries": preemption_retries,
+        "caller_key": caller_key,
+        "args_sha256": args_sha256,
     }
+
+
+def args_sha256(inputs: Mapping[str, Any]) -> str:
+    """A SHA-256 of a call's inputs by name, as canonical JSON."""
+    text = json.dumps(
+        inputs, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def add_attempt(
@@ -89,25 +107,36 @@ def read(
     job_id: str | None = None,
 ) -> dict[str, Any]:
     """Read a run's record. Raises ``Error`` when there is none."""
+    found = find(backend, bucket, run_id)
+    if found is not None:
+        return found
+    where = f"s3://{bucket.name}/{bucket.key(run_id)}/"
+    hint = (
+        f" Its job may still be on Nebius: nebius ai job get {job_id}"
+        if job_id
+        else ""
+    )
+    raise Error(
+        f"No task run {run_id} was found at {where}.",
+        operation="tasks.get",
+        resource_id=job_id,
+        recovery=(
+            "Check the run id and the bucket: bucket=, "
+            "ns.configure(bucket=...) or NS_BUCKET. Runs created "
+            "before run records existed, or whose folder was "
+            f"deleted, cannot be reattached.{hint}"
+        ),
+    )
+
+
+def find(
+    backend: SdkTaskBackend, bucket: Bucket, run_id: str
+) -> dict[str, Any] | None:
+    """A run's record, or ``None`` when there is none."""
     data = backend.get(bucket, f"{run_id}/{RUN_FILE}")
     where = f"s3://{bucket.name}/{bucket.key(run_id)}/"
     if data is None:
-        hint = (
-            f" Its job may still be on Nebius: nebius ai job get {job_id}"
-            if job_id
-            else ""
-        )
-        raise Error(
-            f"No task run {run_id} was found at {where}.",
-            operation="tasks.get",
-            resource_id=job_id,
-            recovery=(
-                "Check the run id and the bucket: bucket=, "
-                "ns.configure(bucket=...) or NS_BUCKET. Runs created "
-                "before run records existed, or whose folder was "
-                f"deleted, cannot be reattached.{hint}"
-            ),
-        )
+        return None
     try:
         record = json.loads(data)
         version = record["schema_version"]

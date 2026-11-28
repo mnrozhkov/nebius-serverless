@@ -29,7 +29,7 @@ from ..core.recipe import (
     validate_image,
     validate_optional_text,
 )
-from ..errors import Error, ValidationError
+from ..errors import Error, KeyConflict, ValidationError
 from ..images.image import Image
 from ..jobs.job import Job
 from ..ui.output import Progress, call_progress
@@ -57,6 +57,9 @@ _INPUT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 _NAME_MAX = 40
+
+
+_KEY_MAX = 256
 
 
 class Task:
@@ -106,6 +109,11 @@ class Task:
             writing on first use. The library's files go under ``ns/``
             in it. Defaults to ``ns.configure(bucket=...)``, then the
             ``NS_BUCKET`` variable, then the project's bucket.
+        key: A caller key: one key, one run. A repeated ``submit`` with
+            the same key and arguments returns the existing run and
+            creates no job, even from a new process. Different arguments
+            or a changed task raise ``KeyConflict``. Usually set with
+            ``task.clone(key=...)``. At most 256 characters.
         **job_options: Options for the job, as on ``JobSpec``: ``gpu``,
             ``cpu``, ``pricing``, ``timeout`` (default 24h), ``disk``,
             ``volumes``, ``env``, ``secrets`` and the rest.
@@ -141,6 +149,7 @@ class Task:
         local_libs: Sequence[str] = (),
         name: str | None = None,
         bucket: str | None = None,
+        key: str | None = None,
         **job_options: Any,
     ) -> None:
         if (function is None) == (command is None):
@@ -153,7 +162,10 @@ class Task:
         )
         self.local_libs = validate_libs(local_libs)
         self.bucket = validate_optional_text(bucket, "bucket", operation=_OP)
+        self.key = validate_key(key)
         self._options = validate_options(job_options)
+        # The constructor's arguments, for clone().
+        self._given_name = name
         self.function = function
         self.command: str | None = None
         self.inputs: tuple[str, ...] = ()
@@ -184,6 +196,7 @@ class Task:
                 )
             default_name = name
             self.__signature__ = _keyword_signature(self.inputs)
+        self._given_inputs = None if inputs is None else self.inputs
         self.name = plain_name(name if name is not None else default_name)
         self.__name__ = self.name
         self._built: tuple[str, str] | None = None
@@ -191,7 +204,56 @@ class Task:
 
     def __repr__(self) -> str:
         kind = "command" if self.command is not None else "function"
-        return f"Task({self.name!r}, {kind})"
+        keyed = "" if self.key is None else f", key={self.key!r}"
+        return f"Task({self.name!r}, {kind}{keyed})"
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Task):
+            return NotImplemented
+        return self._arguments() == other._arguments()
+
+    def __hash__(self) -> int:
+        return hash((self.name, self.key))
+
+    def clone(self, **changes: Any) -> "Task":
+        """A new task with ``changes`` to the constructor's arguments.
+
+        The original is unchanged. ``changes`` are any of the
+        constructor's arguments: ``image``, ``command``, ``inputs``,
+        ``local_libs``, ``name``, ``bucket``, ``key`` and the job
+        options. The new task is built through the constructor, so a
+        change is checked the same way. ``task.clone()`` equals
+        ``task``.
+
+        Example::
+
+            run = gen.clone(key="l24-keyframe").submit(prompt=p)
+            big = gen.clone(gpu="h100:2", timeout="2h")
+        """
+        if self._fixed:
+            raise ValidationError(
+                f"Task {self.name} was loaded from a run record, so its "
+                "constructor's arguments are not known.",
+                operation="clone",
+                recovery="Build the task with ns.Task(...) to change it.",
+            )
+        arguments = {**self._arguments(), **changes}
+        function = arguments.pop("function")
+        return Task(function, **arguments)
+
+    def _arguments(self) -> dict[str, Any]:
+        """The constructor's arguments, as checked."""
+        return {
+            "function": self.function,
+            "command": self.command,
+            "inputs": self._given_inputs,
+            "image": self.image,
+            "local_libs": self.local_libs,
+            "name": self._given_name,
+            "bucket": self.bucket,
+            "key": self.key,
+            **self._options,
+        }
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         """Run the task and return its result.
@@ -381,13 +443,18 @@ class Task:
         *,
         run_name: str | None = None,
         job_name: str | None = None,
-        key: str | None = None,
+        run_id: str | None = None,
         folder: str | None = None,
     ) -> "TaskRun":
-        """Start one run. ``run_name``, ``job_name`` and ``key`` replace
-        the run's time stamp, the job's ``<task>-<time>`` name, and the
-        run's folder in the bucket. ``folder`` is the pipeline run's
-        folder that the run's own folder goes in."""
+        """Start one run. ``run_name``, ``job_name`` and ``run_id``
+        replace the run's time stamp, the job's ``<task>-<time>`` name,
+        and the run's folder in the bucket. ``folder`` is the pipeline
+        run's folder that the run's own folder goes in.
+
+        A task with a caller key first looks for its run. When it
+        exists with the same arguments and definition, that run is
+        returned and no job is created.
+        """
         bound = self._bind(args, kwargs)
         options = self._options
         project, region = resolve_location(
@@ -401,14 +468,35 @@ class Task:
         )
         if created:
             say(progress, f"Created bucket {bucket.name} ({bucket.id}).")
+        if self.key is not None and run_id is None:
+            # The keyed run's names do not depend on the time.
+            run_name, job_name, run_id = self._names(
+                run_name, job_name, None, folder, reserve=True
+            )
+            found = record.find(backend, bucket, run_id)
+            if found is not None:
+                self._check_same(found, bound)
+                if found.get("attempts"):
+                    say(
+                        progress,
+                        f"Task {self.name} already has a run for key "
+                        f"{self.key!r}: {run_id}. No new job.",
+                    )
+                    return self._reattach(found, backend, bucket, project)
         image, libs_key = self._prepare(progress, backend, bucket)
         run_name, job_name, key = self._names(
-            run_name, job_name, key, folder, reserve=True
+            run_name, job_name, run_id, folder, reserve=True
         )
         payload = self._payload(bound, libs_key and bucket.key(libs_key))
         backend.put(bucket, f"{key}/payload.json", payload)
         run = self._new_record(
-            key, run_name, project, bucket, image, libs_key
+            key,
+            run_name,
+            project,
+            bucket,
+            image,
+            libs_key,
+            args_sha256=record.args_sha256(bound.inputs),
         )
         attempts = Attempts(
             task=self,
@@ -440,22 +528,27 @@ class Task:
         self,
         run_name: str | None,
         job_name: str | None,
-        key: str | None,
+        run_id: str | None,
         folder: str | None,
         *,
         reserve: bool,
     ) -> tuple[str, str, str]:
-        """The run's time stamp, its job's name, and its run id.
+        """The run's name, its job's name, and its run id.
 
-        ``reserve=False`` (a dry run) leaves the time stamp to the next
+        The name is the UTC time, or ``k-<hash>`` of the caller key, so
+        a keyed run's names are the same in every process.
+        ``reserve=False`` (a dry run) leaves the time to the next
         ``submit``.
         """
         if run_name is None:
-            run_name = submit.run_name(self.name, reserve=reserve)
+            if self.key is not None:
+                run_name = keyed_name(self.key)
+            else:
+                run_name = submit.run_name(self.name, reserve=reserve)
         job_name = job_name or f"{self.name}-{run_name}"
-        if key is None:
-            key = submit.run_key(self.name, run_name, job_name, folder)
-        return run_name, job_name, key
+        if run_id is None:
+            run_id = submit.run_key(self.name, run_name, job_name, folder)
+        return run_name, job_name, run_id
 
     def _new_record(
         self,
@@ -465,6 +558,8 @@ class Task:
         bucket: Bucket,
         image: str,
         libs_key: str | None,
+        *,
+        args_sha256: str | None = None,
     ) -> dict[str, Any]:
         """The run record, before its first attempt."""
         return record.new(
@@ -476,7 +571,91 @@ class Task:
             scripted=self.command is not None,
             definition=self._definition(image, libs_key),
             preemption_retries=0,
+            caller_key=self.key,
+            args_sha256=args_sha256,
         )
+
+    def _check_same(self, found: Mapping[str, Any], bound: "_Bound") -> None:
+        """Raise ``KeyConflict`` when a keyed run was made by a different
+        call: other arguments, or a changed task."""
+        run_id = str(found.get("id"))
+        changed = self._changes(found.get("definition") or {})
+        recovery = (
+            "Use a new key, such as task.clone(key=...), to start a new "
+            f"run. The existing run is kept: ns.tasks.get({run_id!r})."
+        )
+        if changed:
+            raise KeyConflict(
+                f"Task {self.name} already has a run for key "
+                f"{self.key!r} ({run_id}), made by a different "
+                f"definition of the task. Changed: {', '.join(changed)}.",
+                operation="submit",
+                key=self.key,
+                resource_id=run_id,
+                diff=changed,
+                recovery=recovery,
+            )
+        if found.get("args_sha256") != record.args_sha256(bound.inputs):
+            raise KeyConflict(
+                f"Task {self.name} already has a run for key "
+                f"{self.key!r} ({run_id}), with different arguments. One "
+                "key is one run.",
+                operation="submit",
+                key=self.key,
+                resource_id=run_id,
+                diff=["arguments"],
+                recovery=recovery,
+            )
+
+    def _changes(self, stored: Mapping[str, Any]) -> list[str]:
+        """The fields of a stored definition that this task differs in.
+
+        Prepares nothing: the libraries are packed here and the image is
+        compared by its reference, or by its Dockerfile's tag.
+        """
+        if self._fixed:
+            libs_key = self._libs_key
+        else:
+            libs = pack_libs(self.local_libs)
+            libs_key = None if libs is None else archive_key(libs)
+        image = stored.get("image")
+        current = json.loads(
+            json.dumps(self._definition(str(image), libs_key))
+        )
+        changed = [
+            field
+            for field in sorted(set(stored) | set(current))
+            if field != "image" and stored.get(field) != current.get(field)
+        ]
+        if not self._same_image(image):
+            changed.insert(0, "image")
+        return changed
+
+    def _same_image(self, stored: object) -> bool:
+        if isinstance(self.image, str):
+            return stored == self.image
+        tag = self.image.tag
+        if self._built is not None and self._built[0] == tag:
+            return stored == self._built[1]
+        return isinstance(stored, str) and stored.endswith(
+            f"/{self.image.name}:{tag}"
+        )
+
+    def _reattach(
+        self,
+        found: dict[str, Any],
+        backend: SdkTaskBackend,
+        bucket: Bucket,
+        project: str,
+    ) -> "TaskRun":
+        """The existing keyed run, as ``ns.tasks.get`` returns it."""
+        from . import _sdk_transport, reattached
+
+        profile = self._options.get("profile")
+        transport = submit.job_transport() or _sdk_transport(
+            profile, project
+        )
+        return reattached(found, backend, bucket, transport)
 
     def _dry_run(
         self,
@@ -512,9 +691,18 @@ class Task:
         run_name, job_name, run_id = self._names(
             None, None, None, None, reserve=False
         )
+        key_info = self._planned_key(
+            backend, bucket, run_id, bound, found=found
+        )
         payload = self._payload(bound, libs_key and bucket.key(libs_key))
         run = self._new_record(
-            run_id, run_name, project, bucket, image, libs_key
+            run_id,
+            run_name,
+            project,
+            bucket,
+            image,
+            libs_key,
+            args_sha256=record.args_sha256(bound.inputs),
         )
         with attempt_spec(
             self, run, bucket, payload, attempt=1, name=job_name
@@ -537,8 +725,33 @@ class Task:
             "image": image_info,
             "libs": libs_info,
             "payload_bytes": len(payload),
-            "key": None,
+            "key": key_info,
         }
+
+    def _planned_key(
+        self,
+        backend: SdkTaskBackend,
+        bucket: Bucket,
+        run_id: str,
+        bound: "_Bound",
+        *,
+        found: bool,
+    ) -> dict[str, Any] | None:
+        """The caller key, its run id, and whether that run exists.
+
+        ``exists`` is ``None`` when it was not looked up: without
+        ``server``, or when the bucket does not exist yet. A run made
+        by a different call raises ``KeyConflict``, as ``submit`` would.
+        """
+        if self.key is None:
+            return None
+        exists: bool | None = None
+        if found:
+            existing = record.find(backend, bucket, run_id)
+            if existing is not None:
+                self._check_same(existing, bound)
+            exists = existing is not None and bool(existing.get("attempts"))
+        return {"caller_key": self.key, "run_id": run_id, "exists": exists}
 
     def _check_server_name(self, kwargs: Mapping[str, Any]) -> None:
         """A required input named ``server`` cannot reach a dry run."""
@@ -725,6 +938,7 @@ class Task:
             "parameters": _describe_signature(self.__signature__),
             "options": plain_options(self._options),
             "bucket": self.bucket,
+            "key": self.key,
         }
 
     @classmethod
@@ -743,6 +957,9 @@ class Task:
         task._fixed = True
         task._libs_key = record.get("libs")
         task.bucket = record.get("bucket")
+        task.key = record.get("key")
+        task._given_name = None
+        task._given_inputs = None
         task.name = str(record["name"])
         task.__name__ = task.name
         task.__doc__ = record.get("doc")
@@ -1012,6 +1229,25 @@ def _signature_from(parameters: object) -> inspect.Signature:
         default = inspect.Parameter.empty if item["required"] or plain else ...
         built.append(inspect.Parameter(item["name"], kind, default=default))
     return inspect.Signature(built)
+
+
+def keyed_name(key: str) -> str:
+    """A keyed run's name: ``k-`` and 16 hex characters of the key's
+    SHA-256."""
+    return "k-" + hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def validate_key(key: object) -> str | None:
+    """A caller key: a nonempty string of at most 256 characters."""
+    if key is None:
+        return None
+    if not isinstance(key, str) or key.strip() == "" or len(key) > _KEY_MAX:
+        raise ValidationError(
+            f"key must be a nonempty string of at most {_KEY_MAX} "
+            "characters.",
+            operation=_OP,
+        )
+    return key
 
 
 def plain_name(text: object) -> str:

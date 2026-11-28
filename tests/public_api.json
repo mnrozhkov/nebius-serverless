@@ -444,7 +444,12 @@
         "local_libs:KEYWORD_ONLY=()",
         "name:KEYWORD_ONLY=None",
         "bucket:KEYWORD_ONLY=None",
+        "key:KEYWORD_ONLY=None",
         "job_options:VAR_KEYWORD"
+      ],
+      "clone": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "changes:VAR_KEYWORD"
       ],
       "dry_run": [
         "self:POSITIONAL_OR_KEYWORD",

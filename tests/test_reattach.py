@@ -179,8 +179,11 @@ def test_the_record_is_written_before_the_job_and_lists_it(
     assert [(a["n"], a["job_id"], a["reason"]) for a in attempts] == [
         (1, "aijob-job-1", "first")
     ]
-    # The arguments stay in payload.json.
-    assert "args" not in json.dumps(record)
+    # The arguments stay in payload.json; the record has their hash.
+    assert '"args"' not in json.dumps(record)
+    assert '"kwargs"' not in json.dumps(record)
+    assert len(record["args_sha256"]) == 64
+    assert record["caller_key"] is None
 
 
 def test_a_function_run_is_reattached_by_job_id(

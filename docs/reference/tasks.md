@@ -14,6 +14,7 @@ ns.Task(
     local_libs=(),
     name=None,
     bucket=None,
+    key=None,
     **job_options,
 )
 ```
@@ -27,9 +28,10 @@ ns.Task(
 | `local_libs` | no | Import names of local packages or modules to send with the task, such as `["mylib"]` or `["mylib.training"]`. |
 | `name` | for a script | The task's name. Defaults to the function's name. Lowercased, with other characters turned into hyphens, at most 40 characters. Each run's job is named `<name>-<UTC time>`. |
 | `bucket` | no | An existing bucket for the task's code, inputs and results, instead of the project's `ns-workspace-<project id>`. Never created. See [Files and the task bucket](#files-and-the-task-bucket). |
+| `key` | no | A caller key: one key, one run. A repeated `submit` with the same key and arguments returns the existing run and creates no job. A non-empty string of at most 256 characters. Usually set with `task.clone(key=...)`. See [Caller keys](#caller-keys). |
 | `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing`, `timeout` (default `24h`), `disk`, `volumes`, `env`, `secrets`, `profile`, `project`, and the rest. They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. |
 
-Constructing a `Task` does not contact Nebius. After construction these attributes are readable: `name`, `function`, `command`, `inputs`, `image`, `local_libs`, `bucket`.
+Constructing a `Task` does not contact Nebius. After construction these attributes are readable: `name`, `function`, `command`, `inputs`, `image`, `local_libs`, `bucket`, `key`.
 
 ### Functions
 
@@ -118,6 +120,39 @@ best = pick.submit(runs=runs)  # starts when both have finished
 print(best.result())
 ```
 
+### `Task.clone`
+
+```python
+task.clone(**changes) -> Task
+```
+
+A new task with changes to the constructor's arguments. The original is unchanged.
+
+```python
+keyed = gen.clone(key="l24-keyframe")
+big = gen.clone(gpu="h100:2", timeout="2h")
+```
+
+`changes` are any of the constructor's arguments: `image`, `command`, `inputs`, `local_libs`, `name`, `bucket`, `key`, and the job options. The new task is built through the constructor, so a change is checked the same way: a mistake raises `ValidationError` at once, and `restart_attempts` is still refused. `task.clone()` equals `task`. It works like [`JobSpec.clone()`](jobs.md#jobspec).
+
+### Caller keys
+
+Re-running a notebook cell or retrying an agent's tool call must not start a second paid job. Give the call a caller key:
+
+```python
+run = gen.clone(key="l24-keyframe").submit(prompt=p)
+```
+
+- The run id is fixed by the key: `tasks/<task>/k-<hash>`, where `<hash>` is 16 hex characters of the key's SHA-256. Inside a flow it is `<flow run folder>/<task>-k-<hash>`. `run.name` is `k-<hash>`.
+- The same key with the same arguments returns the existing run, reattached as [`ns.tasks.get`](#tasksget) does. No job is created. This works from a new process too: the run is found through its `run.json`.
+- The same key with other arguments, or after the task changed (its source, image, libraries, or job options), raises `KeyConflict`. Its `diff` names what differs: `("arguments",)`, or the changed fields of the task's definition. Use a new key to start a new run.
+- A failed keyed run is returned as it is: `result()` raises the same `TaskFailed`. To run it again, use a new key.
+- A keyed run whose latest attempt was preempted is returned reattached. Its `result()` starts the next attempt within the `preemption_retries` budget, as for any reattached run.
+
+The key is set on the task, not on `submit`, because `submit` passes every keyword to the function: a function may have its own parameter named `key`. Every `submit` of a keyed task uses that key, so a loop over different arguments with one keyed task raises `KeyConflict` on the second call: one key, one run.
+
+Each attempt's create carries an idempotency key derived from the run's folder and the attempt number, keyed or not. When two processes start the same keyed run at once, both send the same request with the same key, and Nebius returns one job to both.
+
 ### `Task.dry_run`
 
 ```python
@@ -143,7 +178,7 @@ Without `server`, nothing is looked up but the project and region: the bucket sh
 | `image` | `ref`, and `status`: `"ready"`, `"not built"`, or `"not checked"` for an `ns.Image` without `server=True`. |
 | `libs` | `None` without `local_libs`. Otherwise the archive's `key`, its `modules`, and `status`: `"uploaded"`, `"not uploaded"`, or `"not checked"`. |
 | `payload_bytes` | The size of the arguments as sent. |
-| `key` | The caller key and its run id, or `None`. |
+| `key` | `None` without a caller key. Otherwise `caller_key`, `run_id`, and `exists`: whether that run exists, or `None` when it was not looked up (without `server=True`). With `server=True`, a run made by a different call raises `KeyConflict`, as `submit` would. |
 
 A run given as an argument shows as `"<result of run <run id>>"`. `server` is the method's own option: a function parameter named `server` cannot be passed in a dry run. When it has no default, `dry_run` raises `ValidationError`.
 
@@ -191,7 +226,7 @@ One run of a task, returned by `submit` and by `ns.tasks.get`. One call of a tas
 | `uri` | The run's folder as an `s3://` address, for other tools. |
 | `job` | The latest attempt's [`Job`](jobs.md#job): `job.id`, and the rest. |
 | `project` | The project the run's job is in. |
-| `name` | The UTC time the run started, such as `20261124-153922`. |
+| `name` | The UTC time the run started, such as `20261124-153922`, or `k-<hash>` for a run with a caller key. |
 | `task` | The task's name. |
 | `inputs` | The inputs by name, with other runs replaced by their results. |
 | `output_path` | The run's files folder as jobs see it, under `/ns`. |
@@ -222,7 +257,7 @@ value = run.result(timeout="30m")
 
 `bucket=` is the bucket the run is in when you chose one, with the same defaults as `Task(bucket=)`. A job id finds its bucket and project from the job. Only one process should wait on a run: two processes waiting on the same preempted run can both start a new attempt.
 
-Each run keeps a record next to its files, `<run id>/run.json`: the task's definition (image, libraries, the function's import name or source, job options), and its attempts with their job ids. The arguments stay in `payload.json`. Runs from before run records existed cannot be reattached.
+Each run keeps a record next to its files, `<run id>/run.json`: the task's definition (image, libraries, the function's import name or source, job options), its attempts with their job ids, the caller key, and `args_sha256`, a SHA-256 of the arguments as canonical JSON. The arguments stay in `payload.json`. Runs from before run records existed cannot be reattached.
 
 The record keeps the job options, `env` values included, because a later attempt needs them to start the job again. Every task job mounts the bucket read-write, so other jobs in the project can read them. Put tokens and keys in MysteryBox and pass them with `secrets=`: the record keeps only the secret ids, and the values never reach the client. See [Secrets and private images](../guides/secrets.md).
 
