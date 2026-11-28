@@ -25,23 +25,22 @@ def train(config: str) -> list[str]:
 
 def main() -> None:
     """Create both jobs, wait for each, and display the final records."""
-    base = ns.JobSpec(
-        command=train("qwen_0_5b"),
+    # The arguments both jobs share.
+    common = dict(
         image=IMAGE,
         gpu="h100",
         pricing="spot",
         disk="500Gi",
         timeout="24h",
         volumes=["s3://fine-tuning-axolotl:/workspace/data:rw"],
-        name="axolotl-qwen-0.5b",
     )
-    # clone() copies the spec with the changed fields, checked again.
-    specs = (
-        base,
-        base.clone(command=train("qwen_1_5b"), name="axolotl-qwen-1.5b"),
-    )
-
-    jobs = [ns.Job(spec).create() for spec in specs]
+    jobs = [
+        ns.Job(command=train(config), name=name, **common).create()
+        for config, name in (
+            ("qwen_0_5b", "axolotl-qwen-0.5b"),
+            ("qwen_1_5b", "axolotl-qwen-1.5b"),
+        )
+    ]
     for job in jobs:
         job.wait()
         job.display()

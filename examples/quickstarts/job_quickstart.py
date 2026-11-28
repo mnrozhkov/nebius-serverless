@@ -10,16 +10,14 @@ import nebius_serverless as ns
 def main() -> None:
     """Create the README job, wait for it, and print the final record."""
 
-    # Describe what should run. A spec is data: nothing is created yet.
-    spec = ns.JobSpec(
+    # Describe what should run, then create it once. Nothing is sent to
+    # Nebius before create().
+    job = ns.Job(
         command=["nvidia-smi"],
         image="nvidia/cuda:13.1.1-runtime-ubuntu24.04",
         gpu="h100",
         timeout="1h",
-    )
-
-    # Create one job from the spec.
-    job = ns.Job(spec).create()
+    ).create()
 
     # Wait for it to complete.
     job.wait()

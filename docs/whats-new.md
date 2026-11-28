@@ -1,17 +1,17 @@
 # What's new in 0.2.0
 
-0.2.0 adds tasks, images and a Prefect integration. Specs become plain data, created through a `Job` or an `Endpoint`. A repeated call no longer starts a second paid job. Some 0.1.0 calls change, with no aliases.
+0.2.0 adds tasks, images and a Prefect integration. Jobs and endpoints are built directly with `ns.Job(...)` and `ns.Endpoint(...)`, and specs become plain data for YAML and reuse. A repeated call no longer starts a second paid job. Some 0.1.0 calls change, with no aliases.
 
 ## Breaking changes
 
 | 0.1.0 | 0.2.0 |
 | --- | --- |
-| `ns.JobSpec(["python", "x.py"], image=...)` | `ns.JobSpec(command=["python", "x.py"], image=...)`, or `ns.Job(command=["python", "x.py"], image=...)` |
-| `spec.create()` | `ns.Job(spec).create()` |
+| `ns.JobSpec(["python", "x.py"], image=...)` | `ns.Job(command=["python", "x.py"], image=...)`, or `ns.JobSpec(command=["python", "x.py"], image=...)` for a spec |
+| `spec.create()` | `ns.Job(command=[...], ...).create()`, or `ns.Job(spec).create()` |
 | `spec.create(dry_run=True)` | `job.dry_run()` |
 | `spec.to_cli()` | `job.to_cli()` |
-| one spec, many `create()` calls | `ns.Job(spec).create()` per job, or `ns.Job(spec.clone(...)).create()` |
-| `ns.EndpointSpec(...).create()` | `ns.Endpoint(spec).create()` |
+| one spec, many `create()` calls | one `ns.Job(...).create()` per job, or `ns.Job(spec.clone(...)).create()` |
+| `ns.EndpointSpec(...).create()` | `ns.Endpoint(image=..., ...).create()`, or `ns.Endpoint(spec).create()` |
 | `pricing` defaults to `"on-demand"` | On a GPU machine, `pricing` defaults to spot. Pass `pricing="on-demand"` for a machine that must not be preempted. CPU machines stay on-demand |
 
 There are no aliases and no deprecation warnings: update the calls.
@@ -21,6 +21,9 @@ There are no aliases and no deprecation warnings: update the calls.
 job = ns.JobSpec(["nvidia-smi"], image=IMAGE, gpu="h100", timeout="10m").create()
 
 # 0.2.0
+job = ns.Job(command=["nvidia-smi"], image=IMAGE, gpu="h100", timeout="10m").create()
+
+# 0.2.0, from a spec: for YAML and reuse
 spec = ns.JobSpec(command=["nvidia-smi"], image=IMAGE, gpu="h100", timeout="10m")
 job = ns.Job(spec).create()
 ```
@@ -31,8 +34,9 @@ job = ns.Job(spec).create()
 
 ## Jobs and endpoints
 
+- **Build directly.** `ns.Job(command=[...], image=..., ...)` and `ns.Endpoint(image=..., ...)` take the parameters and create once. `command` is passed by name. See [Jobs](reference/jobs.md#job).
 - **Specs are data.** `JobSpec` and `EndpointSpec` are frozen and compare by value, with `clone(**changes)`, `to_dict()`, `to_yaml()` and a JSON schema (`model_json_schema()`). See [Specs are data](reference/jobs.md#specs-are-data).
-- **Create once on the handle.** `ns.Job(spec).create()` and `ns.Endpoint(spec).create()` create once and return the handle. `id` is `None` before `create()`. `ns.Job(spec)` and `ns.Endpoint(spec)` check the spec they get.
+- **Create once on the handle.** `create()` on a `Job` or an `Endpoint` creates it once and returns the handle. `id` is `None` before `create()`. `ns.Job(spec)` and `ns.Endpoint(spec)` check the spec they get.
 - **Spot by default on a GPU.** Jobs, endpoints and tasks on a GPU machine run on spot unless `pricing="on-demand"` is set. CPU machines run on-demand. See [On-demand or spot](guides/machines.md#on-demand-or-spot).
 - **Server dry run.** `dry_run(server=True)` asks Nebius to validate the request, and creates nothing.
 - **Spot preemption.** `preemption_retries=N` on a spot `JobSpec` creates a preempted job again while `wait()` runs. See [Spot preemption](reference/jobs.md#spot-preemption).

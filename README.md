@@ -29,18 +29,21 @@ Python 3.10 or later. It depends on `nebius>=0.6.43,<0.7`, `PyYAML>=6`, and `ric
 ```python
 import nebius_serverless as ns
 
-spec = ns.JobSpec(
+job = ns.Job(
     command=["nvidia-smi"],
     image="nvidia/cuda:13.1.1-runtime-ubuntu24.04",
     gpu="h100",
     timeout="1h",
 )
-job = ns.Job(spec).create()
+job.dry_run()  # the request as data; nothing is created
+job.create()   # once; sets job.id
 job.wait()
 job.display()
 ```
 
-A `JobSpec` is data: it makes no Nebius calls, and `spec.clone(...)` copies it with changes. `gpu="h100"` asks Nebius for one H100, and Nebius picks the platform and preset in the project's region. On a GPU, jobs run on spot by default: cheaper, but Nebius can preempt them. Pass `pricing="on-demand"` to avoid that. `ns.Job(spec).create()` creates the job once and returns when Nebius has accepted it. `job.wait()` polls until the job ends and prints each new state. `job.get()` fetches once, `job.cancel()` requests cancellation, and `ns.jobs.get(id)` reloads a job from a saved id. `job.dry_run()` returns the request and creates nothing. The same spec loads from YAML with `ns.JobSpec.from_yaml("job.yaml")`. Logs are `nebius ai job logs <id>`: this library does not stream them.
+Building a `Job` makes no Nebius calls. `gpu="h100"` asks Nebius for one H100, and Nebius picks the platform and preset in the project's region. On a GPU, jobs run on spot by default: cheaper, but Nebius can preempt them. Pass `pricing="on-demand"` to avoid that. `job.create()` creates the job once and returns when Nebius has accepted it. `job.wait()` polls until the job ends and prints each new state. `job.get()` fetches once, `job.cancel()` requests cancellation, and `ns.jobs.get(id)` reloads a job from a saved id. `job.dry_run()` returns the request and creates nothing. Logs are `nebius ai job logs <id>`: this library does not stream them.
+
+To load a job from YAML, reuse it with changes, or save it, use a spec: `ns.Job(ns.JobSpec.from_yaml("job.yaml"))`. See [Specs as data](https://mnrozhkov.github.io/nebius-serverless/reference/jobs/#jobspec).
 <!-- --8<-- [end:job] -->
 
 <!-- --8<-- [start:task] -->
@@ -67,13 +70,14 @@ A task runs a Python function as a job and returns what it returned. Reading the
 An endpoint is a container that stays up and answers on a managed `https://` URL. It bills for compute while it runs, until you stop or delete it. On a GPU it runs on spot by default: a preemption stops it, and `endpoint.start()` runs it again.
 
 ```python
-spec = ns.EndpointSpec(
+endpoint = ns.Endpoint(
     image="vllm/vllm-openai:v0.19.1",
     command=["bash", "-c", "vllm serve Qwen/Qwen3-0.6B --port 8000"],
     gpu="h100",
     port=8000,
 )
-endpoint = ns.Endpoint(spec).create()
+endpoint.dry_run()                 # the request as data; nothing is created
+endpoint.create()                  # once; sets endpoint.id and endpoint.token
 endpoint.wait(probe="/v1/models")  # RUNNING, and the server answers
 print(endpoint.url, endpoint.token)
 endpoint.delete()

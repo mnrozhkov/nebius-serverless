@@ -18,8 +18,9 @@ MODEL = "Qwen/Qwen3-0.6B"
 def main() -> None:
     """Create the endpoint, wait for the model, send one request, delete."""
 
-    # Describe what should serve. Omit command to keep the image entrypoint.
-    spec = ns.EndpointSpec(
+    # Describe what should serve, then create it once. Omit command to keep
+    # the image entrypoint. The generated token is endpoint.token.
+    endpoint = ns.Endpoint(
         command=[
             "bash",
             "-c",
@@ -31,10 +32,7 @@ def main() -> None:
         port=8000,
         disk="500Gi",
         name="qwen-tiny",
-    )
-
-    # Create one endpoint. Its generated token is endpoint.token.
-    endpoint = ns.Endpoint(spec).create()
+    ).create()
     try:
         # RUNNING with a URL, then /v1/models answers: the model is loaded.
         endpoint.wait(probe="/v1/models")

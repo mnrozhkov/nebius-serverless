@@ -19,7 +19,7 @@ It follows lessons 2.2 and 2.3 of the course *Production AI agents for media gen
 | `view_image(path)` | Sends the image to the model, so the agent checks what it generated. | none |
 | `stop_endpoint(model)` | Stops the endpoint. It can start again in the same run. | `endpoint.stop()` |
 
-**Who decides what.** The agent decides when it needs a GPU: it starts and stops the endpoint. Our code decides everything that costs money or touches credentials: the container image, the GPU, the disk, the token, and at most one endpoint per model. The agent sees only the model's name, `sana`. The models it may start are in `MODELS` in `tools.py`.
+**Who decides what.** The agent decides when it needs a GPU: it starts and stops the endpoint. Our code decides everything that costs money or touches credentials: the container image, the GPU, the disk, the token, and at most one endpoint per model. The agent sees only the model's name, `sana`. The models it may start are in `MODELS` in `tools.py`, as `ns.EndpointSpec` values: an allow-list is data our code fixes and the agent can't change, which is what specs are for.
 
 **Cleanup.** `run_agent` runs the agent inside `try`/`finally`, and the `finally` deletes every endpoint the run created, stopped or not. It is around the whole run, not inside a tool: an interrupt stops the agent run, but not the thread a tool runs in. The endpoint id is printed as soon as `create()` returns it, before the long wait. If the process dies, delete it with `ns.endpoints.get("<id>").delete()`.
 

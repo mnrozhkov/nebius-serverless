@@ -21,7 +21,7 @@ View example files ↗: [`job_quickstart.py`](https://github.com/mnrozhkov/nebiu
     --8<-- "examples/quickstarts/job_quickstart.yaml"
     ```
 
-    [`job_from_yaml.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/job_from_yaml.py) loads it with `ns.JobSpec.from_yaml`, creates the job, waits, and exits non-zero unless it ends `COMPLETED`:
+    [`job_from_yaml.py`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/job_from_yaml.py) loads it with `ns.Job(ns.JobSpec.from_yaml(path))`, creates the job, waits, and exits non-zero unless it ends `COMPLETED`. A YAML file holds a spec, so the job is built from one:
 
     ```bash
     uv run python examples/quickstarts/job_from_yaml.py \
@@ -40,7 +40,7 @@ View example files ↗: [`job_quickstart.py`](https://github.com/mnrozhkov/nebiu
 
 ## What happens
 
-1. `ns.JobSpec(...)` is data: what to run. `ns.Job(spec)` is the job built from it. Nothing contacts Nebius yet.
+1. `ns.Job(...)` describes the job: what to run, on what machine, and for how long. Nothing contacts Nebius yet.
 2. `create()` sends the request and returns once Nebius has accepted the job and its id is known. It prints the id. It does not wait for the container.
 3. `wait()` polls about every 10 seconds and prints each new state until a final one.
 4. `display()` prints the record: the machine Nebius picked, disk, timings, and the final state.

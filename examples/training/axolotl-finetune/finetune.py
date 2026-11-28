@@ -11,7 +11,7 @@ import nebius_serverless as ns
 
 def main() -> None:
     """Create the Axolotl fine-tuning job, wait, and print the record."""
-    spec = ns.JobSpec(
+    job = ns.Job(
         command=[
             "bash",
             "-lc",
@@ -26,8 +26,7 @@ def main() -> None:
         disk="500Gi",
         timeout="24h",
         volumes=["s3://fine-tuning-axolotl:/workspace/data:rw"],
-    )
-    job = ns.Job(spec).create()
+    ).create()
     job.wait()
     job.display()
 

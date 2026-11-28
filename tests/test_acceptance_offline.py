@@ -48,7 +48,8 @@ def test_readme_points_at_the_contract() -> None:
     assert "job.get()" in text
     assert "job.wait()" in text
     assert "job.cancel()" in text
-    assert "ns.JobSpec(" in text
+    assert "ns.Job(\n    command=" in text  # Job-first (spec 06)
+    assert "ns.JobSpec(" not in text
     assert "ns.jobs.get" in text
     assert "examples/quickstarts/job_quickstart.py" in text
     lowered = text.lower()

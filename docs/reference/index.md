@@ -13,18 +13,18 @@ import nebius_serverless as ns
 
 | Area | Look up |
 | --- | --- |
-| [Jobs](jobs.md) | [`JobSpec`](jobs.md#jobspec) · [`JobSpec.from_yaml`](jobs.md#jobspecfrom_yaml) · [`Job`](jobs.md#job) · [`Job.dry_run`](jobs.md#jobdry_run) · [`Job.create`](jobs.md#jobcreate) · [`Job.wait`](jobs.md#jobwait) · [`Job.cancel`](jobs.md#jobcancel) · [`jobs.get`](jobs.md#jobsget) |
-| [Endpoints](endpoints.md) | [`EndpointSpec`](endpoints.md#endpointspec) · [`Endpoint`](endpoints.md#endpoint) · [`Endpoint.create`](endpoints.md#endpointcreate) · [`Endpoint.wait`](endpoints.md#endpointwait) · [`stop`](endpoints.md#endpointstop) · [`start`](endpoints.md#endpointstart) · [`delete`](endpoints.md#endpointdelete) · [`endpoints.get`](endpoints.md#endpointsget) |
+| [Jobs](jobs.md) | [`Job`](jobs.md#job) · [`Job.dry_run`](jobs.md#jobdry_run) · [`Job.create`](jobs.md#jobcreate) · [`Job.wait`](jobs.md#jobwait) · [`Job.cancel`](jobs.md#jobcancel) · [`jobs.get`](jobs.md#jobsget) · [`JobSpec`](jobs.md#jobspec) · [`JobSpec.from_yaml`](jobs.md#jobspecfrom_yaml) |
+| [Endpoints](endpoints.md) | [`Endpoint`](endpoints.md#endpoint) · [`Endpoint.create`](endpoints.md#endpointcreate) · [`Endpoint.wait`](endpoints.md#endpointwait) · [`stop`](endpoints.md#endpointstop) · [`start`](endpoints.md#endpointstart) · [`delete`](endpoints.md#endpointdelete) · [`endpoints.get`](endpoints.md#endpointsget) · [`EndpointSpec`](endpoints.md#endpointspec) |
 | [Tasks](tasks.md) | [`Task`](tasks.md#task) · [`Task.submit`](tasks.md#tasksubmit) · [`Task.dry_run`](tasks.md#taskdry_run) · [`Task.clone`](tasks.md#taskclone) · [caller keys](tasks.md#caller-keys) · [`TaskRun`](tasks.md#taskrun) · [`tasks.get`](tasks.md#tasksget) |
 | [Images](images.md) | [`Image`](images.md#image) · [`Image.build`](images.md#imagebuild) |
 | [Session and auth](session.md) | [`configure`](session.md#configure) · [`whoami`](session.md#whoami) · [`close`](session.md#close) · [`configure_logging`](session.md#configure_logging) · [`diagnostics`](session.md#diagnostics) |
 
-- [CLI and API map](cli-api-map.md): each spec field's `nebius ai` flag and API field.
+- [CLI and API map](cli-api-map.md): each parameter's `nebius ai` flag and API field.
 - [Errors](errors.md): the exceptions this package raises, and what to do about each.
 
 ## Everywhere
 
-Constructing a `JobSpec`, `EndpointSpec`, `Job`, `Endpoint`, `Image`, or `Task`, loading YAML, or importing the package does not authenticate, upload, or create. Only `create()` creates a job or an endpoint. The Nebius SDK is imported on the call that resolves a profile or contacts Nebius.
+Constructing a `Job`, `Endpoint`, `Task`, `Image`, `JobSpec` or `EndpointSpec`, loading YAML, or importing the package does not authenticate, upload, or create. Only `create()` creates a job or an endpoint. The Nebius SDK is imported on the call that resolves a profile or contacts Nebius.
 
 Logs stay on the CLI: `nebius ai job logs <id>`. This package does not stream them.
 

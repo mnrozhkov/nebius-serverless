@@ -5,7 +5,7 @@
 `volumes` takes mount strings: `s3://<bucket name>:/container_path[:mode]` for an Object Storage bucket, or `source:container_path[:mode]` for a bucket id (`storagebucket-...`) or a filesystem. The mode is `ro` or `rw` (default `rw`).
 
 ```python
-spec = ns.JobSpec(
+job = ns.Job(
     command=["python", "train.py"],
     image="registry.example.com/team/trainer:1.4",
     gpu="h100",
@@ -50,10 +50,10 @@ Each run folder holds `run.json` (the run's record), `payload.json` (its argumen
 
 ## Small files from your machine
 
-`inject_files` takes CLI [`--inject-file`](https://docs.nebius.com/cli/reference/ai/create) strings: `local_path:container_path`. Each local file is read on create, not when the spec is built, sent as container content, and must be at most 64 KiB. A dry run lists the strings and does not read the files. `inject_files` is not a YAML key.
+`inject_files` takes CLI [`--inject-file`](https://docs.nebius.com/cli/reference/ai/create) strings: `local_path:container_path`. Each local file is read on create, not when the job is built, sent as container content, and must be at most 64 KiB. A dry run lists the strings and does not read the files. `inject_files` is not a YAML key.
 
 ```python
-spec = ns.JobSpec(
+job = ns.Job(
     command=["python", "/app/run.py"],
     image="python:3.12-slim",
     timeout="30m",

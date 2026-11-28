@@ -23,7 +23,7 @@ On a GPU machine, jobs, endpoints and tasks run on spot unless you pass `pricing
 Spot is preemptible and follows the current spot price: cheaper, but Nebius can stop the machine. A preempted job ends in `ERROR`, and `preemption_retries=N` creates it again while `wait()` runs. A preempted endpoint goes to `STOPPED`, and `start()` runs it again. The default needs spot GPU quota in the project's region. Pass `pricing="on-demand"` for a machine that must not be preempted, or when the project has on-demand quota only.
 
 ```python
-spec = ns.JobSpec(
+job = ns.Job(
     command=["python", "train.py"],
     image="registry.example.com/team/trainer:1.4",
     gpu="h100",

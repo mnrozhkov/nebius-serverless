@@ -12,13 +12,12 @@ The awaited twins keep the event loop responsive while they wait: `create_async`
     import nebius_serverless as ns
 
     async def main() -> None:
-        spec = ns.JobSpec(
+        job = await ns.Job(
             command=["nvidia-smi"],
             image="nvidia/cuda:13.1.1-runtime-ubuntu24.04",
             gpu="h100",
             timeout="1h",
-        )
-        job = await ns.Job(spec).create_async()
+        ).create_async()
         record = await job.wait_async()
         print(job.id, record["status"]["state"])
 
@@ -28,7 +27,9 @@ The awaited twins keep the event loop responsive while they wait: `create_async`
 === "Endpoints"
 
     ```python
-    endpoint = await ns.Endpoint(spec).create_async()
+    endpoint = await ns.Endpoint(
+        image="vllm/vllm-openai:v0.19.1", gpu="h100", port=8000
+    ).create_async()
     record = await endpoint.wait_async()
     await endpoint.delete_async()
     ```
