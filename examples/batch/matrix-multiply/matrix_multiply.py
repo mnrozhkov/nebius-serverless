@@ -315,7 +315,7 @@ def main() -> None:
     for size in SIZES:
         try:
             job = ns.Job(
-                ["python", "-c", WORKER, prefix, str(size)],
+                command=["python", "-c", WORKER, prefix, str(size)],
                 image=IMAGE,
                 gpu=GPU,
                 timeout=TIMEOUT,

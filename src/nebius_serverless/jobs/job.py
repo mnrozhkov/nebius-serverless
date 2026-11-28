@@ -54,10 +54,11 @@ POLL_SECONDS = 10.0
 class Job:
     """One job on Nebius: built from a spec, created once, then waited on.
 
-    ``ns.Job(spec)`` or ``ns.Job(command, image=..., ...)`` with the
-    ``JobSpec`` fields makes the object. Nothing contacts Nebius until
-    ``create()``, which sends the job once and sets ``id``. ``get``,
-    ``wait``, ``cancel`` and ``display`` need a created job.
+    ``ns.Job(command=[...], image=..., ...)`` with the ``JobSpec``
+    fields, or ``ns.Job(spec)`` with a spec, makes the object. Nothing
+    contacts Nebius until ``create()``, which sends the job once and
+    sets ``id``. ``get``, ``wait``, ``cancel`` and ``display`` need a
+    created job.
 
     ``ns.jobs.get(id)`` returns a ``Job`` for a job that already exists.
     Its ``spec`` is not known, so ``spec``, ``dry_run``, ``to_cli`` and
@@ -75,7 +76,7 @@ class Job:
         import nebius_serverless as ns
 
         job = ns.Job(
-            ["nvidia-smi"],
+            command=["nvidia-smi"],
             image="nvidia/cuda:13.1.1-runtime-ubuntu24.04",
             gpu="h100",
             timeout="10m",
@@ -92,9 +93,8 @@ class Job:
     @overload
     def __init__(
         self,
-        command: Sequence[str],
-        /,
         *,
+        command: Sequence[str],
         image: str,
         timeout: Duration,
         gpu: str | None = None,
@@ -119,10 +119,21 @@ class Job:
         project: str | None = None,
     ) -> None: ...
 
-    def __init__(
-        self, spec: JobSpec | Sequence[str], /, **fields: Any
+    # mypy reports that this does not accept the keyword-only overload,
+    # though **fields does; the overloads above are what callers see.
+    def __init__(  # type: ignore[misc]
+        self, spec: JobSpec | None = None, /, **fields: Any
     ) -> None:
-        if isinstance(spec, JobSpec):
+        if spec is not None and not isinstance(spec, JobSpec):
+            raise ValidationError(
+                "Pass the command by name: ns.Job(command=[...], ...).",
+                operation=_OP,
+                recovery=(
+                    "Write command=[...]. To start from a spec, pass the "
+                    "spec alone: ns.Job(spec)."
+                ),
+            )
+        if spec is not None:
             if fields:
                 raise ValidationError(
                     "Pass a JobSpec or the job's fields, not both.",
@@ -133,7 +144,7 @@ class Job:
             # checks: check it again here.
             self._spec: JobSpec | None = spec._checked()
         else:
-            self._spec = JobSpec(command=spec, **fields)
+            self._spec = JobSpec(**fields)
         self._id: str | None = None
         self._name: str | None = self._spec.name
         self._transport: Transport | None = None
@@ -508,7 +519,7 @@ class Job:
                     "once.",
                     operation="create",
                     resource_id=self._id,
-                    recovery="Build a new ns.Job(spec) for another job.",
+                    recovery="Build a new ns.Job(...) for another job.",
                 )
             where = request.plan(spec, region=region, project=project)
             key = validate_idempotency_key(idempotency_key)

@@ -265,7 +265,7 @@
     "members": {
       "__init__": [
         "self:POSITIONAL_ONLY",
-        "spec:POSITIONAL_ONLY",
+        "spec:POSITIONAL_ONLY=None",
         "fields:VAR_KEYWORD"
       ],
       "attempts": "property",

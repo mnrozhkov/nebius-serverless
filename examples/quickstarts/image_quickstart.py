@@ -26,7 +26,11 @@ def main() -> None:
     assert image.build() == ref
 
     job = ns.Job(
-        ["python", "-c", "import requests; print(requests.__version__)"],
+        command=[
+            "python",
+            "-c",
+            "import requests; print(requests.__version__)",
+        ],
         image=ref,
         timeout="15m",
     ).create()

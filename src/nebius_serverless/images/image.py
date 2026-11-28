@@ -93,7 +93,11 @@ class Image:
         \"\"\")
         ref = image.build()  # builds once; later calls reuse the image
         job = ns.Job(
-            ["python", "-c", "import requests; print(requests.__version__)"],
+            command=[
+                "python",
+                "-c",
+                "import requests; print(requests.__version__)",
+            ],
             image=ref,
             timeout="10m",
         ).create()
@@ -194,7 +198,7 @@ class Image:
         """Make sure the image is in the registry; return its reference.
 
         The reference is ``<registry host>/<registry>/<name>:<tag>``, for
-        ``JobSpec(image=...)``. When the registry already has this tag,
+        ``ns.Job(image=...)``. When the registry already has this tag,
         nothing is built. Otherwise this creates the ``generated-images``
         registry if needed, writes a fresh push token, runs the build
         job, and waits for it. A build that does not end ``COMPLETED``

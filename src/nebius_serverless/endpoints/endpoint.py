@@ -128,8 +128,9 @@ def has_ready_urls(record: dict[str, object]) -> bool:
 class Endpoint:
     """One endpoint on Nebius: built from a spec, created once, then used.
 
-    ``ns.Endpoint(spec)`` or ``ns.Endpoint(image=..., port=..., ...)``
-    with the ``EndpointSpec`` fields makes the object. Nothing contacts
+    ``ns.Endpoint(image=..., port=..., ...)`` with the ``EndpointSpec``
+    fields, ``command=[...]`` included, or ``ns.Endpoint(spec)`` with a
+    spec, makes the object. Nothing contacts
     Nebius until ``create()``, which sends the endpoint once and sets
     ``id`` and ``token``. The other calls need a created endpoint.
 
@@ -152,10 +153,9 @@ class Endpoint:
     @overload
     def __init__(
         self,
-        command: Sequence[str] | None = None,
-        /,
         *,
         image: str,
+        command: Sequence[str] | None = None,
         port: int | None = None,
         ports: Sequence[int | str] | None = None,
         gpu: str | None = None,
@@ -181,13 +181,24 @@ class Endpoint:
         project: str | None = None,
     ) -> None: ...
 
-    def __init__(
+    # mypy reports that this does not accept the keyword-only overload,
+    # though **fields does; the overloads above are what callers see.
+    def __init__(  # type: ignore[misc]
         self,
-        spec: EndpointSpec | Sequence[str] | None = None,
+        spec: EndpointSpec | None = None,
         /,
         **fields: Any,
     ) -> None:
-        if isinstance(spec, EndpointSpec):
+        if spec is not None and not isinstance(spec, EndpointSpec):
+            raise ValidationError(
+                "Pass the command by name: ns.Endpoint(command=[...], ...).",
+                operation=_OP,
+                recovery=(
+                    "Write command=[...]. To start from a spec, pass the "
+                    "spec alone: ns.Endpoint(spec)."
+                ),
+            )
+        if spec is not None:
             if fields:
                 raise ValidationError(
                     "Pass an EndpointSpec or the endpoint's fields, not "
@@ -199,7 +210,7 @@ class Endpoint:
             # checks: check it again here.
             self._spec: EndpointSpec | None = spec._checked()
         else:
-            self._spec = EndpointSpec(command=spec, **fields)
+            self._spec = EndpointSpec(**fields)
         self._id: str | None = None
         self._name: str | None = self._spec.name
         self._transport: EndpointTransport | None = None
@@ -709,7 +720,7 @@ class Endpoint:
                     "is created once.",
                     operation="create",
                     resource_id=self._id,
-                    recovery="Build a new ns.Endpoint(spec) for another one.",
+                    recovery="Build a new ns.Endpoint(...) for another one.",
                 )
             where = request.plan(spec, region=region, project=project)
             if (

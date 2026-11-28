@@ -29,7 +29,7 @@ ns.configure(
     credentials_file=os.environ["NEBIUS_CREDENTIALS_FILE"],
     project=os.environ["NEBIUS_PROJECT"],
 )
-job = ns.Job(["python", "train.py"], image="…", gpu="h100", timeout="2h")
+job = ns.Job(command=["python", "train.py"], image="…", gpu="h100", timeout="2h")
 job.create()
 job.wait()
 ```

@@ -49,7 +49,7 @@ def test_a_spec_and_a_job_make_no_transport_call() -> None:
     fake = FakeTransport()
     spec = _spec()
     job = ns.Job(spec)
-    short = ns.Job(["nvidia-smi"], image=CUDA, timeout="10m")
+    short = ns.Job(command=["nvidia-smi"], image=CUDA, timeout="10m")
     assert fake.bodies == [] and fake.gets == [] and fake.dry_runs == []
     assert job.id is None and short.id is None
     assert job.spec is spec

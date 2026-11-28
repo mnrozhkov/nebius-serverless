@@ -190,7 +190,7 @@ def test_new_calls_pass(tmp_path: Path) -> None:
     path.write_text(
         "ns.Job(spec).create()\njob.dry_run(server=True)\n"
         "job.to_cli()\nns.JobSpec(command=['python'], image='a:b')\n"
-        "ns.Job(['python'], image='a:b', timeout='1h')\n",
+        "ns.Job(command=['python'], image='a:b', timeout='1h')\n",
         encoding="utf-8",
     )
     assert find_old_calls([path], tmp_path) == []

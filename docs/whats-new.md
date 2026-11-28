@@ -6,7 +6,7 @@
 
 | 0.1.0 | 0.2.0 |
 | --- | --- |
-| `ns.JobSpec(["python", "x.py"], image=...)` | `ns.JobSpec(command=["python", "x.py"], image=...)`, or `ns.Job(["python", "x.py"], image=...)` |
+| `ns.JobSpec(["python", "x.py"], image=...)` | `ns.JobSpec(command=["python", "x.py"], image=...)`, or `ns.Job(command=["python", "x.py"], image=...)` |
 | `spec.create()` | `ns.Job(spec).create()` |
 | `spec.create(dry_run=True)` | `job.dry_run()` |
 | `spec.to_cli()` | `job.to_cli()` |

@@ -1,8 +1,12 @@
 """Static checks for the job and endpoint handles. mypy reads it; pytest
 does not.
 
-Run: ``uv run mypy tests/typing``. Nothing here is executed.
+Run: ``uv run mypy tests/typing``. Nothing here is executed. A
+``type: ignore`` here marks a call that must not type-check: with
+``warn_unused_ignores``, mypy fails if that call starts to type-check.
 """
+
+# mypy: warn-unused-ignores
 
 from typing import Any
 
@@ -24,9 +28,20 @@ def job_create(spec: ns.JobSpec) -> None:
 
 
 def job_shorthand() -> None:
-    job = ns.Job(["nvidia-smi"], image="python:3.12-slim", timeout="10m")
+    job = ns.Job(command=["nvidia-smi"], image="python:3.12", timeout="10m")
     assert_type(job, ns.Job)
-    assert_type(ns.Job(["x"], image="python:3", timeout=600).create(), ns.Job)
+    assert_type(
+        ns.Job(command=["x"], image="python:3", timeout=600).create(), ns.Job
+    )
+    # The command is passed by name only.
+    ns.Job(["x"], image="python:3", timeout=600)  # type: ignore[call-overload]
+
+
+def endpoint_shorthand() -> None:
+    endpoint = ns.Endpoint(command=["serve"], image="python:3", port=8000)
+    assert_type(endpoint, ns.Endpoint)
+    assert_type(ns.Endpoint(image="python:3", port=8000), ns.Endpoint)
+    ns.Endpoint(["serve"], image="python:3")  # type: ignore[call-overload]
 
 
 async def job_create_async(spec: ns.JobSpec) -> None:

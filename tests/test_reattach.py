@@ -292,7 +292,7 @@ def test_a_plain_job_is_not_a_task_run(
     backend: FakeBackend, nebius: Nebius
 ) -> None:
     nebius.idle = {1}
-    job = ns.Job(["true"], image=IMAGE, timeout="10m").create(
+    job = ns.Job(command=["true"], image=IMAGE, timeout="10m").create(
         transport=nebius, quiet=True
     )
     with pytest.raises(ns.ValidationError, match="not a task job"):
