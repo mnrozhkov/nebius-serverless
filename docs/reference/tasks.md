@@ -101,9 +101,6 @@ Each run has its own folder, with its payload, its result, and `files/`. A job c
 
 Reading results on your machine uses S3: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or the profile in `~/.aws/credentials` (`AWS_PROFILE`, default `default`).
 
-!!! note "Buckets from earlier versions"
-    Before 0.2.0, tasks used a bucket named `generated-tasks-<project id>`. It is left alone. When you no longer need its runs, empty it with an S3 client, then delete it in the web console or with `nebius storage bucket delete`.
-
 ### Variables in a task job
 
 The library sets these variables in every task job. They are reserved: a task whose `env` or `secrets` names one raises `ValidationError` when it is built.
