@@ -59,6 +59,10 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
+          # A re-run of the same tag finds its files already on TestPyPI,
+          # which never accepts a file twice. The PyPI job below has no
+          # such skip.
+          skip-existing: true
 
   smoke:
     needs: [build, testpypi]
@@ -97,16 +101,15 @@ jobs:
           import nebius_serverless as ns
 
           assert ns.__version__ == os.environ["VERSION"], ns.__version__
-          spec = ns.JobSpec(
-              ["nvidia-smi"],
+          job = ns.Job(
+              command=["nvidia-smi"],
               image="nvidia/cuda:13.1.1-runtime-ubuntu24.04",
               gpu="h100",
               timeout="1h",
           )
-          described = spec.create(
-              dry_run=True, region="eu-north1", project="project-test-0001"
-          )
+          described = job.dry_run(region="eu-north1", project="project-test-0001")
           assert described["gpu"] == "h100", described
+          assert described["pricing"] == "spot", described
           print("ok", ns.__version__)
           EOF
 

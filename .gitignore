@@ -13,3 +13,5 @@ site/
 .cache/
 # Local secrets, such as an example's .env copied from .env.example
 .env
+# Images the agent examples save in their folder
+examples/**/out/
