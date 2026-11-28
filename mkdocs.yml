@@ -95,16 +95,20 @@ nav:
           - agents/index.md
           - Image agent with an endpoint: agents/endpoints-image-agent.md
           - Image agent with a task: agents/tasks-image-agent.md
+  # Same three groups as guides/index.md.
   - Guides:
       - guides/index.md
-      - Choose a machine and pricing: guides/machines.md
-      - Storage and files: guides/storage.md
-      - Secrets and private images: guides/secrets.md
-      - Reload, cancel, and retry safely: guides/reload-cancel.md
-      - Progress, logs, and diagnostics: guides/progress.md
-      - Async and notebooks: guides/async.md
-      - Run in CI: guides/ci.md
-      - YAML and the CLI: guides/yaml-cli.md
+      - Compute and data:
+          - Choose a machine and pricing: guides/machines.md
+          - Storage and files: guides/storage.md
+          - Secrets and private images: guides/secrets.md
+      - Execution and recovery:
+          - Reload, cancel, and retry safely: guides/reload-cancel.md
+          - Progress, logs, and diagnostics: guides/progress.md
+          - Async and notebooks: guides/async.md
+      - Automation and configuration:
+          - Run in CI: guides/ci.md
+          - YAML and the CLI: guides/yaml-cli.md
   - Integrations:
       - integrations/index.md
       - Prefect: integrations/prefect.md
