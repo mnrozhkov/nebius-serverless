@@ -446,6 +446,12 @@
         "bucket:KEYWORD_ONLY=None",
         "job_options:VAR_KEYWORD"
       ],
+      "dry_run": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "args:VAR_POSITIONAL",
+        "server:KEYWORD_ONLY=False",
+        "kwargs:VAR_KEYWORD"
+      ],
       "submit": [
         "self:POSITIONAL_OR_KEYWORD",
         "args:VAR_POSITIONAL",

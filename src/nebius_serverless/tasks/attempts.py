@@ -124,41 +124,14 @@ class Attempts:
         self, name: str, progress: Progress, *, reason: str, again: bool
     ) -> Job:
         assert self.payload is not None
-        definition = self.run["definition"]
-        options = dict(definition["options"])
-        volumes = [
-            f"{self.bucket.id}:{runtime.MOUNT}:rw",
-            *(options.pop("volumes", None) or ()),
-        ]
-        attempt = self.latest + 1
-        # The job can find its run and attempt, and tasks it starts use
-        # this bucket.
-        env = {
-            **bucket_env(self.bucket),
-            RUN_ENV: self.run_id,
-            runtime.ATTEMPT_ENV: str(attempt),
-            **dict(options.pop("env", None) or {}),
-        }
-        libs = definition.get("libs")
-        command, files = self.task._attempt_files(
+        with self._lock, attempt_spec(
+            self.task,
+            self.run,
+            self.bucket,
             self.payload,
-            self.bucket.key(self.run_id),
-            libs and self.bucket.key(libs),
-            attempt,
-        )
-        with self._lock, staged(files) as folder:
-            spec = JobSpec(
-                command=command,
-                image=str(definition["image"]),
-                name=name,
-                volumes=volumes,
-                env=env,
-                inject_files=[
-                    f"{folder / item}:{runtime.JOB_DIR}/{item}"
-                    for item in files
-                ],
-                **options,
-            )
+            attempt=self.latest + 1,
+            name=name,
+        ) as spec:
             job = Job(spec)._create(
                 region=self._region_id(),
                 project=str(self.run["project"]),
@@ -183,6 +156,62 @@ class Attempts:
                 region=None,
             )
         return self._region
+
+
+@contextmanager
+def attempt_spec(
+    task: "Task",
+    run: Mapping[str, Any],
+    bucket: Bucket,
+    payload: bytes,
+    *,
+    attempt: int,
+    name: str,
+) -> Iterator[JobSpec]:
+    """The ``JobSpec`` of one attempt of a run, with its files on disk.
+
+    ``submit``, ``dry_run`` and a preemption resubmit all build the
+    request here, so they send the same job. The injected files exist
+    until the block ends: create or dry-run the spec inside it.
+
+    A bucket without an id (a dry run that did not look it up) is
+    mounted by its name, as ``s3://<name>``.
+    """
+    definition = run["definition"]
+    options = dict(definition["options"])
+    source = bucket.id or f"s3://{bucket.name}"
+    volumes = [
+        f"{source}:{runtime.MOUNT}:rw",
+        *(options.pop("volumes", None) or ()),
+    ]
+    run_id = str(run["id"])
+    # The job can find its run and attempt, and tasks it starts use
+    # this bucket.
+    env = {
+        **bucket_env(bucket),
+        RUN_ENV: run_id,
+        runtime.ATTEMPT_ENV: str(attempt),
+        **dict(options.pop("env", None) or {}),
+    }
+    libs = definition.get("libs")
+    command, files = task._attempt_files(
+        payload,
+        bucket.key(run_id),
+        libs and bucket.key(libs),
+        attempt,
+    )
+    with staged(files) as folder:
+        yield JobSpec(
+            command=command,
+            image=str(definition["image"]),
+            name=name,
+            volumes=volumes,
+            env=env,
+            inject_files=[
+                f"{folder / item}:{runtime.JOB_DIR}/{item}" for item in files
+            ],
+            **options,
+        )
 
 
 @contextmanager

@@ -29,12 +29,14 @@ from ..core.recipe import (
     validate_image,
     validate_optional_text,
 )
-from ..errors import ValidationError
+from ..errors import Error, ValidationError
 from ..images.image import Image
+from ..jobs.job import Job
 from ..ui.output import Progress, call_progress
 from . import record, runtime, storage, submit
-from .attempts import Attempts
+from .attempts import Attempts, attempt_spec
 from .code import (
+    archive_key,
     covered,
     function_source,
     pack_libs,
@@ -223,6 +225,49 @@ class Task:
         """
         return self._start(args, kwargs, folder=None)
 
+    def dry_run(
+        self, *args: Any, server: bool = False, **kwargs: Any
+    ) -> dict[str, Any]:
+        """The job that ``submit`` with these arguments would start.
+
+        Creates nothing: no bucket, no image build, no upload, no run
+        record and no job. It checks the arguments as ``submit`` does,
+        resolves the project and region, and builds the first attempt's
+        request with the same code as ``submit``.
+
+        ``server=True`` also sends that request to Nebius with
+        ``dry_run`` set, after looking up the bucket, the image and the
+        libraries (reads only). Nebius validates it and creates nothing.
+        When the image is not built yet, or the project's bucket does
+        not exist yet, the request holds a placeholder: the server
+        check is skipped, and ``job["server"]["skipped"]`` says why.
+
+        ``server`` is this method's own option. A function parameter
+        named ``server`` cannot be passed here.
+
+        Returns a dict:
+
+        - ``job``: the request, as ``Job.dry_run()`` gives it. With
+          ``server=True``, Nebius's answer is under ``job["server"]``.
+        - ``task``: ``name``, ``run_id`` (the folder ``submit`` would
+          use) and ``bucket``.
+        - ``image``: ``ref``, and ``status``: ``"ready"``, ``"not
+          built"``, or ``"not checked"`` for an ``ns.Image`` without
+          ``server=True``.
+        - ``libs``: ``None`` without ``local_libs``. Otherwise the
+          archive's ``key``, its ``modules``, and ``status``:
+          ``"uploaded"``, ``"not uploaded"`` or ``"not checked"``.
+        - ``payload_bytes``: the size of the arguments as sent.
+        - ``key``: the caller key and its run id, or ``None``.
+
+        A run given as an argument shows as ``"<result of run <id>>"``.
+        """
+
+        def work(progress: Progress) -> dict[str, Any]:
+            return self._dry_run(args, kwargs, progress, server=server)
+
+        return call_progress(quiet=True, logger_name=_LOG, work=work)
+
     def _start(
         self,
         args: tuple[Any, ...],
@@ -357,23 +402,13 @@ class Task:
         if created:
             say(progress, f"Created bucket {bucket.name} ({bucket.id}).")
         image, libs_key = self._prepare(progress, backend, bucket)
-        if run_name is None:
-            run_name = submit.run_name(self.name)
-        job_name = job_name or f"{self.name}-{run_name}"
-        if key is None:
-            key = submit.run_key(self.name, run_name, job_name, folder)
+        run_name, job_name, key = self._names(
+            run_name, job_name, key, folder, reserve=True
+        )
         payload = self._payload(bound, libs_key and bucket.key(libs_key))
         backend.put(bucket, f"{key}/payload.json", payload)
-        definition = self._definition(image, libs_key)
-        run = record.new(
-            run_id=key,
-            task=self.name,
-            name=run_name,
-            project=project,
-            bucket=bucket,
-            scripted=self.command is not None,
-            definition=definition,
-            preemption_retries=0,
+        run = self._new_record(
+            key, run_name, project, bucket, image, libs_key
         )
         attempts = Attempts(
             task=self,
@@ -400,6 +435,248 @@ class Task:
             bucket_choice=chosen_bucket(self.bucket),
             attempts=attempts,
         )
+
+    def _names(
+        self,
+        run_name: str | None,
+        job_name: str | None,
+        key: str | None,
+        folder: str | None,
+        *,
+        reserve: bool,
+    ) -> tuple[str, str, str]:
+        """The run's time stamp, its job's name, and its run id.
+
+        ``reserve=False`` (a dry run) leaves the time stamp to the next
+        ``submit``.
+        """
+        if run_name is None:
+            run_name = submit.run_name(self.name, reserve=reserve)
+        job_name = job_name or f"{self.name}-{run_name}"
+        if key is None:
+            key = submit.run_key(self.name, run_name, job_name, folder)
+        return run_name, job_name, key
+
+    def _new_record(
+        self,
+        run_id: str,
+        run_name: str,
+        project: str,
+        bucket: Bucket,
+        image: str,
+        libs_key: str | None,
+    ) -> dict[str, Any]:
+        """The run record, before its first attempt."""
+        return record.new(
+            run_id=run_id,
+            task=self.name,
+            name=run_name,
+            project=project,
+            bucket=bucket,
+            scripted=self.command is not None,
+            definition=self._definition(image, libs_key),
+            preemption_retries=0,
+        )
+
+    def _dry_run(
+        self,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        progress: Progress,
+        *,
+        server: bool,
+    ) -> dict[str, Any]:
+        """``dry_run``: plan the first attempt, and create nothing."""
+        self._check_server_name(kwargs)
+        self._check_buckets((args, kwargs))
+        bound = self._bind(
+            tuple(_placeholders(list(args))), _placeholders(kwargs)
+        )
+        options = self._options
+        project, region = resolve_location(
+            profile=options.get("profile"),
+            project=options.get("project"),
+            region=None,
+        )
+        backend = storage.backend(options.get("profile"))
+        skipped: list[str] = []
+        bucket, found = self._planned_bucket(
+            backend, project, server=server, skipped=skipped
+        )
+        image, image_info = self._planned_image(
+            progress, server=server, skipped=skipped
+        )
+        libs_key, libs_info = self._planned_libs(
+            backend, bucket, server=server, found=found
+        )
+        run_name, job_name, run_id = self._names(
+            None, None, None, None, reserve=False
+        )
+        payload = self._payload(bound, libs_key and bucket.key(libs_key))
+        run = self._new_record(
+            run_id, run_name, project, bucket, image, libs_key
+        )
+        with attempt_spec(
+            self, run, bucket, payload, attempt=1, name=job_name
+        ) as spec:
+            job = Job(spec).dry_run(
+                server=server and not skipped,
+                region=region,
+                project=project,
+                transport=submit.job_transport(),
+            )
+        if server and skipped:
+            job["server"] = {"skipped": " ".join(skipped)}
+        return {
+            "job": job,
+            "task": {
+                "name": self.name,
+                "run_id": run_id,
+                "bucket": bucket.name,
+            },
+            "image": image_info,
+            "libs": libs_info,
+            "payload_bytes": len(payload),
+            "key": None,
+        }
+
+    def _check_server_name(self, kwargs: Mapping[str, Any]) -> None:
+        """A required input named ``server`` cannot reach a dry run."""
+        if self.command is not None:
+            required = "server" in self.inputs
+        else:
+            parameter = self.__signature__.parameters.get("server")
+            required = (
+                parameter is not None
+                and parameter.default is inspect.Parameter.empty
+                and parameter.kind
+                not in (
+                    inspect.Parameter.VAR_POSITIONAL,
+                    inspect.Parameter.VAR_KEYWORD,
+                )
+            )
+        if required and "server" not in kwargs:
+            raise ValidationError(
+                f"{self.name} needs an input named server, but server= "
+                "is dry_run's own option, so a dry run cannot pass it.",
+                operation=_OP,
+                recovery=(
+                    "Rename the parameter, or give it a default, to "
+                    "dry-run the task."
+                ),
+            )
+
+    def _planned_bucket(
+        self,
+        backend: SdkTaskBackend,
+        project: str,
+        *,
+        server: bool,
+        skipped: list[str],
+    ) -> tuple[Bucket, bool]:
+        """The bucket a run would use, and whether it was found.
+
+        Without ``server``, only its name is worked out: no storage
+        call. With it, the bucket is looked up and never created. A
+        chosen bucket that is missing raises, as ``submit`` would.
+        """
+        chosen = chosen_bucket(self.bucket)
+        named = Bucket(
+            id="",
+            name=chosen or storage.bucket_name(project),
+            endpoint="",
+            region="",
+            root="" if chosen is None else storage.chosen_root(),
+            chosen=chosen is not None,
+        )
+        if not server:
+            return named, False
+        try:
+            bucket, _created = backend.ensure_bucket(
+                project, chosen, find_only=True
+            )
+        except Error as exc:
+            if chosen is not None or exc.status_code != "NOT_FOUND":
+                raise
+            skipped.append(
+                f"The project's bucket {named.name} does not exist yet; "
+                "the first submit creates it."
+            )
+            return named, False
+        return bucket, True
+
+    def _planned_image(
+        self, progress: Progress, *, server: bool, skipped: list[str]
+    ) -> tuple[str, dict[str, Any]]:
+        """The image reference a run would use. Builds nothing.
+
+        An ``ns.Image`` not built in this process is looked up in the
+        registry with ``server``. Otherwise, or when it is not there,
+        the request gets a placeholder reference.
+        """
+        if isinstance(self.image, str):
+            return self.image, {"ref": self.image, "status": "ready"}
+        image = self.image
+        tag = image.tag
+        described = repr(image)
+        if self._built is not None and self._built[0] == tag:
+            ref = self._built[1]
+            return ref, {"ref": ref, "status": "ready", "image": described}
+        status = "not checked"
+        if server:
+            found = image._build(
+                progress,
+                dry_run=True,
+                timeout="1h",
+                disk=None,
+                transport=submit.job_transport(),
+            )
+            assert isinstance(found, dict)
+            if found["reuse"]:
+                ref = str(found["image"])
+                return ref, {"ref": ref, "status": "ready", "image": described}
+            status = "not built"
+            skipped.append(
+                "The image is not built yet, so the request has a "
+                "placeholder image; submit builds it first."
+            )
+        info = {"ref": None, "status": status, "image": described}
+        return f"not-built/{image.name}:{tag}", info
+
+    def _planned_libs(
+        self,
+        backend: SdkTaskBackend,
+        bucket: Bucket,
+        *,
+        server: bool,
+        found: bool,
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """The libraries' archive key, packed here and not uploaded."""
+        if self._fixed:
+            if self._libs_key is None:
+                return None, None
+            info = {
+                "key": bucket.key(self._libs_key),
+                "modules": [],
+                "status": "uploaded",
+            }
+            return self._libs_key, info
+        libs = pack_libs(self.local_libs)
+        if libs is None:
+            return None, None
+        key = archive_key(libs)
+        if not server:
+            status = "not checked"
+        elif found and backend.exists(bucket, key):
+            status = "uploaded"
+        else:
+            status = "not uploaded"
+        info = {
+            "key": bucket.key(key),
+            "modules": list(self.local_libs),
+            "status": status,
+        }
+        return key, info
 
     def _prepare(
         self, progress: Progress, backend: SdkTaskBackend, bucket: Bucket
@@ -663,6 +940,19 @@ def _has_runs(value: object) -> bool:
     if isinstance(value, dict):
         return any(_has_runs(item) for item in value.values())
     return False
+
+
+def _placeholders(value: Any) -> Any:
+    """The value with each run shown as text, for a dry run. Never waits."""
+    if isinstance(value, TaskRun):
+        if value.started:
+            return f"<result of run {value._key}>"
+        return f"<result of a run of task {value.task}>"
+    if isinstance(value, (list, tuple)):
+        return [_placeholders(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _placeholders(item) for key, item in value.items()}
+    return value
 
 
 def _resolved(value: Any) -> Any:

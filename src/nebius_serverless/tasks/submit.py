@@ -40,13 +40,18 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def run_name(task: str) -> str:
-    """The UTC time to the second, with a counter for a repeat."""
+def run_name(task: str, *, reserve: bool = True) -> str:
+    """The UTC time to the second, with a counter for a repeat.
+
+    ``reserve=False`` returns the name the next run would get, and does
+    not count it: a dry run leaves the name to the submit.
+    """
     stamp = _now().strftime("%Y%m%d-%H%M%S")
     with _lock:
         last, count = _stamps.get(task, ("", 0))
         count = count + 1 if last == stamp else 1
-        _stamps[task] = (stamp, count)
+        if reserve:
+            _stamps[task] = (stamp, count)
     return stamp if count == 1 else f"{stamp}-{count}"
 
 

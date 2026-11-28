@@ -118,6 +118,35 @@ best = pick.submit(runs=runs)  # starts when both have finished
 print(best.result())
 ```
 
+### `Task.dry_run`
+
+```python
+task.dry_run(*args, server=False, **kwargs) -> dict
+```
+
+Show the job that `submit` with these arguments would start, without paying for it. It checks the arguments as `submit` does and builds the first attempt's request with the same code. It creates nothing: no bucket, no image build, no upload, no run record, and no job.
+
+```python
+plan = generate.dry_run(prompts=["a red fox"])
+plan["job"]["image"], plan["task"]["run_id"]
+
+plan = generate.dry_run(prompts=["a red fox"], server=True)
+plan["job"]["server"]  # {"accepted": True, ...}: Nebius validated it
+```
+
+Without `server`, nothing is looked up but the project and region: the bucket shows by name, as `s3://<bucket>`. With `server=True`, the bucket, the image and the libraries are looked up, never created, and the request is sent to Nebius with `dry_run` set. Nebius validates it and creates nothing. A rejection raises what `submit` would raise. When the image is not built yet, or the project's bucket does not exist yet, the request holds a placeholder: the server check is skipped and `plan["job"]["server"]["skipped"]` says why.
+
+| Key | Meaning |
+| --- | --- |
+| `job` | The request, as [`Job.dry_run()`](jobs.md#job) gives it. Env values are left out. With `server=True`, Nebius's answer is under `job["server"]`. |
+| `task` | `name`, `run_id` (the folder `submit` would use), and `bucket`. |
+| `image` | `ref`, and `status`: `"ready"`, `"not built"`, or `"not checked"` for an `ns.Image` without `server=True`. |
+| `libs` | `None` without `local_libs`. Otherwise the archive's `key`, its `modules`, and `status`: `"uploaded"`, `"not uploaded"`, or `"not checked"`. |
+| `payload_bytes` | The size of the arguments as sent. |
+| `key` | The caller key and its run id, or `None`. |
+
+A run given as an argument shows as `"<result of run <run id>>"`. `server` is the method's own option: a function parameter named `server` cannot be passed in a dry run. When it has no default, `dry_run` raises `ValidationError`.
+
 ### Preemption and checkpoints
 
 A spot job can be preempted. With `preemption_retries=N`, a preempted run is created again, up to `N` times, while a process waits on it (`result()` or a bare call). Each new job is one more attempt of the same run, with the same run id and the same arguments. `preemption_retries` needs `pricing="spot"`.
