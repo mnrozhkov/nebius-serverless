@@ -47,6 +47,7 @@ Two job ids, one per `create()`. Then, for each job in turn, the state changes a
 - Add a model: add a config under `configs/`, and a `JobSpec` with its own output folder and name.
 - Generate the recipes in a loop when they differ only in the config path; each `create()` gets its own job.
 - Use [the batch example](https://mnrozhkov.github.io/nebius-serverless/examples/batch/) for the pattern with error handling and result checks.
+- Evaluate each result and pick the best with [the task version of this sweep](https://mnrozhkov.github.io/nebius-serverless/pipelines/axolotl-sweep/).
 
 ## Troubleshooting
 
