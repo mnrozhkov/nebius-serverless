@@ -123,12 +123,33 @@ def validate_options(options: dict[str, Any]) -> dict[str, Any]:
         )
     checked = {"timeout": DEFAULT_TIMEOUT, **options}
     try:
-        JobSpec(command=["true"], image="python:3", **checked)
+        spec = JobSpec(command=["true"], image="python:3", **checked)
     except TypeError as exc:
         raise ValidationError(
             f"Unknown job option: {exc}.", operation=_OP
         ) from None
+    for field, names in (("env", spec.env), ("secrets", spec.secrets)):
+        for name in names:
+            if name in runtime.RESERVED_ENV:
+                raise _reserved(name, field)
     return checked
+
+
+def _reserved(name: str, field: str) -> ValidationError:
+    """The error for a variable the library sets in task jobs."""
+    if name in ("NS_BUCKET", "NS_BUCKET_PREFIX"):
+        recovery = (
+            "Choose the task's bucket with bucket= on the task, or "
+            "ns.configure(bucket=..., prefix=...)."
+        )
+    else:
+        recovery = f"Remove {name} from {field}, or use another name."
+    return ValidationError(
+        f"{name} cannot be set in a task's {field}: the library sets it "
+        "in every task job.",
+        operation=_OP,
+        recovery=recovery,
+    )
 
 
 def build_image(image: Image | str, progress: Progress) -> str:

@@ -204,12 +204,12 @@ def attempt_spec(
     ]
     run_id = str(run["id"])
     # The job can find its run and attempt, and tasks it starts use
-    # this bucket.
+    # this bucket. The library's variables go last, so they win.
     env = {
+        **dict(options.pop("env", None) or {}),
         **bucket_env(bucket),
         RUN_ENV: run_id,
         runtime.ATTEMPT_ENV: str(attempt),
-        **dict(options.pop("env", None) or {}),
     }
     libs = definition.get("libs")
     command, files = task._attempt_files(

@@ -61,6 +61,24 @@ ATTEMPT_ENV = "NS_TASK_ATTEMPT"
 # <pipeline>/<run>. A task started there keeps its files under it.
 FOLDER_ENV = "NS_TASK_FOLDER"
 
+# The run's files folder in the job, shared by its attempts.
+OUTPUT_ENV = "NS_OUTPUT_DIR"
+
+# Variables the library sets in task jobs. A task's env and secrets
+# cannot name them: a user value would break reattach, the bucket that
+# tasks started in the job use, or the folder layout. The run id is
+# NS_TASK_RUN (attempts.RUN_ENV); the bucket and its root are NS_BUCKET
+# and NS_BUCKET_PREFIX (storage.BUCKET_ENV and ROOT_ENV).
+RESERVED_ENV = (
+    "NS_TASK_RUN",
+    ATTEMPT_ENV,
+    MOUNT_ENV,
+    FOLDER_ENV,
+    "NS_BUCKET",
+    "NS_BUCKET_PREFIX",
+    OUTPUT_ENV,
+)
+
 # Runs a function in the job: ``runner.py`` next to this file, sent as
 # text. Standard library only, so the image needs nothing but python3.
 RUNNER = (Path(__file__).parent / "runner.py").read_text()

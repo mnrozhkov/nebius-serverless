@@ -29,7 +29,7 @@ ns.Task(
 | `name` | for a script | The task's name. Defaults to the function's name. Lowercased, with other characters turned into hyphens, at most 40 characters. Each run's job is named `<name>-<UTC time>`. |
 | `bucket` | no | An existing bucket for the task's code, inputs and results, instead of the project's `ns-workspace-<project id>`. Never created. See [Files and the task bucket](#files-and-the-task-bucket). |
 | `key` | no | A caller key: one key, one run. A repeated `submit` with the same key and arguments returns the existing run and creates no job. A non-empty string of at most 256 characters. Usually set with `task.clone(key=...)`. See [Caller keys](#caller-keys). |
-| `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing`, `timeout` (default `24h`), `disk`, `volumes`, `env`, `secrets`, `profile`, `project`, and the rest. They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. |
+| `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing`, `timeout` (default `24h`), `disk`, `volumes`, `env`, `secrets`, `profile`, `project`, and the rest. They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. `env` and `secrets` cannot use the [names the library sets](#variables-in-a-task-job). |
 
 Constructing a `Task` does not contact Nebius. After construction these attributes are readable: `name`, `function`, `command`, `inputs`, `image`, `local_libs`, `bucket`, `key`.
 
@@ -94,6 +94,21 @@ Reading results on your machine uses S3: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACC
 
 !!! note "Buckets from earlier versions"
     Before 0.2.0, tasks used a bucket named `generated-tasks-<project id>`. It is left alone. When you no longer need its runs, empty it with an S3 client, then delete it in the web console or with `nebius storage bucket delete`.
+
+### Variables in a task job
+
+The library sets these variables in every task job. They are reserved: a task whose `env` or `secrets` names one raises `ValidationError` when it is built.
+
+| Variable | Value |
+| --- | --- |
+| `NS_TASK_RUN` | The run id. `ns.tasks.get(job_id)` finds the run through it. |
+| `NS_TASK_ATTEMPT` | The attempt number: `1`, then `2` after one preemption. |
+| `NS_OUTPUT_DIR` | The run's `files/` folder under `/ns`, shared by its attempts. |
+| `NS_TASK_MOUNT` | Where the bucket is mounted: `/ns`. |
+| `NS_BUCKET`, `NS_BUCKET_PREFIX` | The chosen bucket and the library's folder in it, so tasks started inside the job use the same bucket. Set only in a chosen bucket. |
+| `NS_TASK_FOLDER` | In a flow's driver job: the flow run's folder, where its tasks keep their runs. |
+
+To choose a bucket, pass `bucket=` to the task, or use `ns.configure(bucket=..., prefix=...)`, not `NS_BUCKET` in `env`. Plain jobs (`ns.Job`, `ns.JobSpec`) are not affected: their `env` is yours.
 
 ### `Task.__call__`
 
