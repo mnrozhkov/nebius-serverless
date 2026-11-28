@@ -25,6 +25,7 @@ SCANNED = (
     "overrides",
     "README.md",
     "mkdocs.yml",
+    ".github",
 )
 TEXT_SUFFIXES = frozenset(
     {
@@ -159,10 +160,12 @@ def find_old_calls(paths: Iterable[Path], root: Path) -> list[str]:
 
 
 def test_docs_examples_and_readme_use_no_0_1_0_calls() -> None:
+    # .github too: the publish workflow runs a smoke script.
     files = [
         path
         for path in tracked_files(ROOT)
-        if path.relative_to(ROOT).parts[0] in {"docs", "examples", "README.md"}
+        if path.relative_to(ROOT).parts[0]
+        in {"docs", "examples", "README.md", ".github"}
     ]
     assert any(path.suffix == ".md" for path in files)
     assert find_old_calls(files, ROOT) == []
