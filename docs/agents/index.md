@@ -1,4 +1,4 @@
-# 🤖 Agents
+# Agents
 
 Agents that start GPUs as tools. The agent decides when it needs a GPU. Our code decides everything that costs money or touches credentials, and cleans up whatever the agent leaves behind.
 

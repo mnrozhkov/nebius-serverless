@@ -1,4 +1,4 @@
-# ⚡ Inference
+# Inference
 
 Endpoint serving and batch inference workloads.
 

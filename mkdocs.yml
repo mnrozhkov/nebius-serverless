@@ -28,7 +28,7 @@ theme:
   palette:
     - media: "(prefers-color-scheme)"
       toggle:
-        icon: material/link
+        icon: material/brightness-auto
         name: Switch to light mode
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -207,6 +207,9 @@ plugins:
 # copy holds an unfilled include.
 hooks:
   - docs/hooks/markdown_pages.py
+
+extra_css:
+  - stylesheets/extra.css
 
 extra_javascript:
   - javascripts/copy-page.js

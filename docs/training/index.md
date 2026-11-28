@@ -1,4 +1,4 @@
-# 🏋️ Training
+# Training
 
 Model training and fine-tuning workloads.
 
