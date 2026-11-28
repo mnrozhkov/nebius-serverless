@@ -20,6 +20,10 @@ job.create()   # once; sets job.id
 job.wait()
 ```
 
+How a job moves through its states, and the calls that move it. [How jobs, endpoints and tasks work](../quickstarts/concepts.md) explains each one.
+
+--8<-- "docs/includes/diagrams/job.md"
+
 ## JobSpec
 
 What one `nebius ai job create` runs: frozen data. Building a spec contacts nothing. Every argument is a keyword.

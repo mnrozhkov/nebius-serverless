@@ -71,6 +71,7 @@ nav:
       - quickstarts/index.md
       - Install and authenticate: quickstarts/install.md
       - "What's new in 0.2.0": whats-new.md
+      - How it works: quickstarts/concepts.md
       - First job: quickstarts/first-job.md
       - First endpoint: quickstarts/first-endpoint.md
       - First image: quickstarts/first-image.md
@@ -150,6 +151,7 @@ plugins:
           - quickstarts/index.md
           - quickstarts/install.md
           - whats-new.md
+          - quickstarts/concepts.md
           - quickstarts/first-job.md
           - quickstarts/first-endpoint.md
           - quickstarts/first-image.md

@@ -27,6 +27,7 @@ uv run python examples/inference/vllm-endpoint/serve.py
 
 ```mermaid
 stateDiagram-v2
+    %% states: endpoint
     direction LR
     state "PROVISIONING<br>IMAGE_PULLING<br>STARTING" as Starting
     [*] --> Starting: create()

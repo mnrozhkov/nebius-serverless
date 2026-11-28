@@ -55,6 +55,7 @@ nebius ai job logs <id>
 
 ```mermaid
 stateDiagram-v2
+    %% states: job
     direction LR
     state "PROVISIONING<br>IMAGE_PULLING<br>STARTING" as Starting
     [*] --> Starting: create()

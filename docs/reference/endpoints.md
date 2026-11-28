@@ -11,6 +11,10 @@ An endpoint is a container that stays up and answers on a managed URL. A job run
 
 Import the package as `ns`. Machine selection (`gpu`, `cpu`), pricing, volumes, env handling, and the error types are the same as for [JobSpec](jobs.md#jobspec).
 
+How an endpoint moves through its states, and the calls that move it. [How jobs, endpoints and tasks work](../quickstarts/concepts.md) explains each one.
+
+--8<-- "docs/includes/diagrams/endpoint.md"
+
 ## Contract
 
 | Name | Role |

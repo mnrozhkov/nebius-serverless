@@ -10,6 +10,12 @@ Install, then make a first run of each kind. New in 0.2.0? Read [What's new](../
 
     Install the package, sign in with the Nebius CLI, and check where jobs will go.
 
+-   :material-state-machine: **[How jobs, endpoints and tasks work](concepts.md)**
+
+    ---
+
+    Which one to use, the states each one goes through, and the calls that move it.
+
 -   :material-play-circle-outline: **[First job](first-job.md)**
 
     ---
