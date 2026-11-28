@@ -76,4 +76,4 @@ stateDiagram-v2
 
 ## Next
 
-Serve a model on your [first endpoint](first-endpoint.md), or fine-tune one in [Training](../training/index.md).
+Serve a model on your [first endpoint](first-endpoint.md), or fine-tune one with the [training examples](../examples/index.md#training).

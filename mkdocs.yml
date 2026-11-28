@@ -78,23 +78,20 @@ nav:
       - First task: quickstarts/first-task.md
       - First Prefect flow: quickstarts/first-flow.md
       - Notebooks: quickstarts/notebooks.md
-  # The catalog (examples/index.md) lists every example, and links to the
-  # ones that live in another section instead of listing them twice.
+  # The catalog (examples/index.md) is the only examples index: the groups
+  # below are labels, and their old index URLs redirect to its sections.
   - Examples:
       - examples/index.md
       - Training:
-          - training/index.md
           - Fine-tune with Axolotl: training/axolotl-finetune.md
           - Axolotl sweep: training/axolotl-sweep.md
       - Inference:
-          - inference/index.md
           - Serve a model with vLLM: inference/vllm-endpoint.md
       - Batch:
           - Parallel matrix multiply: examples/batch.md
       - Pipelines:
           - MNIST task pipeline: training/task-pipeline.md
       - Agents:
-          - agents/index.md
           - Image agent with an endpoint: agents/endpoints-image-agent.md
           - Image agent with a task: agents/tasks-image-agent.md
   # Same three groups as guides/index.md.
@@ -128,6 +125,9 @@ nav:
 not_in_nav: |
   /about.md
   /guides/many-jobs.md
+  /training/index.md
+  /inference/index.md
+  /agents/index.md
 
 plugins:
   - search:
@@ -161,14 +161,11 @@ plugins:
           - about.md
         Examples:
           - examples/index.md
-          - training/index.md
           - training/axolotl-finetune.md
           - training/axolotl-sweep.md
-          - inference/index.md
           - inference/vllm-endpoint.md
           - examples/batch.md
           - training/task-pipeline.md
-          - agents/index.md
           - agents/endpoints-image-agent.md
           - agents/tasks-image-agent.md
         Guides:

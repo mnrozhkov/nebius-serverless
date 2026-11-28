@@ -62,5 +62,5 @@ job = ns.Job(spec).create()
 ## Examples
 
 - [Notebooks](quickstarts/notebooks.md): a task notebook with a dry run, a caller key and a reattach after a kernel restart.
-- [Agents](agents/index.md): an image agent that starts and stops its own endpoint, and one that makes keyframe options in a task.
+- [Agents](examples/index.md#agents): an image agent that starts and stops its own endpoint, and one that makes keyframe options in a task.
 - [Pipeline of tasks](training/task-pipeline.md): MNIST training as tasks, in plain Python or as a Prefect flow.
