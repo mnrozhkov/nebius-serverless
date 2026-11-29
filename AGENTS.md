@@ -39,52 +39,36 @@ uv run --no-sync mkdocs build --strict
 
 ## How work is organized
 
-- Work targets the branch `release/0.2.0`.
-- Each piece of work has a spec. The specs are the source of truth:
-  `~/dev/nebius-ai-pm/⚡ serverless-product/06-build/YAPF-1739 Python decorators and SDK/specs/`
-  - One folder per phase: `phase-1-…` to `phase-4-…`, plus `decorators/` (not scheduled).
-  - Within a phase folder, the number at the start of a file name is the order to implement in.
-  - `tasks-specs-index.md` lists the phases, the order, dependencies and status.
-  - A spec's `issue:` line gives its GitHub issue, when one exists. File numbers are not issue numbers.
-- When a spec has a GitHub issue, the issue body is the same spec. Read all of it before starting.
-- GitHub milestones `Phase 1` to `Phase 4` list the same order, once they exist.
-- Specs and issues in `decorators/` or labelled `track: decorators` are not scheduled. Don't start them unless asked.
+- Work targets `main`.
+- Work is tracked in GitHub issues. Each phase is a milestone (`Phase 1`, `Phase 2`, ...). Its description lists the issues in the order to build them.
+- The issue body is the spec: problem, proposal, acceptance criteria, notes. Read all of it, and its comments, before starting.
+- Issues labelled `track: decorators` are not scheduled. Don't start them unless asked.
 
 **Picking the next item**
-1. Take the lowest phase that isn't done (see the status in `tasks-specs-index.md`).
-2. Go through its spec files in number order. Skip specs whose issue is closed or whose status says done.
-3. Take the first one whose dependencies ("Depends on") are all done.
-4. If the next one is blocked, stop and say what blocks it.
-
-**Until 0.2.0 is released: no push, no PR** (decided 28 Nov 2026)
-- Work on the local `release/0.2.0`, one commit per spec, in the phase order. Don't create branches from `origin`: it is behind.
-- Don't push and don't open PRs until phase 2 is done and the maintainer says so. Then push `release/0.2.0` and open one PR to `main`, as the phase 2 plan says (`specs/phase-2-no-duplicate-jobs-and-release/PLAN-phase-2.md`).
-- Put what a PR body would hold in the commit message: the acceptance criteria as a checklist, the live-check steps for the maintainer, and any proposal the code shows doesn't work.
-- This overrides the branch and PR rules below and steps 4 and 7 of "do the next item".
+1. Take the lowest open milestone.
+2. Take the first open issue in its order whose dependencies ("Depends on #n") are closed.
+3. If it is blocked, stop and say what blocks it.
+4. An issue too thin to build from: ask, or comment on the issue. Don't guess.
 
 **One issue per branch and PR**
-- Branch from `origin/release/0.2.0`. Name it `<issue number>-<short-slug>`, or `<short-slug>` when the spec has no issue.
-- Open the PR against `release/0.2.0`. When there is an issue, the body starts with `Closes #<number>`.
-- The PR body lists the issue's acceptance criteria as a checklist, ticked where done.
+- Branch from `origin/main`. Name it `<issue number>-<short-slug>`.
+- Open the PR against `main`. The body starts with `Closes #<number>` and lists the acceptance criteria as a checklist, ticked where done.
 - If the issue needs a live check on Nebius, list the exact steps for the maintainer. Don't run them yourself.
 - Commit messages follow the history: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`.
 
 **Decisions in issues**
-- Issue bodies mark what is **agreed** and what is **proposed**.
-- Implement agreed decisions as written.
-- Follow proposals too, but list in the PR any place where the code shows a proposal doesn't work.
+- Implement what the issue states.
+- Where the code shows that part of an issue doesn't work, say so in the PR body.
 - Don't settle an issue's open questions silently. Ask, or put them in the PR body.
 
 ## When asked to "do the next item" or "do the next issue"
 
-1. Find the item with "Picking the next item" above. If the request names a spec or an issue number, use that one.
-   - `gh issue view <n> --repo mnrozhkov/nebius-serverless --json number,title,state,body` reads an issue.
-2. Read the whole spec, or the issue body.
-3. Reply with the issue number and title, a plan of at most 8 lines, and the open questions that affect the code. Wait for an OK.
-4. `git fetch origin`, then create the branch from `origin/release/0.2.0`.
-5. Implement with tests. Run every check above and fix until all pass.
-6. Commit. Show the diff summary and the check results. Wait for an OK.
-7. Push and open the PR as described above.
+1. Find the item with "Picking the next item" above, or the issue named in the request: `gh issue view <n> --repo mnrozhkov/nebius-serverless --comments`.
+2. Reply with the issue number and title, a plan of at most 8 lines, and the open questions that affect the code. Wait for an OK.
+3. `git fetch origin`, then create the branch from `origin/main`.
+4. Implement with tests. Run every check above and fix until all pass.
+5. Commit. Show the diff summary and the check results. Wait for an OK.
+6. Push and open the PR as described above.
 
 ## Rules
 
