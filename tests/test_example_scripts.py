@@ -234,3 +234,211 @@ def test_flow_quickstart_submits_the_pipeline(
     assert submitted[0].flow_name == "sum-of-squares"
     assert submitted[0].remote_job is True
     assert "sum of squares: 5" in capsys.readouterr().out
+
+
+# --- #14 part B: E1 (Axolotl sweep as tasks) and E2 (fine-tune, evaluate)
+
+
+class _PipelineRun:
+    """A task run for the pipeline examples. GPU and script steps return
+    canned results; the pure-Python steps run here."""
+
+    def __init__(
+        self, task: ns.Task, kwargs: dict[str, object], canned: object
+    ) -> None:
+        self.task = task
+        self.kwargs = kwargs
+        self.canned = canned
+
+    def result(self) -> object:
+        if self.canned is not None:
+            return self.canned
+        assert self.task.function is not None
+        kwargs = {
+            key: _resolved_run(value) for key, value in self.kwargs.items()
+        }
+        return self.task.function(**kwargs)
+
+
+def _resolved_run(value: object) -> object:
+    if isinstance(value, _PipelineRun):
+        return value.result()
+    if isinstance(value, list):
+        return [_resolved_run(item) for item in value]
+    return value
+
+
+class _Reattached:
+    def __init__(self, run_id: str) -> None:
+        self.output_uri = f"s3://ns-workspace-project-1/{run_id}/files/"
+
+
+def _run_modes(
+    monkeypatch: pytest.MonkeyPatch,
+    module: ModuleType,
+    script: str,
+    mode: str,
+) -> list[PrefectFlow]:
+    """Run ``main()`` in ``mode``; return the flows it submitted."""
+    flows: list[PrefectFlow] = []
+
+    class _FlowRun:
+        flow_run_url = "https://prefect.example.com/runs/flow-run/1"
+
+        def __init__(self, value: object) -> None:
+            self.value = value
+
+        def result(self) -> object:
+            return self.value
+
+    def fake_flow_submit(self: PrefectFlow, **kwargs: object) -> _FlowRun:
+        flows.append(self)
+        return _FlowRun(self.function(**kwargs))
+
+    monkeypatch.setattr(PrefectFlow, "submit", fake_flow_submit)
+    monkeypatch.setattr(
+        module, "PREFECT_API_URL", "https://prefect.example.com/api"
+    )
+    monkeypatch.setattr(module.ns.tasks, "get", _Reattached)
+    monkeypatch.setattr(sys, "argv", [script, "--mode", mode])
+    module.main()
+    return flows
+
+
+@pytest.mark.parametrize("mode", ["local", "prefect-local"])
+def test_axolotl_sweep_tasks_trains_evaluates_and_picks(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    module = _load_module(EXAMPLES / "tasks" / "axolotl-sweep" / "sweep.py")
+    scores = {"lr-2e-4-r8": 12.5, "lr-1e-4-r16": 11.25, "lr-5e-5-r16": 13.0}
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_submit(self: ns.Task, **kwargs: object) -> _PipelineRun:
+        calls.append((self.name, kwargs))
+        canned: object = None
+        if self.name == "axolotl-train":
+            name = str(kwargs["name"])
+            canned = {
+                "name": name,
+                "model": f"/ns/tasks/axolotl-train/{name}/files/model",
+                "run": f"tasks/axolotl-train/{name}",
+            }
+        elif self.name == "evaluate":
+            trained = _resolved_run(kwargs["trained"])
+            assert isinstance(trained, dict)
+            canned = {**trained, "perplexity": scores[trained["name"]]}
+        return _PipelineRun(self, kwargs, canned)
+
+    monkeypatch.setattr(module.ns.Task, "submit", fake_submit)
+    flows = _run_modes(monkeypatch, module, "sweep.py", mode)
+
+    names = [name for name, _ in calls]
+    assert names == ["axolotl-train"] * 3 + ["evaluate"] * 3 + ["pick-best"]
+    configs = [kwargs["config"] for name, kwargs in calls[:3]]
+    for config, run in zip(configs, module.SWEEP, strict=True):
+        assert isinstance(config, dict)
+        assert config["learning_rate"] == run["learning_rate"]
+        assert config["lora_alpha"] == 2 * run["lora_r"]
+        assert config["base_model"] == "Qwen/Qwen2.5-0.5B"
+        assert config["output_dir"] == "/workspace/output"
+        assert "name" not in config
+    # Spot (the GPU default) with one retry; the pick on a CPU.
+    assert module.train._options["gpu"] == "h100"
+    assert "pricing" not in module.train._options
+    assert module.train._options["preemption_retries"] == 1
+    assert module.evaluate._options["gpu"] == "h100"
+    assert "gpu" not in module.pick._options
+    assert module.train.inputs == ("name", "config")
+    assert "axolotl train" in str(module.train.command)
+
+    out = capsys.readouterr().out
+    assert "best: lr-1e-4-r16, perplexity 11.25" in out
+    assert "'learning_rate': 0.0001" in out
+    assert (
+        "adapter: s3://ns-workspace-project-1/"
+        "tasks/axolotl-train/lr-1e-4-r16/files/model/"
+    ) in out
+    if mode == "prefect-local":
+        assert len(flows) == 1 and flows[0].remote_job is False
+        assert flows[0].flow_name == "axolotl-sweep"
+    else:
+        assert flows == []
+
+
+@pytest.mark.parametrize("mode", ["local", "prefect-local"])
+def test_finetune_eval_mixes_cpu_and_gpu_and_hands_off_files(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    folder = EXAMPLES / "tasks" / "finetune-eval"
+    # pipeline.py imports the local package lib, as when run from its folder.
+    monkeypatch.syspath_prepend(str(folder))
+    for name in [name for name in sys.modules if name.split(".")[0] == "lib"]:
+        monkeypatch.delitem(sys.modules, name)
+    module = _load_module(folder / "pipeline.py")
+    data_dir = "/ns/tasks/prepare-data/20261129-100000/files"
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_submit(self: ns.Task, **kwargs: object) -> _PipelineRun:
+        calls.append((self.name, kwargs))
+        canned: object = None
+        if self.name == "prepare-data":
+            canned = {
+                "train": f"{data_dir}/train.jsonl",
+                "train_rows": 2000,
+                "heldout": f"{data_dir}/heldout.jsonl",
+                "heldout_rows": 200,
+            }
+        elif self.name == "finetune":
+            canned = {
+                "model": "/ns/tasks/finetune/20261129-100500/files/model",
+                "run": "tasks/finetune/20261129-100500",
+            }
+        elif self.name == "evaluate":
+            trained = _resolved_run(kwargs["trained"])
+            assert isinstance(trained, dict)
+            canned = {
+                **trained,
+                "perplexity_base": 31.2,
+                "perplexity_tuned": 24.8,
+                "samples": [{"prompt": "The game", "text": "The game is"}],
+            }
+        return _PipelineRun(self, kwargs, canned)
+
+    monkeypatch.setattr(module.ns.Task, "submit", fake_submit)
+    flows = _run_modes(monkeypatch, module, "pipeline.py", mode)
+
+    assert [name for name, _ in calls] == [
+        "prepare-data",
+        "finetune",
+        "evaluate",
+        "report",
+    ]
+    # The fine-tune reads the file prepare wrote, through the /ns mount.
+    config = calls[1][1]["config"]
+    assert isinstance(config, dict)
+    assert config["datasets"][0]["path"] == f"{data_dir}/train.jsonl"
+    assert config["datasets"][0]["ds_type"] == "json"
+    assert calls[2][1]["heldout"] == f"{data_dir}/heldout.jsonl"
+    # Different machines per step, and project code sent with local_libs.
+    assert "gpu" not in module.prepare._options
+    assert module.finetune._options["gpu"] == "h100"
+    assert module.evaluate._options["gpu"] == "h100"
+    assert "gpu" not in module.report._options
+    assert module.prepare.local_libs == ("lib",)
+    assert module.evaluate.local_libs == ("lib",)
+
+    out = capsys.readouterr().out
+    assert "perplexity: 31.2 before, 24.8 after" in out
+    assert "rows: 2000 train, 200 held out" in out
+    assert (
+        "model: s3://ns-workspace-project-1/"
+        "tasks/finetune/20261129-100500/files/model/"
+    ) in out
+    if mode == "prefect-local":
+        assert len(flows) == 1 and flows[0].flow_name == "finetune-eval"
+    else:
+        assert flows == []

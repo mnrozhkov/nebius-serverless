@@ -52,6 +52,22 @@ Prepare, train with four learning rates at once, evaluate, and pick the best run
 
 [Read walkthrough →](../training/task-pipeline.md) · [View files →](https://github.com/mnrozhkov/nebius-serverless/tree/main/examples/tasks/mnist)
 
+### Pick the best fine-tuning config with tasks
+
+Three Axolotl configs at once on spot H100s, a perplexity check for each adapter, and the best one picked on a CPU. Runs as plain Python or as a Prefect flow.
+
+**Uses:** Tasks · Prefect · **Format:** Python
+
+[Read walkthrough →](../pipelines/axolotl-sweep.md) · [View files →](https://github.com/mnrozhkov/nebius-serverless/tree/main/examples/tasks/axolotl-sweep)
+
+### Fine-tune and evaluate with CPU and GPU steps
+
+Prepare data on a CPU, fine-tune on a spot H100, evaluate on a GPU, and report on a CPU. Files pass between steps through `/ns`, and project code goes to the jobs with `local_libs`.
+
+**Uses:** Tasks · Prefect · **Format:** Python
+
+[Read walkthrough →](../pipelines/finetune-eval.md) · [View files →](https://github.com/mnrozhkov/nebius-serverless/tree/main/examples/tasks/finetune-eval)
+
 ### Run tasks in a Prefect flow
 
 A pipeline of tasks as a Prefect flow. The flow runs on a small Nebius job, and every task is a Prefect task run with a link to its job.

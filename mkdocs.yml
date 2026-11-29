@@ -91,6 +91,8 @@ nav:
           - Parallel matrix multiply: examples/batch.md
       - Pipelines:
           - MNIST task pipeline: training/task-pipeline.md
+          - Fine-tuning sweep with tasks: pipelines/axolotl-sweep.md
+          - Fine-tune and evaluate: pipelines/finetune-eval.md
       - Agents:
           - Image agent with an endpoint: agents/endpoints-image-agent.md
           - Image agent with a task: agents/tasks-image-agent.md
@@ -166,6 +168,8 @@ plugins:
           - inference/vllm-endpoint.md
           - examples/batch.md
           - training/task-pipeline.md
+          - pipelines/axolotl-sweep.md
+          - pipelines/finetune-eval.md
           - agents/endpoints-image-agent.md
           - agents/tasks-image-agent.md
         Guides:
