@@ -24,6 +24,8 @@ An `s3://` string with a fourth `:profile` part raises `UnsupportedFeature`. A s
 !!! tip "Write to local disk, then copy to the bucket"
     Some tools append to files as they run, which the S3 mount does not support. Axolotl's `debug.log` is one. Write outputs to the container's local disk and copy them to the mounted bucket when the command ends, as the [Axolotl examples](../training/axolotl-finetune.md) do.
 
+    A preempted job then starts over, because its local disk is gone. That is fine for a short run. For a long one, mount a shared filesystem and write the outputs there: it supports appends, so Axolotl can save checkpoints to it and resume from the last one with `auto_resume_from_checkpoints: true`.
+
 ## The task bucket
 
 Tasks keep their code, arguments, results and files in one bucket: the project's `ns-workspace-<project id>` by default, created on the first run, or a bucket you choose with `bucket=` on the task, `ns.configure(bucket=...)`, or `NS_BUCKET`. A chosen bucket is never created, and the package keeps its files under `ns/` in it. Plain jobs and endpoints do not use it.
