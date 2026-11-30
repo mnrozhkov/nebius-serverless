@@ -5,8 +5,8 @@ Each task run gets three Markdown artifacts: ``nebius-job`` and
 ``nebius-job`` first lists what every attempt asks for (the image, the
 machine, pricing, timeout, disk, where the files are), then a table with
 one row per attempt: its number, its state (provisioning, completed,
-preempted, no capacity, failed, ...) and a link to its job in the
-console. It is rewritten in place each time an
+preempted, no capacity, failed, ...) and its job's name, linked to the
+job in the console. It is rewritten in place each time an
 attempt is created or ends. The same goes to the task run's log.
 
 The link is ``NS_CONSOLE_JOB_URL`` when it is set (the console address
@@ -139,7 +139,7 @@ def job_markdown(run: TaskRun) -> str:
     """A run's Nebius job, for the Prefect artifact ``nebius-job``.
 
     What every attempt asks for, then a table with one row per attempt:
-    its number, state and job link.
+    its number, state and job name, linked to the job in the console.
     """
     attempts = _attempts(run)
     lines = [f"### Nebius job of `{run.task}`", ""]
@@ -161,7 +161,8 @@ def job_markdown(run: TaskRun) -> str:
     ]
     for item in attempts:
         job_id = item.get("job_id")
-        job = f"[job]({_job_url(run.project, job_id)})" if job_id else ""
+        text = item.get("name") or job_id
+        job = f"[{text}]({_job_url(run.project, job_id)})" if job_id else ""
         lines.append(f"| {item.get('n')} | {state(item)} | {job} |")
     return "\n".join(lines)
 

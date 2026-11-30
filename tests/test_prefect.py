@@ -739,7 +739,8 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
         "",
         "| # | State | Job |",
         "| --- | --- | --- |",
-        "| 1 | provisioning | [job](https://console.nebius.com/project-1/serverless/"
+        f"| 1 | provisioning | [double-{STAMP}](https://console.nebius.com/"
+        "project-1/serverless/"
         "job/job-1) |",
     ]
     inputs = artifacts_module.values_markdown("Inputs of `double`", run.inputs)
@@ -751,7 +752,7 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     )
     link = "https://console.test/project-1/jobs/job-1"
     assert run_module.console_url("project-1", "job-1") == link
-    assert f"[job]({link})" in artifacts_module.job_markdown(run)
+    assert f"[double-{STAMP}]({link})" in artifacts_module.job_markdown(run)
 
     assert artifacts_module.JOB_ARTIFACT == "nebius-job"
     assert artifacts_module.INPUTS_ARTIFACT == "inputs"

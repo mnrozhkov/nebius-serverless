@@ -261,8 +261,8 @@ def test_any_attempt_reaches_the_latest_result(
     assert run.result() == 14
     page = "https://console.nebius.com/project-1/serverless/job"
     assert artifacts.job_markdown(run).splitlines()[-2:] == [
-        f"| 1 | preempted | [job]({page}/aijob-job-1) |",
-        f"| 2 | completed | [job]({page}/aijob-job-2) |",
+        f"| 1 | preempted | [double-{STAMP}]({page}/aijob-job-1) |",
+        f"| 2 | completed | [double-{STAMP}-r2]({page}/aijob-job-2) |",
     ]
     assert run.job.attempts == ["aijob-job-1", "aijob-job-2"]
     record = _record(backend, run.id)
@@ -296,8 +296,8 @@ def test_a_preempted_job_that_ends_failed_gets_another_attempt(
     ]
     page = "https://console.nebius.com/project-1/serverless/job"
     assert artifacts.job_markdown(run).splitlines()[-2:] == [
-        f"| 1 | preempted | [job]({page}/aijob-job-1) |",
-        f"| 2 | completed | [job]({page}/aijob-job-2) |",
+        f"| 1 | preempted | [double-{STAMP}]({page}/aijob-job-1) |",
+        f"| 2 | completed | [double-{STAMP}-r2]({page}/aijob-job-2) |",
     ]
 
 
@@ -608,14 +608,17 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
         "",
         "| # | State | Job |",
         "| --- | --- | --- |",
-        "| 1 | provisioning | [job](https://c.test/project-1/aijob-job-1) |",
+        f"| 1 | provisioning | [double-{STAMP}](https://c.test/project-1/"
+        "aijob-job-1) |",
     ]
     assert run.result() == 4
     after = artifacts.job_markdown(run)
     assert "- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb" in after
     assert after.splitlines()[-2:] == [
-        "| 1 | no capacity | [job](https://c.test/project-1/aijob-job-1) |",
-        "| 2 | completed | [job](https://c.test/project-1/aijob-job-2) |",
+        f"| 1 | no capacity | [double-{STAMP}](https://c.test/project-1/"
+        "aijob-job-1) |",
+        f"| 2 | completed | [double-{STAMP}-r2](https://c.test/project-1/"
+        "aijob-job-2) |",
     ]
     assert run.attempts[0]["message"] == " ".join(REFUSAL.split())
 
@@ -679,8 +682,8 @@ def test_a_prefect_task_run_rewrites_its_job_artifact_per_attempt(
             ]
     assert len(found) == 1
     data = str(found[0].data)
-    assert "| 1 | no capacity | [job](" in data
-    assert "| 2 | completed | [job](" in data
+    assert f"| 1 | no capacity | [double-{STAMP}](" in data
+    assert f"| 2 | completed | [double-{STAMP}-r2](" in data
     assert (
         found[0].description == "Nebius job aijob-job-2 of double, attempt 2"
     )
