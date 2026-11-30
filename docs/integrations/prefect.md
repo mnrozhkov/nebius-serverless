@@ -99,11 +99,29 @@ One run of a flow, returned by `submit`.
 
 Each task call is a Prefect task run. A failure raises `TaskFailed`, so Prefect marks the task run failed. Each task run gets three Markdown artifacts:
 
-- `nebius-job`: the job id, its name, the command for its logs, and where its files are.
+- `nebius-job`: first what every attempt asks for (the image, the machine as requested, pricing, timeout, retry budgets, the machine Nebius gave once known, and where the files are), then a table with one row per attempt: its job name, job id, why it was made (`first`, `preempted`, `no-capacity`), its state, why it failed (Nebius's code and message), and its logs.
 - `inputs`, when the job has started.
 - `outputs`, when it has ended.
 
-The same goes to the task run's log.
+The same goes to the task run's log. `nebius-job` is rewritten in place, not versioned, each time an attempt is created or ends: after a preemption or a lack of capacity, the new attempt gets a row, and the old one shows its failure. Each new attempt and each failure is also logged.
+
+```text
+### Nebius job of `train`
+
+- Image: `cr.eu-north1.nebius.cloud/.../image:sha-cffee0204e6f`
+- Machine: gpu l40s (Nebius picks the platform and preset)
+- Pricing: spot
+- Timeout: 6h
+- Retries: 2 after preemption, 4 after no capacity
+- Machine given: gpu-l40s-d / 1gpu-16vcpu-96gb
+- Files: `s3://.../files/`
+
+#### Attempts
+
+| # | Job name | Job | Reason | State | Failure cause | Logs |
+| 1 | `train-...` | `aijob-...` | first | ERROR | NotEnoughResources: ... | `nebius ai job logs aijob-...` |
+| 2 | `train-...-r2` | `aijob-...` | no-capacity | in progress |  | `nebius ai job logs aijob-...` |
+```
 
 ## Server and login
 
@@ -113,6 +131,7 @@ The same goes to the task run's log.
 | `PREFECT_API_AUTH_STRING` | The server's login, `user:password`. Also read from your local Prefect settings, or from one line in `~/.config/prefect/auth`. |
 | `PREFECT_UI_URL` | The Prefect UI's address, for links. Defaults to the API address without `/api`. |
 | `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. When set, each task run's `nebius-job` artifact links to its job. |
+| `NS_CONSOLE_LOGS_URL` | The console address of a job's logs, with `{project}` and `{job}` in it. When set, each attempt's logs in `nebius-job` link there; otherwise they show the `nebius ai job logs` command. |
 
 The flow job starts jobs as the account you submit with. Each run stores its credentials, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables. Versions are not deleted.
 

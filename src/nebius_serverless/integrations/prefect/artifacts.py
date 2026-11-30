@@ -1,16 +1,30 @@
 """What a Prefect task run shows about its Nebius job.
 
-Each task run gets three Markdown artifacts: ``nebius-job`` (the job
-id, its name, the command for its logs, where its files are) and
+Each task run gets three Markdown artifacts: ``nebius-job`` and
 ``inputs`` when the job has started, and ``outputs`` when it has ended.
-The same goes to the task run's log. With ``NS_CONSOLE_JOB_URL`` set to
-the console address of a job, with ``{project}`` and ``{job}`` in it,
-``nebius-job`` links to the job.
+``nebius-job`` first lists what every attempt asks for (the image, the
+machine, pricing, timeout, retry budgets, where the files are), then
+one row per attempt: its job name and id, why it was made, its state,
+why it failed, and its logs. It is rewritten in place each time an
+attempt is created or ends. The same goes to the task run's log.
+
+With ``NS_CONSOLE_JOB_URL`` set to the console address of a job, with
+``{project}`` and ``{job}`` in it, each job id links to its job. With
+``NS_CONSOLE_LOGS_URL`` set the same way, the logs link to the console;
+without it, they show the CLI command.
 """
 
 import json
+from collections.abc import Mapping
+from typing import Any
 
-from ...tasks.driver import TaskRun, console_url
+from ...tasks.driver import (
+    TaskRun,
+    console_url,
+    job_settings,
+    logs_url,
+    watch_attempts,
+)
 
 # The names of the artifacts a Prefect task run gets.
 JOB_ARTIFACT = "nebius-job"
@@ -24,6 +38,13 @@ OUTPUTS_ARTIFACT = "outputs"
 
 # How much of one input or output value is shown in Prefect.
 _SHOWN_MAX = 500
+
+# How much of a failure cause one attempt row shows.
+_CAUSE_MAX = 300
+
+# Job states that end an attempt without a failure, and with one.
+_DONE = frozenset({"COMPLETED"})
+_FAILED = frozenset({"FAILED", "ERROR", "CANCELLED"})
 
 
 def _shown(value: object) -> str:
@@ -62,29 +83,107 @@ def values_markdown(title: str, value: object) -> str:
     return "\n".join([f"### {title}", "", *lines])
 
 
+def _attempts(run: TaskRun) -> list[dict[str, Any]]:
+    """The run's attempts, or its one job for a run without a record."""
+    attempts = run.attempts
+    if attempts:
+        return attempts
+    return [
+        {
+            "n": 1,
+            "job_id": run.job.id,
+            "name": run.job.name,
+            "state": run.job.status,
+            "reason": "first",
+        }
+    ]
+
+
+def _cell(text: str) -> str:
+    """Text for one Markdown table cell."""
+    return " ".join(text.split()).replace("|", "\\|")
+
+
+def cause(attempt: Mapping[str, Any]) -> str:
+    """Why an attempt failed, from Nebius: ``code: message``, cut when
+    long. Empty while it runs and after it completed."""
+    if attempt.get("state") in _DONE:
+        return ""
+    parts = [
+        str(attempt[field])
+        for field in ("code", "message")
+        if attempt.get(field)
+    ]
+    text = " ".join(": ".join(parts).split())
+    if len(text) > _CAUSE_MAX:
+        text = text[:_CAUSE_MAX] + " ... (cut)"
+    return text
+
+
+def _job_link(project: str, job_id: str | None) -> str:
+    url = console_url(project, job_id)
+    return f"[`{job_id}`]({url})" if url else f"`{job_id}`"
+
+
+def _logs_link(project: str, job_id: str | None) -> str:
+    url = logs_url(project, job_id)
+    return f"[logs]({url})" if url else f"`nebius ai job logs {job_id}`"
+
+
 def job_markdown(run: TaskRun) -> str:
-    """A run's Nebius job, for the Prefect artifact ``nebius-job``."""
-    job = run.job
-    url = console_url(run.project, job.id)
-    opened = f" ([open in the console]({url}))" if url else ""
-    return "\n".join(
-        [
-            f"### Nebius job of `{run.task}`",
-            "",
-            f"- Job: `{job.id}`{opened}",
-            f"- Name: `{run.task}-{run.name}`",
-            f"- Logs: `nebius ai job logs {job.id}`",
-            f"- Files: `{run.output_uri}`",
+    """A run's Nebius job, for the Prefect artifact ``nebius-job``.
+
+    What every attempt asks for, then a table with one row per attempt.
+    """
+    attempts = _attempts(run)
+    lines = [f"### Nebius job of `{run.task}`", ""]
+    for label, value in job_settings(run).items():
+        shown = f"`{value}`" if label == "Image" else value
+        lines.append(f"- {label}: {shown}")
+    given = [a for a in attempts if a.get("platform")]
+    if given:
+        latest = given[-1]
+        machine = f"{latest['platform']} / {latest.get('preset') or '?'}"
+        lines.append(f"- Machine given: {machine}")
+    lines.append(f"- Files: `{run.output_uri}`")
+    lines += [
+        "",
+        "#### Attempts",
+        "",
+        "| # | Job name | Job | Reason | State | Failure cause | Logs |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for item in attempts:
+        job_id = item.get("job_id")
+        row = [
+            str(item.get("n")),
+            f"`{item.get('name')}`",
+            _job_link(run.project, job_id),
+            str(item.get("reason") or ""),
+            str(item.get("state") or "in progress"),
+            _cell(cause(item)),
+            _logs_link(run.project, job_id),
         ]
-    )
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines)
+
+
+def _description(run: TaskRun) -> str:
+    attempts = _attempts(run)
+    latest = attempts[-1]
+    text = f"Nebius job {latest.get('job_id')} of {run.task}"
+    if len(attempts) > 1:
+        text += f", attempt {latest.get('n')}"
+    return text
 
 
 def show_started(run: TaskRun) -> None:
     """Show a run's job and inputs in the Prefect task run.
 
     Writes the Markdown artifacts ``nebius-job`` and ``inputs``, and
-    the same to the log. Does nothing outside a Prefect run, and never
-    fails the task.
+    the same to the log. Each later attempt, and each attempt's end,
+    rewrites ``nebius-job`` and is logged. Does nothing outside a
+    Prefect run, and never fails the task.
     """
     try:
         from prefect import (  # type: ignore[import-not-found]
@@ -99,18 +198,76 @@ def show_started(run: TaskRun) -> None:
         where = f" {url}" if url else ""
         logger.info("Nebius job %s%s", run.job.id, where)
         logger.info("Inputs: %s", json.dumps(run.inputs, default=str))
-        create_markdown_artifact(
+        artifact_id = create_markdown_artifact(
             markdown=job_markdown(run),
             key=JOB_ARTIFACT,
-            description=f"Nebius job {run.job.id} of {run.task}",
+            description=_description(run),
         )
         create_markdown_artifact(
             markdown=values_markdown(f"Inputs of `{run.task}`", run.inputs),
             key=INPUTS_ARTIFACT,
             description=f"Inputs of {run.task}",
         )
+        watch_attempts(run, _Follower(run, artifact_id, logger))
     except Exception:
         pass
+
+
+class _Follower:
+    """Rewrites ``nebius-job`` and logs each change to the attempts."""
+
+    def __init__(self, run: TaskRun, artifact_id: Any, logger: Any) -> None:
+        self.run = run
+        self.artifact_id = artifact_id
+        self.logger = logger
+        # The attempts announced, and those whose failure was logged.
+        self.announced = {item.get("n") for item in _attempts(run)}
+        self.failed: set[object] = set()
+
+    def __call__(self) -> None:
+        self.log()
+        self.update()
+
+    def log(self) -> None:
+        for item in _attempts(self.run):
+            n, job_id = item.get("n"), item.get("job_id")
+            if n not in self.announced:
+                self.announced.add(n)
+                url = console_url(self.run.project, job_id)
+                self.logger.info(
+                    "Nebius job %s, attempt %s (%s)%s",
+                    job_id,
+                    n,
+                    item.get("reason"),
+                    f" {url}" if url else "",
+                )
+            failure = cause(item)
+            if item.get("state") in _FAILED and n not in self.failed:
+                self.failed.add(n)
+                self.logger.warning(
+                    "Nebius job %s, attempt %s, ended %s: %s",
+                    job_id,
+                    n,
+                    item.get("state"),
+                    failure or "no cause given",
+                )
+
+    def update(self) -> None:
+        from prefect.client.orchestration import (  # type: ignore[import-not-found]
+            get_client,
+        )
+        from prefect.client.schemas.actions import (  # type: ignore[import-not-found]
+            ArtifactUpdate,
+        )
+
+        with get_client(sync_client=True) as client:
+            client.update_artifact(
+                self.artifact_id,
+                ArtifactUpdate(
+                    data=job_markdown(self.run),
+                    description=_description(self.run),
+                ),
+            )
 
 
 def show_finished(run: TaskRun, value: object) -> None:

@@ -10,7 +10,7 @@ same way as the process that started it, without the caller's code.
 import tempfile
 import threading
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,6 +30,9 @@ if TYPE_CHECKING:
 # Set in each task job to its run id, so the run can be found from the
 # job id.
 RUN_ENV = "NS_TASK_RUN"
+
+# How much of a failed attempt's state_details.message the record keeps.
+MESSAGE_MAX = 500
 
 # The namespace of each attempt's idempotency key (uuid5).
 ATTEMPT_NAMESPACE = uuid.uuid5(
@@ -57,6 +60,7 @@ class Attempts:
         self.payload = payload
         self._region = region
         self._lock = threading.Lock()
+        self._listeners: list[Callable[[], None]] = []
         options = run["definition"]["options"]
         self.budget = resubmit_budget(
             resolved_pricing(
@@ -109,8 +113,24 @@ class Attempts:
         """The latest attempt's number, from 1."""
         return len(self.run["attempts"])
 
+    def watch(self, listener: Callable[[], None]) -> None:
+        """Call ``listener`` each time an attempt is created or ends.
+
+        It runs in the thread that waits on the run. What it raises is
+        ignored.
+        """
+        self._listeners.append(listener)
+
+    def _changed(self) -> None:
+        for listener in list(self._listeners):
+            try:
+                listener()
+            except Exception:
+                pass
+
     def ended(self, job: dict[str, object], *, write: bool = True) -> None:
-        """Keep the state and times of the attempt whose job this is."""
+        """Keep the state, times, failure cause and machine of the
+        attempt whose job this is."""
         metadata = job.get("metadata")
         job_id = metadata.get("id") if isinstance(metadata, dict) else None
         status = job.get("status")
@@ -120,14 +140,24 @@ class Attempts:
                 continue
             item["state"] = status.get("state")
             details = status.get("state_details")
-            if isinstance(details, dict) and details.get("code"):
+            details = details if isinstance(details, dict) else {}
+            if details.get("code"):
                 item["code"] = details["code"]
+            message = details.get("message")
+            if isinstance(message, str) and message.strip():
+                item["message"] = " ".join(message.split())[:MESSAGE_MAX]
             for field in ("started_at", "finished_at"):
                 if status.get(field):
                     item[field] = status[field]
+            spec = job.get("spec")
+            if isinstance(spec, dict):
+                for field in ("platform", "preset"):
+                    if isinstance(spec.get(field), str) and spec[field]:
+                        item[field] = spec[field]
             break
         if write:
             record.write(self.backend, self.bucket, self.run)
+            self._changed()
 
     def attach(self, transport: Transport) -> Job:
         """A handle to the latest attempt's job, which can resubmit."""
@@ -172,6 +202,7 @@ class Attempts:
                 self.run, job_id=job.id, name=name, reason=reason
             )
             record.write(self.backend, self.bucket, self.run)
+        self._changed()
         return job
 
     def _region_id(self) -> str:

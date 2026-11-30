@@ -670,11 +670,16 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
 ) -> None:
     run = ns.Task(double, image=IMAGE).submit(4, times=5)
     monkeypatch.delenv(run_module.CONSOLE_ENV, raising=False)
+    monkeypatch.delenv(run_module.LOGS_ENV, raising=False)
     shown = artifacts_module.job_markdown(run)
-    assert "- Job: `job-1`\n" in shown
-    assert f"- Name: `double-{STAMP}`" in shown
-    assert "- Logs: `nebius ai job logs job-1`" in shown
+    assert "- Machine: cpu-d3 / 2vcpu-8gb" in shown
+    assert "- Pricing: on-demand" in shown
+    assert "- Retries" not in shown
     assert f"- Files: `{run.output_uri}`" in shown
+    assert shown.splitlines()[-1] == (
+        f"| 1 | `double-{STAMP}` | `job-1` | first | PROVISIONING |  | "
+        "`nebius ai job logs job-1` |"
+    )
     inputs = artifacts_module.values_markdown("Inputs of `double`", run.inputs)
     assert inputs == "### Inputs of `double`\n\n- x: `4`\n- times: `5`"
     assert run_module.console_url("project-1", "job-1") is None
@@ -684,9 +689,7 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     )
     link = "https://console.test/project-1/jobs/job-1"
     assert run_module.console_url("project-1", "job-1") == link
-    assert f"([open in the console]({link}))" in artifacts_module.job_markdown(
-        run
-    )
+    assert f"[`job-1`]({link})" in artifacts_module.job_markdown(run)
 
     assert artifacts_module.JOB_ARTIFACT == "nebius-job"
     assert artifacts_module.INPUTS_ARTIFACT == "inputs"

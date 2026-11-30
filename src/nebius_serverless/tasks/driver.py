@@ -35,8 +35,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.cli_flags import duration
+from ..core.machines import resolve_machine
+from ..core.poll import duration_seconds
 from ..core.profile import resolve_location
-from ..core.recipe import validate_image
+from ..core.recipe import resolved_pricing, validate_image
 from ..errors import AccessError, TransportError, ValidationError
 from ..images.image import Image
 from ..ui.output import Progress, call_progress
@@ -50,7 +53,7 @@ from .code import (
     sendable,
     upload_libs,
 )
-from .run import CONSOLE_ENV, TaskRun, console_url
+from .run import CONSOLE_ENV, LOGS_ENV, TaskRun, console_url, logs_url
 from .storage import Bucket, code_of
 from .submit import (
     plain_options,
@@ -74,11 +77,14 @@ __all__ = [
     "bind",
     "call_progress",
     "console_url",
+    "job_settings",
     "job_tasks",
+    "logs_url",
     "run_paths",
     "say",
     "start_run",
     "validate_image",
+    "watch_attempts",
 ]
 
 _OP = "Task"
@@ -305,9 +311,10 @@ class Driver:
         job_env.update(env or {})
         # The driver job tells its tasks where the run's folder is.
         job_env[runtime.FOLDER_ENV] = launch.folder
-        template = os.environ.get(CONSOLE_ENV)
-        if template:
-            job_env.setdefault(CONSOLE_ENV, template)
+        for name in (CONSOLE_ENV, LOGS_ENV):
+            template = os.environ.get(name)
+            if template:
+                job_env.setdefault(name, template)
         runner = task_from_record(
             {
                 "name": self.name,
@@ -352,6 +359,62 @@ class Driver:
             ref = submit.build_image(self.image, progress)
             self._built = (tag, ref)
             return ref
+
+
+def watch_attempts(run: TaskRun, listener: Callable[[], None]) -> None:
+    """Call ``listener`` each time one of the run's attempts is created
+    or ends, in the thread that waits on the run. ``run.attempts`` then
+    holds the change. What it raises is ignored."""
+    run._watch(listener)
+
+
+def job_settings(run: TaskRun) -> dict[str, str]:
+    """What every attempt of a run asks Nebius for, as display text.
+
+    Keys, in order: ``Image``, ``Machine`` (as requested), ``Pricing``,
+    ``Timeout``, then ``Disk`` and ``Shared memory`` when set, and
+    ``Retries`` when the run has a budget. Empty for a run without a
+    record.
+    """
+    definition = run._definition()
+    if not definition:
+        return {}
+    options = definition.get("options") or {}
+    gpu, cpu = options.get("gpu"), options.get("cpu")
+    platform, preset = options.get("platform"), options.get("preset")
+    machine = resolve_machine(gpu, cpu, platform, preset)
+    if machine.platform is not None:
+        asked = f"{machine.platform} / {machine.preset}"
+    elif gpu is not None:
+        asked = f"gpu {gpu} (Nebius picks the platform and preset)"
+    else:
+        asked = f"cpu {cpu} (Nebius picks the platform and preset)"
+    settings = {
+        "Image": str(definition.get("image")),
+        "Machine": asked,
+        "Pricing": resolved_pricing(
+            options.get("pricing"), gpu, cpu, platform
+        ),
+    }
+    timeout = options.get("timeout")
+    seconds = duration_seconds(timeout)
+    if timeout is not None:
+        settings["Timeout"] = (
+            duration(seconds) if seconds is not None else str(timeout)
+        )
+    if options.get("disk"):
+        settings["Disk"] = str(options["disk"])
+    if options.get("shm"):
+        settings["Shared memory"] = str(options["shm"])
+    budgets = run._budgets()
+    retries = [
+        f"{count} after {what}"
+        for what, count in zip(("preemption", "no capacity"), budgets)
+        if count
+    ]
+    if retries:
+        settings["Retries"] = ", ".join(retries)
+    return settings
 
 
 def run_paths(launch_folder: str, bucket: Bucket) -> tuple[str, str]:

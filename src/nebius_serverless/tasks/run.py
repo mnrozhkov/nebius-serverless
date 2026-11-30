@@ -4,6 +4,7 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from ..core.poll import Timeout
@@ -22,6 +23,8 @@ _LOG = "nebius_serverless.task"
 # The console address of a job, with {project} and {job} in it. When
 # set, ``console_url`` links to a run's job.
 CONSOLE_ENV = "NS_CONSOLE_JOB_URL"
+# The console address of a job's logs, with {project} and {job} in it.
+LOGS_ENV = "NS_CONSOLE_LOGS_URL"
 
 
 # A result can appear in the bucket a moment after the job ends.
@@ -191,11 +194,14 @@ class TaskRun:
     def attempts(self) -> list[dict[str, Any]]:
         """The run's attempts, oldest first: one Nebius job each.
 
-        Each is a dict with ``n`` (from 1), ``job_id``, ``state``,
-        ``started_at``, ``finished_at`` and ``reason`` (``"first"``,
-        ``"preempted"``, or ``"no-capacity"`` after Nebius could not
-        schedule the attempt before it). Every attempt is billed. A
-        state is ``None`` until it is known.
+        Each is a dict with ``n`` (from 1), ``job_id``, ``name`` (the
+        job's name), ``state``, ``started_at``, ``finished_at``,
+        ``reason`` (``"first"``, ``"preempted"``, or ``"no-capacity"``
+        after Nebius could not schedule the attempt before it), and,
+        once the job has ended, ``code`` and ``message`` (why it failed,
+        from Nebius) and ``platform`` and ``preset`` (the machine it
+        got). Every attempt is billed. A value is ``None`` until it is
+        known.
         """
         settled = self._settled()
         if settled._attempts is None:
@@ -208,16 +214,49 @@ class TaskRun:
                 for field in (
                     "n",
                     "job_id",
+                    "name",
                     "state",
                     "started_at",
                     "finished_at",
                     "reason",
+                    "code",
+                    "message",
+                    "platform",
+                    "preset",
                 )
             }
-            if index == len(items) - 1 and entry["state"] is None:
+            # The newest attempt's state, until its end is recorded,
+            # is the handle's: once the handle follows that attempt.
+            if (
+                index == len(items) - 1
+                and entry["state"] is None
+                and settled._job.id == entry["job_id"]
+            ):
                 entry["state"] = settled._job.status
             shown.append(entry)
         return shown
+
+    def _watch(self, listener: Callable[[], None]) -> None:
+        """Call ``listener`` each time an attempt is created or ends."""
+        settled = self._settled()
+        if settled._attempts is not None:
+            settled._attempts.watch(listener)
+
+    def _definition(self) -> dict[str, Any]:
+        """The task's image and job options, as the run record keeps
+        them. Empty for a run without a record."""
+        settled = self._settled()
+        if settled._attempts is None:
+            return {}
+        return dict(settled._attempts.run["definition"])
+
+    def _budgets(self) -> tuple[int, int]:
+        """The run's preemption and capacity retry budgets."""
+        settled = self._settled()
+        if settled._attempts is None:
+            return 0, 0
+        attempts = settled._attempts
+        return attempts.budget, attempts.capacity_budget
 
     @property
     def project(self) -> str:
@@ -484,7 +523,21 @@ def console_url(project: str, job_id: str | None) -> str | None:
     The template is read from ``NS_CONSOLE_JOB_URL``. It may contain
     ``{project}`` and ``{job}``. ``None`` without a template or a job.
     """
-    template = os.environ.get(CONSOLE_ENV)
+    return _filled(os.environ.get(CONSOLE_ENV), project, job_id)
+
+
+def logs_url(project: str, job_id: str | None) -> str | None:
+    """The web console address of a job's logs, when a template is set.
+
+    The template is read from ``NS_CONSOLE_LOGS_URL``, with
+    ``{project}`` and ``{job}`` as in ``console_url``.
+    """
+    return _filled(os.environ.get(LOGS_ENV), project, job_id)
+
+
+def _filled(
+    template: str | None, project: str, job_id: str | None
+) -> str | None:
     if not template or not job_id:
         return None
     return template.replace("{project}", project).replace("{job}", job_id)

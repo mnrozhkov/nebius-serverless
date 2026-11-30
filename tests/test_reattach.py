@@ -22,16 +22,23 @@ from test_task import (
 
 import nebius_serverless as ns
 from nebius_serverless.core.transport import CreateResult
+from nebius_serverless.integrations.prefect import artifacts
+from nebius_serverless.integrations.prefect.adapter import prefect_task
 from nebius_serverless.jobs.job import (
     NOT_ENOUGH_RESOURCES_CODE,
     PREEMPTED_CODE,
 )
+from nebius_serverless.tasks import driver
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import runtime as runner_module
 from nebius_serverless.tasks import storage as storage_module
 from nebius_serverless.tasks import submit as submit_module
 
 SPOT = {"gpu": "h100", "pricing": "spot", "preemption_retries": 1}
+REFUSAL = (
+    "Requested resources are currently unavailable.\n"
+    "Try again later | or choose a different platform or preset"
+)
 
 
 class Nebius(RunningTransport):
@@ -55,6 +62,8 @@ class Nebius(RunningTransport):
         self.idle: set[int] = set()
         self.base64_files = False
         self.hide_env = False
+        # The platform and preset ``get`` says Nebius chose, if any.
+        self.machine: dict[str, str] = {}
 
     def create(
         self, body: Mapping[str, object], idempotency_key: str = ""
@@ -82,12 +91,16 @@ class Nebius(RunningTransport):
             state, _, code = self.ended[job_id].partition(":")
             status: dict[str, object] = {"state": state}
             if code:
-                status["state_details"] = {"code": code}
+                details = {"code": code}
+                if code == NOT_ENOUGH_RESOURCES_CODE:
+                    details["message"] = REFUSAL
+                status["state_details"] = details
             record["status"] = status
         number = int(job_id.rsplit("-", 1)[1])
         body = self.bodies[number - 1]
         spec = copy.deepcopy(body["spec"])
         assert isinstance(spec, dict)
+        spec.update(self.machine)
         if self.hide_env:
             spec.pop("environment_variables", None)
         if self.base64_files:
@@ -536,3 +549,117 @@ def test_without_a_capacity_budget_a_refusal_says_how_to_retry(
         run.result()
     assert "capacity_retries=N" in caught.value.recovery
     assert len(nebius.bodies) == 1
+
+
+def test_the_job_artifact_lists_the_settings_then_every_attempt(
+    backend: FakeBackend,
+    nebius: Nebius,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        run_module.CONSOLE_ENV, "https://c.test/{project}/{job}"
+    )
+    monkeypatch.setenv(run_module.LOGS_ENV, "https://c.test/{job}/logs")
+    nebius.refuse = {1}
+    nebius.machine = {
+        "platform": "gpu-h100-sxm",
+        "preset": "1gpu-16vcpu-200gb",
+    }
+    run = ns.Task(double, image=IMAGE, **ON_DEMAND).submit(2)
+    before = artifacts.job_markdown(run)
+    assert "- Machine given" not in before
+    assert before.splitlines()[-1] == (
+        f"| 1 | `double-{STAMP}` | [`aijob-job-1`](https://c.test/project-1/"
+        "aijob-job-1) | first | PROVISIONING |  | [logs](https://c.test/aijob-job-1/"
+        "logs) |"
+    )
+    assert run.result() == 4
+    lines = artifacts.job_markdown(run).splitlines()
+    assert lines[:10] == [
+        "### Nebius job of `double`",
+        "",
+        f"- Image: `{IMAGE}`",
+        "- Machine: gpu h100 (Nebius picks the platform and preset)",
+        "- Pricing: on-demand",
+        "- Timeout: 24h",
+        "- Retries: 1 after no capacity",
+        "- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb",
+        f"- Files: `{run.output_uri}`",
+        "",
+    ]
+    first, second = lines[-2:]
+    assert first.startswith(f"| 1 | `double-{STAMP}` | [`aijob-job-1`]")
+    assert (
+        "| first | ERROR | NotEnoughResources: Requested resources are "
+        "currently unavailable. Try again later \\| or choose a different "
+        "platform or preset |"
+    ) in first
+    assert second.startswith(f"| 2 | `double-{STAMP}-r2` | [`aijob-job-2`]")
+    assert "| no-capacity | COMPLETED |  | [logs](" in second
+    assert run.attempts[0]["message"] == " ".join(REFUSAL.split())
+
+
+def test_watchers_hear_each_new_attempt_and_each_end(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.refuse = {1}
+    run = ns.Task(double, image=IMAGE, **ON_DEMAND).submit(2)
+    seen: list[list[tuple[object, object]]] = []
+    shown: list[str] = []
+
+    def heard() -> None:
+        seen.append([(a["n"], a["state"]) for a in run.attempts])
+        shown.append(artifacts.job_markdown(run).splitlines()[-1])
+
+    driver.watch_attempts(run, heard)
+    assert run.result() == 4
+    assert seen == [
+        [(1, "ERROR"), (2, None)],
+        [(1, "ERROR"), (2, "COMPLETED")],
+    ]
+    assert "| no-capacity | in progress |" in shown[0]
+    assert "| no-capacity | COMPLETED |" in shown[1]
+
+
+def test_a_failing_watcher_does_not_fail_the_run(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    run = ns.Task(double, image=IMAGE).submit(2)
+
+    def boom() -> None:
+        raise RuntimeError("watcher")
+
+    driver.watch_attempts(run, boom)
+    assert run.result() == 4
+
+
+def test_a_prefect_task_run_rewrites_its_job_artifact_per_attempt(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    pytest.importorskip("prefect")
+    from prefect import flow
+    from prefect.client.orchestration import get_client
+    from prefect.testing.utilities import prefect_test_harness
+
+    nebius.refuse = {1}
+    doubled = prefect_task(ns.Task(double, image=IMAGE, **ON_DEMAND))
+
+    @flow
+    def pipeline() -> int:
+        return doubled(3)
+
+    with prefect_test_harness():
+        assert pipeline() == 6
+        with get_client(sync_client=True) as client:
+            found = [
+                item
+                for item in client.read_artifacts()
+                if item.key == artifacts.JOB_ARTIFACT
+            ]
+    assert len(found) == 1
+    data = str(found[0].data)
+    assert "| 1 | " in data and "| first | ERROR | NotEnoughResources" in data
+    assert "| no-capacity | COMPLETED |" in data
+    assert (
+        found[0].description == "Nebius job aijob-job-2 of double, attempt 2"
+    )
