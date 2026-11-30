@@ -55,7 +55,7 @@ job = ns.Job(spec).create()
 - **Preemption retries.** `preemption_retries=N` on a spot task creates a preempted job again, as another attempt of the same run. Only a confirmed preemption is retried, never a function that raised. Files in `$NS_OUTPUT_DIR` survive between attempts, and `NS_TASK_ATTEMPT` tells the job which attempt it is.
 - **Notebook functions.** A function defined in a notebook cell is sent as its source. The job warns when its Python version differs from yours.
 - **Task dry run.** `task.dry_run(*args, server=False, **kwargs)` shows the job a call would start, and creates nothing.
-- **Caller keys.** `task.clone(key="...").submit(...)` makes a repeated call return the existing run and start no job, also from a new process. Other arguments, or a changed task, raise `KeyConflict`. See [Caller keys](reference/tasks.md#caller-keys).
+- **Caller keys.** `task.clone(key="...").submit(...)` makes a repeated call return the existing run and start no job, also from a new process. Other arguments, or a changed task, raise `KeyConflict`. See [Caller keys](reference/tasks.md).
 - **`Task.clone(**changes)`** makes a copy with changes to any constructor argument, checked the same way.
 - **Reserved variables.** A task's `env` and `secrets` can't set the variables the library sets, such as `NS_TASK_RUN` and `NS_BUCKET`.
 
