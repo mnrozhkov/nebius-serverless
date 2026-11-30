@@ -1,8 +1,35 @@
-# What's new in 0.2.0
+# What's new
+
+## 0.2.1
+
+Tasks return to their earlier behavior. `Job.wait()` no longer creates a preempted job again. The default task bucket keeps its 0.2.0 name, `ns-workspace-<project id>`. Some 0.2.0 calls are removed, with no aliases.
+
+### Upgrading from 0.2.0
+
+| 0.2.0 | 0.2.1 |
+| --- | --- |
+| `ns.tasks.get(run_id)` | Removed. Keep the `TaskRun` that `submit()` returns. Its files are at `run.output_uri` |
+| `task.clone(key=...).submit(...)` | Removed. Every `submit()` starts a new job |
+| `task.clone(gpu=...)` | Build a new `ns.Task(...)` |
+| `task.dry_run(...)` | Removed |
+| `ns.Task(..., bucket=...)`, `ns.configure(bucket=..., prefix=...)`, `NS_BUCKET` | Removed. Tasks use `ns-workspace-<project id>` |
+| A GPU task runs on spot by default | On-demand by default. Pass `pricing="spot"` |
+| `ns.Task(..., preemption_retries=N)` | Removed. A preempted task ends in `TaskFailed`. Submit it again |
+| `run.id`, `run.uri`, `run.attempts`, `run.result(timeout=...)` | Removed |
+| `restart_attempts` on a task raises `ValidationError` | Accepted. The container restarts after a failure, so the function runs again |
+| `NS_TASK_RUN`, `NS_TASK_ATTEMPT` in the job | No longer set |
+| `JobSpec(preemption_retries=N)`, `ns.Job(..., preemption_retries=N)` | Removed. Passing it raises `TypeError`, like any unknown argument |
+| `job.wait()` creates a preempted spot job again (since 0.1.0) | Never. A preempted job ends in `ERROR` with code `Preempted`. Create it again: `ns.Job(job.spec).create()` |
+| `restart_attempts` on spot also set a resubmit budget | Only restarts the container after a failed command, as the API does |
+| `job.attempts`, `job.preemptions` | Removed. `job.id` never changes after `create()` |
+
+Runs made by 0.2.0 stay in the bucket, and 0.2.1 can't reattach them. See [Tasks](reference/tasks.md) and [Spot preemption](reference/jobs.md#spot-preemption).
+
+## 0.2.0
 
 0.2.0 adds tasks, images and a Prefect integration. Jobs and endpoints are built directly with `ns.Job(...)` and `ns.Endpoint(...)`, and specs become plain data for YAML and reuse. A repeated call no longer starts a second paid job. Some 0.1.0 calls change, with no aliases.
 
-## Breaking changes
+### Breaking changes
 
 | 0.1.0 | 0.2.0 |
 | --- | --- |
@@ -28,11 +55,11 @@ spec = ns.JobSpec(command=["nvidia-smi"], image=IMAGE, gpu="h100", timeout="10m"
 job = ns.Job(spec).create()
 ```
 
-## New dependency
+### New dependency
 
 `pydantic>=2,<3`. `JobSpec` and `EndpointSpec` are Pydantic models. The Prefect integration already brings Pydantic v2.
 
-## Jobs and endpoints
+### Jobs and endpoints
 
 - **Build directly.** `ns.Job(command=[...], image=..., ...)` and `ns.Endpoint(image=..., ...)` take the parameters and create once. `command` is passed by name. See [Jobs](reference/jobs.md#job).
 - **Specs are data.** `JobSpec` and `EndpointSpec` are frozen and compare by value, with `clone(**changes)`, `to_dict()`, `to_yaml()` and a JSON schema (`model_json_schema()`). See [Specs are data](reference/jobs.md#specs-are-data).
@@ -43,11 +70,11 @@ job = ns.Job(spec).create()
 - **Buckets by name.** `s3://<bucket name>:/path` volumes now work: the name is looked up and the bucket is mounted by its id. A missing bucket fails before create. See [Storage and files](guides/storage.md).
 - **Sync calls in notebooks.** `create()`, `wait()` and the other sync calls work in a Jupyter cell: inside a running event loop they run on a worker thread.
 
-## Images
+### Images
 
 - **`ns.Image`** builds a Dockerfile on a CPU job and pushes it to the project's registry. The tag is a hash of the Dockerfile, so a built image is reused. See [Images](reference/images.md).
 
-## Tasks
+### Tasks
 
 - **`ns.Task`** runs a Python function or a bash script as a job and returns its result. `submit()` returns a run at once, and a run can be passed to another task. See [Tasks](reference/tasks.md).
 - **The task bucket** is the project's `ns-workspace-<project id>`, created on the first run, or a bucket you choose with `bucket=`, `ns.configure(bucket=...)` or `NS_BUCKET`.
@@ -59,11 +86,11 @@ job = ns.Job(spec).create()
 - **`Task.clone(**changes)`** makes a copy with changes to any constructor argument, checked the same way.
 - **Reserved variables.** A task's `env` and `secrets` can't set the variables the library sets, such as `NS_TASK_RUN` and `NS_BUCKET`.
 
-## Integrations
+### Integrations
 
 - **Prefect.** `PrefectFlow` runs a pipeline of tasks as a Prefect flow. Install it with `pip install "nebius-serverless[prefect]"`. See [Prefect](integrations/prefect.md).
 
-## Examples
+### Examples
 
 - [Notebooks](quickstarts/notebooks.md): a task notebook with a dry run, a caller key and a reattach after a kernel restart.
 - [Agents](examples/index.md#agents): an image agent that starts and stops its own endpoint, and one that makes keyframe options in a task.
