@@ -10,6 +10,7 @@ from pydantic import Field, model_validator
 
 from ..core.cli_flags import duration
 from ..core.recipe import (
+    ImageLike,
     resolved_pricing,
     timeout_seconds,
     validate_command,
@@ -45,7 +46,10 @@ class JobSpec(SpecModel):
             ``["bash", "-lc", "a && b"]``.
         image: ``name:tag`` or ``registry/path@sha256:<digest>``, e.g.
             ``"pytorch/pytorch:2.6.0-cuda12.6-cudnn9-runtime"``. Sent
-            unchanged.
+            unchanged. An ``ns.Image`` of an existing image, such as
+            ``ns.Image("python:3.12-slim-bookworm")``, is taken as its
+            reference; a Dockerfile ``Image`` goes in as
+            ``image.build()``.
         timeout: Required job deadline: ``"30m"``, ``"24h"``, seconds
             (``3600``), or a ``timedelta``, from 5 minutes to 168 hours.
             Stored as whole seconds. It is required so every job has an
@@ -165,7 +169,7 @@ class JobSpec(SpecModel):
         self,
         *,
         command: Sequence[str],
-        image: str,
+        image: str | ImageLike,
         timeout: Duration,
         gpu: str | None = None,
         cpu: str | None = None,

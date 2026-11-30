@@ -1,9 +1,11 @@
-"""``ns.Image``: a Dockerfile built on a Nebius job and pushed to Container
-Registry. Constructing one does not contact Nebius."""
+"""``ns.Image``: an existing image, or a Dockerfile built on a Nebius job
+and pushed to Container Registry. Constructing one does not contact
+Nebius."""
 
 import hashlib
 import re
 import tempfile
+import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -11,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
 from ..core.profile import resolve_location
-from ..core.recipe import INJECT_FILE_MAX_BYTES
+from ..core.recipe import INJECT_FILE_MAX_BYTES, validate_image
 from ..core.transport import Transport
 from ..errors import BuildFailed, ValidationError
 from ..jobs.job import Job
@@ -55,11 +57,16 @@ Duration = str | int | float | timedelta
 
 
 class Image:
-    """A Dockerfile that ``build()`` turns into an image in the project.
+    """An image for jobs: an existing one, or a Dockerfile built once.
 
-    Pass exactly one of ``dockerfile`` (a path) or ``dockerfile_string``
-    (the Dockerfile text). Constructing an ``Image`` does not contact
-    Nebius.
+    Pass exactly one of an image reference, ``dockerfile`` (a path) or
+    ``dockerfile_string`` (the Dockerfile text). Constructing an
+    ``Image`` does not contact Nebius.
+
+    ``ns.Image("python:3.12-slim-bookworm")`` is an image that already
+    exists. Nothing is built: ``build()`` returns the reference as is.
+    It goes wherever an image does: ``ns.Job``, ``ns.Task`` and flows
+    take it, as they take a Dockerfile ``Image``.
 
     ``build()`` runs kaniko on a CPU serverless job and pushes to the
     project's ``generated-images`` Container Registry, which the first
@@ -78,6 +85,11 @@ class Image:
     come from ``ns.configure`` or the active CLI profile.
 
     Args:
+        ref: An existing image: ``name:tag`` or
+            ``registry/path@sha256:<digest>``, such as
+            ``python:3.12-slim-bookworm``. A path to a Dockerfile that
+            exists is still read as ``dockerfile``, with a
+            ``DeprecationWarning``.
         dockerfile: Path to a local Dockerfile, at most 64 KiB. The
             repository name is the Dockerfile's folder name.
         dockerfile_string: The Dockerfile text, at most 64 KiB. The
@@ -105,17 +117,36 @@ class Image:
 
     def __init__(
         self,
-        dockerfile: str | Path | None = None,
+        ref: str | Path | None = None,
         *,
+        dockerfile: str | Path | None = None,
         dockerfile_string: str | None = None,
     ) -> None:
-        if (dockerfile is None) == (dockerfile_string is None):
+        given = [ref, dockerfile, dockerfile_string]
+        if sum(item is not None for item in given) != 1:
             raise ValidationError(
-                "Pass exactly one of dockerfile or dockerfile_string.",
+                "Pass exactly one of an image reference, dockerfile or "
+                "dockerfile_string.",
                 operation=_OP,
             )
+        self.ref: str | None = None
         self.dockerfile: Path | None = None
         self.dockerfile_string: str | None = None
+        if ref is not None:
+            if _is_dockerfile(ref):
+                warnings.warn(
+                    "ns.Image(<path>) for a Dockerfile is deprecated: pass "
+                    "ns.Image(dockerfile=<path>). A positional argument is "
+                    "an image reference, such as "
+                    "ns.Image('python:3.12-slim-bookworm').",
+                    DeprecationWarning,
+                    stacklevel=2,
+                )
+                dockerfile = ref
+            else:
+                self.ref = _reference(ref)
+                self.name = _repository(self.ref)
+                return
         if dockerfile_string is not None:
             if not isinstance(dockerfile_string, str) or (
                 dockerfile_string.strip() == ""
@@ -147,8 +178,10 @@ class Image:
         self._content()
 
     def __repr__(self) -> str:
+        if self.ref is not None:
+            return f"Image({self.ref!r})"
         source = (
-            repr(str(self.dockerfile))
+            f"dockerfile={str(self.dockerfile)!r}"
             if self.dockerfile is not None
             else "dockerfile_string=..."
         )
@@ -159,8 +192,13 @@ class Image:
         """``sha-`` plus 12 hex chars of the Dockerfile's SHA-256.
 
         Read from the file each time, so an edited Dockerfile gets a new
-        tag and is built again.
+        tag and is built again. For an existing image, the tag or the
+        ``sha256:`` digest of its reference.
         """
+        if self.ref is not None:
+            if "@" in self.ref:
+                return self.ref.split("@", 1)[1]
+            return self.ref.rsplit(":", 1)[1]
         digest = hashlib.sha256(self._content()).hexdigest()
         return f"sha-{digest[:12]}"
 
@@ -196,6 +234,9 @@ class Image:
         transport: Transport | None = None,
     ) -> str | dict[str, object]:
         """Make sure the image is in the registry; return its reference.
+
+        An existing image (``ns.Image("python:3.12-slim")``) is returned
+        as is: nothing is looked up or built.
 
         The reference is ``<registry host>/<registry>/<name>:<tag>``, for
         ``ns.Job(image=...)``. When the registry already has this tag,
@@ -279,6 +320,16 @@ class Image:
         disk: str | None,
         transport: Transport | None,
     ) -> str | dict[str, object]:
+        if self.ref is not None:
+            if dry_run:
+                return {
+                    "image": self.ref,
+                    "reuse": True,
+                    "registry": None,
+                    "push_secret": None,
+                    "job": None,
+                }
+            return self.ref
         from .registry import PUSH_SECRET_NAME, REGISTRY_NAME
 
         content = self._content()
@@ -361,6 +412,24 @@ class Image:
         _say(progress, f"Pushed {ref}.")
         return ref
 
+    def _image_reference(self) -> str:
+        """The reference a job's ``image=`` takes this ``Image`` as.
+
+        Only an existing image has one before it is built. A Dockerfile
+        ``Image`` is built with ``build()``, which returns it.
+        """
+        if self.ref is not None:
+            return self.ref
+        raise ValidationError(
+            "This Image is a Dockerfile that is not built yet.",
+            operation=_OP,
+            recovery=(
+                "Pass image=image.build(), which builds it once and "
+                "returns its reference. ns.Task and flows build it "
+                "themselves."
+            ),
+        )
+
     def _ref(self, registry: "Registry", tag: str) -> str:
         return f"{registry.path}/{self.name}:{tag}"
 
@@ -418,6 +487,52 @@ def _staged(content: bytes) -> Iterator[Path]:
         path = Path(folder) / "Dockerfile"
         path.write_bytes(content)
         yield path
+
+
+def plain_image(image: "Image | str") -> "Image | str":
+    """An existing image as its reference string; others as they are.
+
+    What is stored for a task or a flow: a reference needs no build,
+    and is compared and shown as the string it is.
+    """
+    if isinstance(image, Image) and image.ref is not None:
+        return image.ref
+    return image
+
+
+def _is_dockerfile(value: object) -> bool:
+    """Whether a positional argument is a Dockerfile path, the old way."""
+    if isinstance(value, Path):
+        return True
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        return Path(value).expanduser().is_file()
+    except OSError:
+        return False
+
+
+def _reference(value: object) -> str:
+    """Check an existing image's reference."""
+    try:
+        return validate_image(value, operation=_OP)
+    except ValidationError:
+        raise ValidationError(
+            f"{value!r} is not an image reference, such as "
+            "python:3.12-slim-bookworm, and no Dockerfile is there.",
+            operation=_OP,
+            recovery=(
+                "Pass name:tag or registry/path@sha256:<digest>. To build "
+                "a Dockerfile, pass dockerfile=<path>."
+            ),
+        ) from None
+
+
+def _repository(ref: str) -> str:
+    """The last part of a reference's repository, such as ``python``."""
+    path = ref.split("@", 1)[0]
+    last = path.rsplit("/", 1)[-1]
+    return last.split(":", 1)[0] or _DEFAULT_NAME
 
 
 def default_name(dockerfile: Path) -> str:

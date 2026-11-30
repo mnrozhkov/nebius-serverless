@@ -4,6 +4,7 @@ import re
 import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Protocol
 
 from ..errors import UnsupportedFeature, ValidationError
 from .machines import check_machine, known_cpu, validate_cpu, validate_gpu
@@ -52,8 +53,7 @@ def validate_command(
     """Return a nonempty command list. A shell string is rejected."""
     if isinstance(command, str) or not isinstance(command, Sequence):
         raise ValidationError(
-            "command must be a nonempty list of strings, "
-            "not a shell string.",
+            "command must be a nonempty list of strings, not a shell string.",
             operation=operation,
         )
     if len(command) == 0:
@@ -80,8 +80,22 @@ def quoted_args(command: Sequence[str]) -> str | None:
     return " ".join(shlex.quote(part) for part in command[1:])
 
 
+class ImageLike(Protocol):
+    """What ``image=`` takes besides a string: an ``ns.Image``."""
+
+    def _image_reference(self) -> str: ...
+
+
 def validate_image(image: object, *, operation: str = "JobSpec") -> str:
-    """Accept a tag or a sha256 digest and return it unchanged."""
+    """Accept a tag or a sha256 digest and return it unchanged.
+
+    An ``ns.Image`` of an existing image is accepted as its reference.
+    It is recognized by ``_image_reference``, so this module does not
+    import ``images``. A Dockerfile ``Image`` that is not built raises.
+    """
+    reference = getattr(image, "_image_reference", None)
+    if callable(reference) and not isinstance(image, str):
+        image = reference()
     if not isinstance(image, str) or _IMAGE.fullmatch(image) is None:
         raise ValidationError(
             "image must be registry/path:tag or "
@@ -559,9 +573,7 @@ def validate_inject_files(
     """Pass inject-file strings through. Files are read on create."""
     if inject_files is None:
         return ()
-    if isinstance(inject_files, str) or not isinstance(
-        inject_files, Sequence
-    ):
+    if isinstance(inject_files, str) or not isinstance(inject_files, Sequence):
         raise ValidationError(
             "inject_files must be a list of "
             "local_path:container_path strings.",
@@ -617,4 +629,3 @@ def load_inject_files(
             }
         )
     return loaded
-

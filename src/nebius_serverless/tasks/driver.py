@@ -41,7 +41,7 @@ from ..core.poll import duration_seconds
 from ..core.profile import resolve_location
 from ..core.recipe import resolved_pricing, validate_image
 from ..errors import AccessError, TransportError, ValidationError
-from ..images.image import Image
+from ..images.image import Image, plain_image
 from ..ui.output import Progress, call_progress
 from . import runtime, submit
 from . import storage as task_storage
@@ -151,7 +151,8 @@ class Driver:
         self.name = plain_name(name)
         self.run_name = run_name
         plain_name(run_name)
-        self.image = image
+        # An existing image is kept as its reference: nothing to build.
+        self.image = plain_image(image)
         self.options = validate_options(dict(job_options))
         self.tasks, self.constants = used_names(function, operation)
         self.source = function_source(

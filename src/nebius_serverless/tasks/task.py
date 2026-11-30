@@ -30,7 +30,7 @@ from ..core.recipe import (
     validate_optional_text,
 )
 from ..errors import Error, KeyConflict, ValidationError
-from ..images.image import Image
+from ..images.image import Image, plain_image
 from ..jobs.job import Job
 from ..ui.output import Progress, call_progress
 from . import record, runtime, storage, submit
@@ -157,8 +157,11 @@ class Task:
                 "Pass exactly one of a function or command.",
                 operation=_OP,
             )
+        # An existing image is kept as its reference: nothing to build.
         self.image: Image | str = (
-            image if isinstance(image, Image) else validate_image(image)
+            plain_image(image)
+            if isinstance(image, Image)
+            else validate_image(image)
         )
         self.local_libs = validate_libs(local_libs)
         self.bucket = validate_optional_text(bucket, "bucket", operation=_OP)

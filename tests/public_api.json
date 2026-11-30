@@ -238,7 +238,8 @@
     "members": {
       "__init__": [
         "self:POSITIONAL_OR_KEYWORD",
-        "dockerfile:POSITIONAL_OR_KEYWORD=None",
+        "ref:POSITIONAL_OR_KEYWORD=None",
+        "dockerfile:KEYWORD_ONLY=None",
         "dockerfile_string:KEYWORD_ONLY=None"
       ],
       "build": [

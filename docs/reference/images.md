@@ -5,24 +5,35 @@ search:
 
 # Images
 
-`ns.Image` is a Dockerfile that Nebius builds for you. `build()` runs the build on a CPU serverless job, pushes the image to a Container Registry in your project, and returns a reference for `JobSpec(image=...)`, `EndpointSpec(image=...)`, or `Task(image=...)`. There is no Docker on your machine and no registry setup.
+`ns.Image` is an image for jobs: an existing one, such as `ns.Image("python:3.12-slim-bookworm")`, or a Dockerfile that Nebius builds for you. For a Dockerfile, `build()` runs the build on a CPU serverless job, pushes the image to a Container Registry in your project, and returns a reference for `JobSpec(image=...)`, `EndpointSpec(image=...)`, or `Task(image=...)`. There is no Docker on your machine and no registry setup.
 
 ## Image
 
 ```python
-ns.Image(dockerfile=None, *, dockerfile_string=None)
+ns.Image(ref=None, *, dockerfile=None, dockerfile_string=None)
 ```
 
 | Parameter | Meaning |
 | --- | --- |
+| `ref` | An existing image: `name:tag` or `registry/path@sha256:<digest>`, such as `python:3.12-slim-bookworm`. Nothing is built. |
 | `dockerfile` | Path to a local Dockerfile, at most 64 KiB. The image's name in the registry is the Dockerfile's folder name. |
 | `dockerfile_string` | The Dockerfile text, at most 64 KiB. The image's name is `image`. |
 
-Pass exactly one of the two. Constructing an `Image` checks the Dockerfile and does not contact Nebius.
+Pass exactly one of the three. Constructing an `Image` checks the reference or the Dockerfile and does not contact Nebius.
 
-After construction these attributes are readable: `dockerfile` (a resolved `Path`, or `None`), `dockerfile_string`, `name`, and `tag`.
+```python
+base = ns.Image("python:3.12-slim-bookworm")        # existing, never built
+torch = ns.Image(dockerfile_string=DOCKERFILE)       # built once, reused
+custom = ns.Image(dockerfile="images/x/Dockerfile")  # built once, reused
+```
 
-`tag` is `sha-` plus the first 12 hex characters of the Dockerfile's SHA-256. A path is read again each time, so an edited Dockerfile gets a new tag.
+Every form goes in `Task(image=...)` and the flows. `JobSpec(image=...)`, `ns.Job(image=...)` and `EndpointSpec(image=...)` take an existing image as its reference; give them a Dockerfile `Image` as `image.build()`.
+
+After construction these attributes are readable: `ref` (the reference, or `None` for a Dockerfile), `dockerfile` (a resolved `Path`, or `None`), `dockerfile_string`, `name`, and `tag`.
+
+For a Dockerfile, `tag` is `sha-` plus the first 12 hex characters of its SHA-256. A path is read again each time, so an edited Dockerfile gets a new tag. For an existing image, `tag` is the reference's tag or `sha256:` digest, and `name` the last part of its repository, such as `python`.
+
+A Dockerfile path given as the first argument, `ns.Image("./Dockerfile")`, still works when the file is there, with a `DeprecationWarning`. Write `ns.Image(dockerfile="./Dockerfile")`.
 
 ### `Image.build`
 
@@ -30,7 +41,7 @@ After construction these attributes are readable: `dockerfile` (a resolved `Path
 image.build(dry_run=False, *, timeout="1h", disk=None, quiet=False) -> str
 ```
 
-Make sure the image is in the registry, and return its reference: `cr.<region>.nebius.cloud/<registry>/<name>:<tag>`.
+Make sure the image is in the registry, and return its reference: `cr.<region>.nebius.cloud/<registry>/<name>:<tag>`. An existing image returns its reference at once, and `dry_run=True` shows it as reused with no job.
 
 1. Finds the project's `generated-images` registry, and creates it on the first build.
 2. If the registry already has this tag, prints `Reusing ...` and returns. A Dockerfile is built once.
