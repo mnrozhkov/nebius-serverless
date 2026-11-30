@@ -21,7 +21,7 @@ A job runs one command in a container, then stops. `create()` sends it once. `wa
 - The command's exit code decides the final state: `COMPLETED` for 0, `FAILED` for any other. `wait()` returns on `COMPLETED`, `FAILED`, `CANCELLED`, `ERROR` or `DELETING`. A failed job is data, not an exception: check `job.status`.
 - `ERROR` means the platform ended the job: no capacity, a startup failure, the `timeout`, or a spot preemption.
 - `get()` and `ns.jobs.get(id)` read the state. They change nothing.
-- A preempted spot job ends in `ERROR` with the reason `Preempted`. Nothing creates it again, and `job.id` never changes. To run it again, create a new job: `ns.Job(job.spec).create()`.
+- A preempted spot job ends in `ERROR`. `wait()` creates a new job, with a new id, up to `preemption_retries`. `job.id` becomes the new job's id.
 - Start with [First job](first-job.md). Every call is in the [Jobs reference](../reference/jobs.md).
 
 ## Endpoint
@@ -37,11 +37,13 @@ An endpoint runs a server on a URL until you stop or delete it.
 
 ## Task run
 
-A task runs a Python function or a bash script as a job. The run's arguments and result are files in the task bucket.
+A task runs a Python function or a bash script as a job. The run's arguments, record and result are files in the task bucket, so another process can reattach to it.
 
 --8<-- "docs/includes/diagrams/task.md"
 
-- `submit()` writes the arguments (`payload.json`), then creates one job. The job writes `result.json`, or `outputs.bin` for a script, and `result()` reads it.
-- A task runs on-demand unless it sets `pricing`, on a GPU too.
-- A preempted spot task ends in `TaskFailed`. Submit it again for a new run.
+- `submit()` writes the arguments (`payload.json`) and the run record (`run.json`), then creates the job for attempt 1. The job writes `result.json`, or `outputs.bin` for a script, and `result()` reads it.
+- `dry_run()` stops before anything is written or created, and shows the job a submit would start.
+- A preempted spot job gets attempt 2, in the same run folder, up to `preemption_retries`. A function that raises, or a missing result, is never retried.
+- `ns.tasks.get(run_id)` reattaches to a run from another process. It creates nothing.
+- With `clone(key=...)`, the same key and arguments return the same run instead of starting a second job.
 - Start with [First task](first-task.md). Every call is in the [Tasks reference](../reference/tasks.md).

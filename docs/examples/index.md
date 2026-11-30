@@ -54,7 +54,7 @@ Prepare, train with four learning rates at once, evaluate, and pick the best run
 
 ### Pick the best fine-tuning config with tasks
 
-Three Axolotl configs at once on H100s, a perplexity check for each adapter, and the best one picked on a CPU. Runs as plain Python or as a Prefect flow.
+Three Axolotl configs at once on spot H100s, a perplexity check for each adapter, and the best one picked on a CPU. Runs as plain Python or as a Prefect flow.
 
 **Uses:** Tasks · Prefect · **Format:** Python
 
@@ -62,7 +62,7 @@ Three Axolotl configs at once on H100s, a perplexity check for each adapter, and
 
 ### Fine-tune and evaluate with CPU and GPU steps
 
-Prepare data on a CPU, fine-tune on an H100, evaluate on a GPU, and report on a CPU. Files pass between steps through `/ns`, and project code goes to the jobs with `local_libs`.
+Prepare data on a CPU, fine-tune on a spot H100, evaluate on a GPU, and report on a CPU. Files pass between steps through `/ns`, and project code goes to the jobs with `local_libs`.
 
 **Uses:** Tasks · Prefect · **Format:** Python
 
@@ -90,7 +90,7 @@ The agent starts a Sana endpoint, generates an image, looks at it, and stops the
 
 ### Generate images with an agent and a task
 
-Up to four keyframe options in one H100 job that stops by itself. A retried tool call in the same process starts no second job.
+Up to four keyframe options in one spot H100 job that stops by itself. A retried tool call starts no second job.
 
 **Uses:** Tasks · **Format:** Python
 
@@ -116,7 +116,7 @@ A vLLM endpoint from create to delete: wait until the model answers, send a chat
 
 ### Evaluate a model in a notebook
 
-An evaluation function defined in a cell runs as a task on an H100, with sync calls only: a blocking call, `submit`, and a failure with the job's traceback.
+An evaluation function defined in a cell runs as a task on a spot H100, with sync calls only. A caller key makes a repeated cell start no second job.
 
 **Uses:** Tasks · Images · **Format:** Notebook
 

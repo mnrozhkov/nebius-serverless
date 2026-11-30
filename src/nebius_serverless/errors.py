@@ -165,7 +165,12 @@ class SubmissionUncertain(Error):
 
 
 class KeyConflict(Error):
-    """The API reports an existing resource and its id is known."""
+    """The API reports an existing resource and its id is known.
+
+    Also raised by a task with a caller key whose run was made by a
+    different call: ``resource_id`` is the run id, ``key`` the caller
+    key, and ``diff`` what differs.
+    """
 
     code = "key_conflict"
     _recovery = _CONFLICT_RECOVERY

@@ -169,6 +169,11 @@ def pack_files(files: Mapping[str, Path]) -> Libs:
     return Libs(data=data, digest=digest, count=len(files))
 
 
+def archive_key(libs: Libs) -> str:
+    """The archive's key, relative to the library's root in the bucket."""
+    return f"libs/{libs.digest}.tar.gz"
+
+
 def upload_libs(
     libs: "Libs | None",
     backend: SdkTaskBackend,
@@ -179,7 +184,7 @@ def upload_libs(
     """Upload an archive unless the bucket has it. Returns its key."""
     if libs is None:
         return None
-    key = f"libs/{libs.digest}.tar.gz"
+    key = archive_key(libs)
     if not backend.exists(bucket, key):
         backend.put(bucket, key, libs.data)
         _say(progress, f"Uploaded {what} ({libs.count} files).")

@@ -4,9 +4,12 @@ sequenceDiagram
     participant You
     participant Bucket
     participant Job
-    You->>Bucket: submit(): code, payload
-    You->>Job: create the job
-    Job->>Bucket: result.json, files/
+    Note over You: dry_run() stops here
+    You->>Bucket: submit(): payload, run.json
+    You->>Job: create attempt 1
+    Job->>Bucket: result.json
     You->>Bucket: result() reads it
-    Note over Bucket,Job: preempted: ERROR, TaskFailed
+    Note over Bucket,Job: preempted: attempt 2
+    Note over You,Bucket: tasks.get(run_id): no create
+    Note over You,Bucket: same key: same run
 ```
