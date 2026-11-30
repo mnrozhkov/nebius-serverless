@@ -260,7 +260,7 @@ def test_any_attempt_reaches_the_latest_result(
     first = run.job.id
     assert run.result() == 14
     page = "https://console.nebius.com/project-1/serverless/job"
-    assert artifacts.job_markdown(run).splitlines()[2:] == [
+    assert artifacts.job_markdown(run).splitlines()[-2:] == [
         f"| 1 | preempted | [job]({page}/aijob-job-1) |",
         f"| 2 | completed | [job]({page}/aijob-job-2) |",
     ]
@@ -295,7 +295,7 @@ def test_a_preempted_job_that_ends_failed_gets_another_attempt(
         ("aijob-job-2", "preempted"),
     ]
     page = "https://console.nebius.com/project-1/serverless/job"
-    assert artifacts.job_markdown(run).splitlines()[2:] == [
+    assert artifacts.job_markdown(run).splitlines()[-2:] == [
         f"| 1 | preempted | [job]({page}/aijob-job-1) |",
         f"| 2 | completed | [job]({page}/aijob-job-2) |",
     ]
@@ -580,7 +580,7 @@ def test_without_a_capacity_budget_a_refusal_says_how_to_retry(
     assert len(nebius.bodies) == 1
 
 
-def test_the_job_artifact_has_a_row_per_attempt(
+def test_the_job_artifact_lists_the_settings_then_every_attempt(
     backend: FakeBackend,
     nebius: Nebius,
     monkeypatch: pytest.MonkeyPatch,
@@ -589,14 +589,31 @@ def test_the_job_artifact_has_a_row_per_attempt(
         run_module.CONSOLE_ENV, "https://c.test/{project}/{job}"
     )
     nebius.refuse = {1}
-    run = ns.Task(double, image=IMAGE, **ON_DEMAND).submit(2)
-    assert artifacts.job_markdown(run).splitlines() == [
+    nebius.machine = {
+        "platform": "gpu-h100-sxm",
+        "preset": "1gpu-16vcpu-200gb",
+    }
+    run = ns.Task(double, image=IMAGE, gpu="h100").submit(2)
+    before = artifacts.job_markdown(run)
+    assert before.splitlines()[:3] == [
+        "### Nebius job of `double`",
+        "",
+        f"- Image: `{IMAGE}`",
+    ]
+    assert "- Pricing: spot" in before
+    assert f"- Files: `{run.output_uri}`" in before
+    assert "- Machine given" not in before
+    assert before.splitlines()[-5:] == [
+        "#### Attempts",
+        "",
         "| # | State | Job |",
         "| --- | --- | --- |",
         "| 1 | provisioning | [job](https://c.test/project-1/aijob-job-1) |",
     ]
     assert run.result() == 4
-    assert artifacts.job_markdown(run).splitlines()[2:] == [
+    after = artifacts.job_markdown(run)
+    assert "- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb" in after
+    assert after.splitlines()[-2:] == [
         "| 1 | no capacity | [job](https://c.test/project-1/aijob-job-1) |",
         "| 2 | completed | [job](https://c.test/project-1/aijob-job-2) |",
     ]

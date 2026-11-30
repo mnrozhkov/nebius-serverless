@@ -99,7 +99,7 @@ One run of a flow, returned by `submit`.
 
 Each task call is a Prefect task run. A failure raises `TaskFailed`, so Prefect marks the task run failed. Each task run gets three Markdown artifacts:
 
-- `nebius-job`: a table with one row per attempt: its number, its state (`provisioning`, `running`, `completed`, `preempted`, `no capacity`, `failed`, ...) and a `job` link to its page in the Nebius console.
+- `nebius-job`: first what every attempt asks for (the image, the machine as requested, pricing, timeout, disk, the machine Nebius gave once known, and where the files are), then a table with one row per attempt: its number, its state (`provisioning`, `running`, `completed`, `preempted`, `no capacity`, `failed`, ...) and a `job` link to its page in the Nebius console.
 - `inputs`, when the job has started.
 - `outputs`, when it has ended.
 

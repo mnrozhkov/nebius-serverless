@@ -671,7 +671,14 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     run = ns.Task(double, image=IMAGE).submit(4, times=5)
     monkeypatch.delenv(run_module.CONSOLE_ENV, raising=False)
     monkeypatch.delenv(run_module.LOGS_ENV, raising=False)
-    assert artifacts_module.job_markdown(run).splitlines() == [
+    shown = artifacts_module.job_markdown(run)
+    assert shown.startswith("### Nebius job of `double`\n")
+    assert "- Machine: cpu-d3 / 2vcpu-8gb" in shown
+    assert "- Pricing: on-demand" in shown
+    assert f"- Files: `{run.output_uri}`" in shown
+    assert shown.splitlines()[-5:] == [
+        "#### Attempts",
+        "",
         "| # | State | Job |",
         "| --- | --- | --- |",
         "| 1 | provisioning | [job](https://console.nebius.com/project-1/serverless/"

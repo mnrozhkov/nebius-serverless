@@ -2,9 +2,11 @@
 
 Each task run gets three Markdown artifacts: ``nebius-job`` and
 ``inputs`` when the job has started, and ``outputs`` when it has ended.
-``nebius-job`` is a table with one row per attempt: its number, its
-state (provisioning, completed, preempted, no capacity, failed, ...) and a
-link to its job in the console. It is rewritten in place each time an
+``nebius-job`` first lists what every attempt asks for (the image, the
+machine, pricing, timeout, disk, where the files are), then a table with
+one row per attempt: its number, its state (provisioning, completed,
+preempted, no capacity, failed, ...) and a link to its job in the
+console. It is rewritten in place each time an
 attempt is created or ends. The same goes to the task run's log.
 
 The link is ``NS_CONSOLE_JOB_URL`` when it is set (the console address
@@ -16,7 +18,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from ...tasks.driver import TaskRun, console_url, watch_attempts
+from ...tasks.driver import TaskRun, console_url, job_settings, watch_attempts
 
 # The names of the artifacts a Prefect task run gets.
 JOB_ARTIFACT = "nebius-job"
@@ -134,10 +136,30 @@ def _job_url(project: str, job_id: str) -> str:
 
 
 def job_markdown(run: TaskRun) -> str:
-    """A run's Nebius jobs, for the Prefect artifact ``nebius-job``:
-    one row per attempt, with its number, state and job link."""
-    lines = ["| # | State | Job |", "| --- | --- | --- |"]
-    for item in _attempts(run):
+    """A run's Nebius job, for the Prefect artifact ``nebius-job``.
+
+    What every attempt asks for, then a table with one row per attempt:
+    its number, state and job link.
+    """
+    attempts = _attempts(run)
+    lines = [f"### Nebius job of `{run.task}`", ""]
+    for label, value in job_settings(run).items():
+        shown = f"`{value}`" if label == "Image" else value
+        lines.append(f"- {label}: {shown}")
+    given = [a for a in attempts if a.get("platform")]
+    if given:
+        latest = given[-1]
+        machine = f"{latest['platform']} / {latest.get('preset') or '?'}"
+        lines.append(f"- Machine given: {machine}")
+    lines.append(f"- Files: `{run.output_uri}`")
+    lines += [
+        "",
+        "#### Attempts",
+        "",
+        "| # | State | Job |",
+        "| --- | --- | --- |",
+    ]
+    for item in attempts:
         job_id = item.get("job_id")
         job = f"[job]({_job_url(run.project, job_id)})" if job_id else ""
         lines.append(f"| {item.get('n')} | {state(item)} | {job} |")
