@@ -18,7 +18,7 @@ modules are implementation: importable, but not a compatibility
 promise.
 """
 
-from . import endpoints, jobs, tasks
+from . import endpoints, jobs
 from ._version import __version__ as __version__
 from .core.account import whoami, whoami_async
 from .core.session import close, configure
@@ -67,7 +67,6 @@ __all__ = [
     "diagnostics",
     "endpoints",
     "jobs",
-    "tasks",
     "whoami",
     "whoami_async",
 ]

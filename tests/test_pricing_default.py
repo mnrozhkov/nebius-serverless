@@ -114,10 +114,19 @@ def test_a_gpu_job_gets_its_preemption_retries_by_default() -> None:
     assert resubmit_budget("on-demand", 0, None) == 0
 
 
-def test_a_task_on_a_gpu_may_set_preemption_retries() -> None:
+def test_a_task_sets_preemption_retries_only_with_spot() -> None:
+    """A task runs on-demand unless it asks for spot, on a GPU too."""
+
     def work() -> int:
         return 1
 
-    ns.Task(work, image="python:3.12", gpu="h100", preemption_retries=2)
-    with pytest.raises(ns.ValidationError, match="needs spot pricing"):
-        ns.Task(work, image="python:3.12", preemption_retries=2)
+    ns.Task(
+        work,
+        image="python:3.12",
+        gpu="h100",
+        pricing="spot",
+        preemption_retries=2,
+    )
+    for options in ({"gpu": "h100"}, {}):
+        with pytest.raises(ns.ValidationError, match="needs spot pricing"):
+            ns.Task(work, image="python:3.12", preemption_retries=2, **options)

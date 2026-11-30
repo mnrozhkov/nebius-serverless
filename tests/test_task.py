@@ -1,7 +1,6 @@
 """ns.Task: inputs, naming, the job request, local_libs, and results."""
 
 import asyncio
-import hashlib
 import importlib
 import inspect
 import json
@@ -12,9 +11,12 @@ import threading
 from collections.abc import Iterator, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fakes import FakeTransport
+from grpc import StatusCode
+from nebius.aio.service_error import RequestError, RequestStatusExtended
 
 import nebius_serverless as ns
 from nebius_serverless.core.transport import CreateResult
@@ -44,37 +46,22 @@ class FakeBackend:
         self.root = root
         self.puts: list[str] = []
         self.created = False
-        # The bucket each run asked for: None is the project default.
-        self.chosen: list[str | None] = []
 
-    def ensure_bucket(
-        self, project: str, chosen: str | None = None, **_kwargs: object
-    ) -> tuple[Bucket, bool]:
-        self.chosen.append(chosen)
-        if chosen is None:
-            return BUCKET, self.created
-        bucket = Bucket(
-            id=f"storagebucket-{chosen}",
-            name=chosen,
-            endpoint=BUCKET.endpoint,
-            region=BUCKET.region,
-            root=storage_module.chosen_root(),
-            chosen=True,
-        )
-        return bucket, False
+    def ensure_bucket(self, project: str) -> tuple[Bucket, bool]:
+        return BUCKET, self.created
 
     def put(self, bucket: Bucket, key: str, data: bytes) -> None:
-        path = self.root / bucket.key(key)
+        path = self.root / key
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-        self.puts.append(bucket.key(key))
+        self.puts.append(key)
 
     def get(self, bucket: Bucket, key: str) -> bytes | None:
-        path = self.root / bucket.key(key)
+        path = self.root / key
         return path.read_bytes() if path.is_file() else None
 
     def exists(self, bucket: Bucket, key: str) -> bool:
-        return (self.root / bucket.key(key)).is_file()
+        return (self.root / key).is_file()
 
 
 class RunningTransport(FakeTransport):
@@ -341,74 +328,6 @@ def test_submit_returns_a_run_with_its_inputs_and_folder(
     assert run.result() == 20
     assert run.result() == 20
     assert transport.gets == ["job-1"]
-
-
-def test_a_chosen_bucket_keeps_runs_under_its_prefix(
-    backend: FakeBackend, transport: RunningTransport
-) -> None:
-    ns.configure(
-        project="project-1", region="eu-north1", bucket="santa-cards-course"
-    )
-    run = ns.Task(double, image=IMAGE).submit(4, times=5)
-    assert backend.chosen == ["santa-cards-course"]
-    key = f"ns/tasks/double/{STAMP}"
-    assert run.output_path == f"{runner_module.MOUNT}/{key}/files"
-    assert run.output_uri == f"s3://santa-cards-course/{key}/files/"
-    assert f"{key}/payload.json" in backend.puts
-    spec = transport.bodies[0]["spec"]
-    assert isinstance(spec, dict)
-    assert spec["volumes"][0]["source"] == "storagebucket-santa-cards-course"
-    pointer = next(
-        item
-        for item in spec["injected_files"]
-        if item["container_path"].endswith("pointer.json")
-    )
-    assert f'"run": "{key}"' in pointer["content"].decode()
-    variables = {
-        item["name"]: item["value"] for item in spec["environment_variables"]
-    }
-    assert variables == {
-        "NS_BUCKET": "santa-cards-course",
-        "NS_BUCKET_PREFIX": "ns",
-        "NS_TASK_RUN": f"tasks/double/{STAMP}",
-        "NS_TASK_ATTEMPT": "1",
-    }
-    # The job read its payload and wrote its result under the prefix.
-    assert run.result() == 20
-
-
-def test_the_task_bucket_wins_over_configure(
-    backend: FakeBackend, transport: RunningTransport
-) -> None:
-    ns.configure(project="project-1", region="eu-north1", bucket="shared")
-    ns.Task(double, image=IMAGE, bucket="mine").submit(1).result()
-    ns.Task(double, image=IMAGE).submit(1).result()
-    assert backend.chosen == ["mine", "shared"]
-
-
-def test_the_default_bucket_adds_only_the_run_variables(
-    backend: FakeBackend, transport: RunningTransport
-) -> None:
-    ns.Task(double, image=IMAGE).submit(1).result()
-    spec = transport.bodies[0]["spec"]
-    assert isinstance(spec, dict)
-    assert spec["environment_variables"] == [
-        {"name": "NS_TASK_RUN", "value": f"tasks/double/{STAMP}"},
-        {"name": "NS_TASK_ATTEMPT", "value": "1"},
-    ]
-    assert backend.chosen == [None]
-
-
-def test_tasks_in_one_pipeline_share_one_bucket(
-    backend: FakeBackend, transport: RunningTransport
-) -> None:
-    first = ns.Task(wrap, image=IMAGE, bucket="one").submit(1)
-    with pytest.raises(ns.ValidationError, match="share one bucket"):
-        ns.Task(unwrap, image=IMAGE, bucket="two").submit(first)
-    with pytest.raises(ns.ValidationError, match="default bucket"):
-        ns.Task(unwrap, image=IMAGE).submit(item=[first])
-    same = ns.Task(unwrap, image=IMAGE, bucket="one").submit(first, extra=1)
-    assert same.result() == 2
 
 
 def test_a_raising_function_fails_with_the_job_traceback(
@@ -809,44 +728,103 @@ def test_the_bucket_is_named_after_the_project() -> None:
     assert name == "ns-workspace-e00abc"
 
 
-def test_a_function_from_a_notebook_cell_is_sent_as_source(
+# --- The bucket name, on-demand by default, and preemption ----------------
+
+
+class _Done:
+    def __init__(self, value: object = None) -> None:
+        self.value = value
+
+    def wait(self) -> object:
+        return self.value
+
+    def sync_wait(self) -> None:
+        return None
+
+
+class FakeBuckets:
+    """``BucketServiceClient``: buckets by name, and the creates sent."""
+
+    def __init__(self) -> None:
+        self.existing: dict[str, str] = {}
+        self.creates: list[object] = []
+
+    def get_by_name(self, request: object) -> _Done:
+        name = request.name  # type: ignore[attr-defined]
+        if name not in self.existing:
+            raise RequestError(
+                RequestStatusExtended(
+                    code=StatusCode.NOT_FOUND,
+                    message="",
+                    details=[],
+                    request_id="req-1",
+                    trace_id="trace-1",
+                    service_errors=[],
+                )
+            )
+        return _Done(
+            SimpleNamespace(
+                metadata=SimpleNamespace(id=self.existing[name]),
+                status=SimpleNamespace(
+                    domain_name="storage.test", region="eu-north1"
+                ),
+            )
+        )
+
+    def create(self, request: object) -> _Done:
+        self.creates.append(request)
+        metadata = request.metadata  # type: ignore[attr-defined]
+        self.existing[metadata.name] = f"storagebucket-{metadata.name}"
+        return _Done(_Done())
+
+
+def test_the_first_run_creates_the_ns_workspace_bucket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeBuckets()
+    monkeypatch.setattr(
+        "nebius.api.nebius.storage.v1.BucketServiceClient", lambda sdk: fake
+    )
+    monkeypatch.setattr(
+        "nebius_serverless.core.session.get_sdk", lambda profile: object()
+    )
+    storage_module.forget_buckets()
+    try:
+        backend = storage_module.SdkTaskBackend(None)
+        bucket, created = backend.ensure_bucket("project-e00abc")
+        again, created_again = backend.ensure_bucket("project-e00abc")
+    finally:
+        storage_module.forget_buckets()
+    assert (created, created_again) == (True, False)
+    assert bucket.name == again.name == "ns-workspace-e00abc"
+    (request,) = fake.creates
+    metadata = request.metadata  # type: ignore[attr-defined]
+    assert metadata.name == "ns-workspace-e00abc"
+    assert dict(metadata.labels) == {"managed-by": "nebius-serverless"}
+
+
+def test_a_gpu_task_runs_on_demand_unless_it_asks_for_spot(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    """IPython keeps a cell's source readable, so the source route works."""
-    pytest.importorskip("IPython")
-    from IPython.core.interactiveshell import InteractiveShell
-
-    shell = InteractiveShell.instance()
-    try:
-        cell = shell.run_cell(
-            "def triple(x):\n    import math\n    return math.prod([3, x])\n"
-        )
-        assert cell.success
-        function = shell.user_ns["triple"]
-        task = ns.Task(function, image=IMAGE)
-        assert task._module is None
-        assert "return math.prod" in str(task._source)
-        run = task.submit(4)
-        assert run.result() == 12
-    finally:
-        InteractiveShell.clear_instance()
-    record = json.loads(backend.get(BUCKET, f"{run.id}/run.json") or b"{}")
-    definition = record["definition"]
-    assert definition["source_sha256"] == hashlib.sha256(
-        str(task._source).encode()
-    ).hexdigest()
-    payload = json.loads(backend.get(BUCKET, f"{run.id}/payload.json") or b"")
-    assert payload["python"] == "%d.%d" % sys.version_info[:2]
+    plain = ns.Task(double, image=IMAGE, gpu="h100", timeout="10m")
+    spot = ns.Task(
+        double, image=IMAGE, gpu="h100", pricing="spot", timeout="10m"
+    )
+    assert plain(2) == 4
+    assert spot(3) == 6
+    # A spot job is sent as preemptible; an on-demand one is not.
+    on_demand, preemptible = (body["spec"] for body in transport.bodies)
+    assert isinstance(on_demand, dict) and isinstance(preemptible, dict)
+    assert "preemptible" not in on_demand
+    assert preemptible["preemptible"]
+    # The task's own options stay as given: the default is the job's.
+    assert "pricing" not in plain._options
 
 
-def test_a_notebook_function_using_another_cell_is_refused() -> None:
-    pytest.importorskip("IPython")
-    from IPython.core.interactiveshell import InteractiveShell
-
-    shell = InteractiveShell.instance()
-    try:
-        shell.run_cell("FACTOR = 3\n\ndef scaled(x):\n    return FACTOR * x\n")
-        with pytest.raises(ns.ValidationError, match="FACTOR"):
-            ns.Task(shell.user_ns["scaled"], image=IMAGE)
-    finally:
-        InteractiveShell.clear_instance()
+def test_restart_attempts_is_accepted(
+    backend: FakeBackend, transport: RunningTransport
+) -> None:
+    task = ns.Task(double, image=IMAGE, restart_attempts=1, timeout="10m")
+    assert task(5) == 10
+    (body,) = transport.bodies
+    assert "restart" in json.dumps(body["spec"], default=str).lower()

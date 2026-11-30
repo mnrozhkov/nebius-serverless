@@ -11,8 +11,7 @@ from pathlib import Path
 
 import pytest
 from fakes import FakeClock
-from test_reattach import Nebius
-from test_task import FakeBackend
+from test_task import FakeBackend, RunningTransport
 
 import nebius_serverless as ns
 from nebius_serverless.images.image import Image
@@ -34,7 +33,7 @@ def _code_cells() -> list[str]:
     ]
 
 
-class SimulatedJobs(Nebius):
+class SimulatedJobs(RunningTransport):
     """A create writes what evaluate() would return, without running it."""
 
     def _execute(self, spec: object) -> None:
@@ -65,7 +64,6 @@ class SimulatedJobs(Nebius):
                 },
             }
             self.states = ["FAILED"]
-        result["attempt"] = pointer["attempt"]
         (folder / "result.json").write_text(json.dumps(result))
 
 

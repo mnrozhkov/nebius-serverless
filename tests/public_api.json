@@ -443,19 +443,7 @@
         "image:KEYWORD_ONLY",
         "local_libs:KEYWORD_ONLY=()",
         "name:KEYWORD_ONLY=None",
-        "bucket:KEYWORD_ONLY=None",
-        "key:KEYWORD_ONLY=None",
         "job_options:VAR_KEYWORD"
-      ],
-      "clone": [
-        "self:POSITIONAL_OR_KEYWORD",
-        "changes:VAR_KEYWORD"
-      ],
-      "dry_run": [
-        "self:POSITIONAL_OR_KEYWORD",
-        "args:VAR_POSITIONAL",
-        "server:KEYWORD_ONLY=False",
-        "kwargs:VAR_KEYWORD"
       ],
       "submit": [
         "self:POSITIONAL_OR_KEYWORD",
@@ -512,9 +500,7 @@
       "credentials_file:KEYWORD_ONLY=None",
       "profile:KEYWORD_ONLY=None",
       "project:KEYWORD_ONLY=None",
-      "region:KEYWORD_ONLY=None",
-      "bucket:KEYWORD_ONLY=None",
-      "prefix:KEYWORD_ONLY=None"
+      "region:KEYWORD_ONLY=None"
     ]
   },
   "configure_logging": {
@@ -562,17 +548,6 @@
         "project:KEYWORD_ONLY=None",
         "transport:KEYWORD_ONLY=None",
         "quiet:KEYWORD_ONLY=False"
-      ]
-    }
-  },
-  "tasks": {
-    "kind": "lookup",
-    "members": {
-      "get": [
-        "run_id:POSITIONAL_OR_KEYWORD",
-        "bucket:KEYWORD_ONLY=None",
-        "profile:KEYWORD_ONLY=None",
-        "project:KEYWORD_ONLY=None"
       ]
     }
   },
