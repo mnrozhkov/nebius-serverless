@@ -28,6 +28,7 @@ import importlib
 import inspect
 import json
 import os
+import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -96,6 +97,9 @@ DRIVER_FOLDER = "flow"
 # version; the job reads its own version as environment variables.
 SECRET_NAME = "generated-tasks-credentials"
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
+# A service-account key file's text, sent instead of a token when one is
+# configured: the job's SDK then renews its own tokens.
+KEY_ENV = "NS_SERVICE_ACCOUNT_KEY"
 _TOKEN_TIMEOUT = 30.0
 
 
@@ -271,7 +275,8 @@ class Driver:
         The job runs ``entrypoint(program)``, a module-level function of
         this package, with the task records, the project and the region
         added to ``program``. ``env`` is added to the job's environment.
-        ``secrets`` are stored with the access token in the credentials
+        ``secrets`` are stored with the job's own credentials
+        (``driver_credentials``) in a new version of the credentials
         secret, and reach the job as environment variables.
         """
         module = getattr(entrypoint, "__module__", "") or ""
@@ -292,7 +297,7 @@ class Driver:
         package = upload_libs(
             own_package(), storage, bucket, progress, "this package"
         )
-        values = {TOKEN_ENV: access_token(profile), **dict(secrets or {})}
+        values = {**driver_credentials(profile), **dict(secrets or {})}
         version_id = store_credentials(project, profile, values)
         job_secrets = dict(options.pop("secrets", None) or {})
         job_secrets.update({item: version_id for item in values})
@@ -362,11 +367,21 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
     """The tasks of a submitted program, made from their records.
 
     Runs in the driver job. A job has no CLI profile, so the project
-    and region that were sent along are configured first.
+    and region that were sent along are configured first, with the
+    service-account key when one was sent (``driver_credentials``).
     """
     from ..core.session import configure
 
-    configure(project=program["project"], region=program["region"])
+    location = {"project": program["project"], "region": program["region"]}
+    key = os.environ.pop(KEY_ENV, None)
+    if key:
+        folder = Path(tempfile.mkdtemp(prefix="ns-key-"))  # only this user
+        path = folder / "service-account.json"
+        path.touch(mode=0o600)
+        path.write_text(key)
+        configure(credentials_file=path, **location)
+    else:
+        configure(**location)
     return {
         alias: task_from_record(record)
         for alias, record in program["tasks"].items()
@@ -444,6 +459,22 @@ def own_package() -> Libs:
         if path.is_file() and sendable(path.relative_to(root))
     }
     return pack_files(files)
+
+
+def driver_credentials(profile: str | None) -> dict[str, str]:
+    """What the driver job authenticates with, as secret values.
+
+    With ``ns.configure(credentials_file=...)``, the service-account
+    key itself: the job's SDK renews its tokens, so a run may last as
+    long as its timeout. Otherwise an access token of the account in
+    use, which the job cannot renew: a run must end before it expires.
+    """
+    from ..core.session import settings
+
+    path = settings().credentials_file
+    if path is not None:
+        return {KEY_ENV: path.read_text()}
+    return {TOKEN_ENV: access_token(profile)}
 
 
 def access_token(profile: str | None) -> str:

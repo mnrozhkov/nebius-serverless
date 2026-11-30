@@ -114,7 +114,27 @@ The same goes to the task run's log.
 | `PREFECT_UI_URL` | The Prefect UI's address, for links. Defaults to the API address without `/api`. |
 | `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. When set, each task run's `nebius-job` artifact links to its job. |
 
-The flow job starts jobs as you. Each run stores a fresh access token, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables. Versions are not deleted.
+The flow job starts jobs as the account you submit with. Each run stores its credentials, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables. Versions are not deleted.
+
+What is stored depends on how you authenticate:
+
+| You submit with | The flow job gets | How long a run may last |
+| --- | --- | --- |
+| `ns.configure(credentials_file="sa.json")`, a service-account key | The key. The job's SDK renews its own tokens. | Its `timeout`: days are fine. |
+| Your CLI profile, or `NEBIUS_IAM_TOKEN` | An access token, which the job cannot renew. | Until that token expires. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+
+For long runs, use a service account:
+
+```python
+import nebius_serverless as ns
+from nebius_serverless.integrations.prefect import PrefectFlow
+
+ns.configure(credentials_file="~/.config/nebius/pipeline-sa.json")
+flow = PrefectFlow(pipeline, flow_name="training", timeout="96h")
+flow.submit()
+```
+
+The service account needs the rights the flow job uses: to create and read jobs, to read the `generated-tasks-credentials` secret, and to use the task bucket.
 
 ## Files
 

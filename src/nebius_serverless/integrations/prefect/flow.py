@@ -85,11 +85,17 @@ class PrefectFlow:
     your machine, when the flow is submitted. The flow job needs none
     of the tasks' code.
 
-    A flow job starts jobs as you. A fresh access token, and the
-    Prefect server's login when there is one, are written as a new
-    version of the ``generated-tasks-credentials`` secret in MysteryBox
-    and reach the job as environment variables. Versions are not
-    deleted. The login is read from ``PREFECT_API_AUTH_STRING``, from
+    A flow job starts jobs as the account in use, with its credentials
+    written as a new version of the ``generated-tasks-credentials``
+    secret in MysteryBox, together with the Prefect server's login when
+    there is one; they reach the job as environment variables. Versions
+    are not deleted. With ``ns.configure(credentials_file=...)`` the
+    service-account key is sent, and the job renews its own tokens, so
+    a run may last as long as its timeout. Otherwise it is an access
+    token of your CLI profile, which the job cannot renew: a run must
+    end before that token expires (a CLI login's token lives 12 hours
+    from when it was issued, not from the submit). The login is read
+    from ``PREFECT_API_AUTH_STRING``, from
     your local Prefect settings, or from the file
     ``~/.config/prefect/auth`` (one line, ``user:password``). ``submit``
     checks it with the server first, so a missing or wrong login fails
