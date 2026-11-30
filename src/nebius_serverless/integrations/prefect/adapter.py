@@ -4,11 +4,12 @@ Used by ``PrefectFlow``: in this process with ``remote_job=False``, and
 in the flow job, where ``run_in_job`` is the entrypoint.
 """
 
-from collections.abc import Mapping
+import inspect
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from ...errors import ValidationError
-from ...tasks.driver import Task, bind, job_tasks, start_run
+from ...tasks.driver import Task, bind, job_tasks, plain_name, start_run
 from .artifacts import show_finished, show_started
 
 _OP = "PrefectFlow"
@@ -31,6 +32,10 @@ def prefect_task(
     files then go under ``<folder>/<job name>``. ``options`` go to
     ``prefect.task``, for example ``retries=2``. The Prefect task is
     named after the task unless ``name`` is given.
+
+    A call may pass ``name=`` as ``Task.submit`` takes it: the run, its
+    jobs and the Prefect task run (``<task>-<name>``) are named after
+    it. Without it the task run keeps Prefect's name.
     """
     try:
         from prefect import task as make_task  # type: ignore[import-not-found]
@@ -54,9 +59,46 @@ def prefect_task(
 
     run.__name__ = run.__qualname__ = task.name
     run.__doc__ = task.__doc__
-    setattr(run, "__signature__", task.__signature__)
+    setattr(run, "__signature__", _with_name(task.__signature__))
     options.setdefault("name", task.name)
+    options.setdefault("task_run_name", _task_run_name(task))
     return make_task(**options)(run)
+
+
+def _with_name(signature: inspect.Signature) -> inspect.Signature:
+    """The task's signature with a keyword-only ``name`` (the run's name,
+    as ``Task.submit`` takes it), so Prefect passes it through. A
+    function's own ``name`` parameter is left as it is."""
+    params = list(signature.parameters.values())
+    if any(p.name == "name" for p in params):
+        return signature
+    extra = inspect.Parameter(
+        "name", inspect.Parameter.KEYWORD_ONLY, default=None
+    )
+    last = len(params)
+    if params and params[-1].kind is inspect.Parameter.VAR_KEYWORD:
+        last -= 1
+    return signature.replace(
+        parameters=[*params[:last], extra, *params[last:]]
+    )
+
+
+def _task_run_name(task: Task) -> Callable[..., str]:
+    """The Prefect task run's name: ``<task>-<name>`` for a call with
+    ``name=``, else the name Prefect gave it."""
+    own = "name" in task.__signature__.parameters
+
+    def name(parameters: dict[str, Any]) -> str:
+        given = None if own else parameters.get("name")
+        if given is None:
+            from prefect.runtime import (  # type: ignore[import-not-found]
+                task_run,
+            )
+
+            return str(task_run.name or task.name)
+        return f"{task.name}-{plain_name(given)}"
+
+    return name
 
 
 def run_flow(program: Mapping[str, Any], tasks: Mapping[str, Task]) -> Any:

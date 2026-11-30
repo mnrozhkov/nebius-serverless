@@ -287,6 +287,14 @@ class Task:
         their place. If one of them fails, this run is not started and
         its ``result()`` raises ``TaskFailed``. A run that is still
         waiting for its inputs when the script ends is not started.
+
+        ``name="shard-0"`` names the run, to tell it from other runs of
+        the task: the run is ``<name>-<UTC time>`` and its jobs are
+        ``<task>-<name>-<UTC time>`` (``-r2`` and on for later
+        attempts); an orchestrator integration may name its own run
+        after it too.
+        ``name`` is this method's own option unless the function has a
+        parameter named ``name``: then it goes to the function.
         """
         return self._start(args, kwargs, folder=None)
 
@@ -308,7 +316,8 @@ class Task:
         check is skipped, and ``job["server"]["skipped"]`` says why.
 
         ``server`` is this method's own option. A function parameter
-        named ``server`` cannot be passed here.
+        named ``server`` cannot be passed here. ``name`` names the run as
+        on ``submit``.
 
         Returns a dict:
 
@@ -341,11 +350,17 @@ class Task:
         folder: str | None,
     ) -> "TaskRun":
         """``submit``, with the pipeline run's folder when there is one."""
+        kwargs = dict(kwargs)
+        run_name = self._take_name(kwargs, reserve=True)
         if _has_runs((args, kwargs)):
-            return self._submit_later(args, kwargs, folder=folder)
+            return self._submit_later(
+                args, kwargs, folder=folder, run_name=run_name
+            )
 
         def work(progress: Progress) -> "TaskRun":
-            return self._submit(args, kwargs, progress, folder=folder)
+            return self._submit(
+                args, kwargs, progress, folder=folder, run_name=run_name
+            )
 
         return call_progress(quiet=False, logger_name=_LOG, work=work)
 
@@ -355,6 +370,7 @@ class Task:
         kwargs: dict[str, Any],
         *,
         folder: str | None = None,
+        run_name: str | None = None,
     ) -> "TaskRun":
         """Return a run now, and start its job when its inputs are done."""
         self._check_names(args, kwargs)
@@ -370,7 +386,11 @@ class Task:
 
                 def work(progress: Progress) -> "TaskRun":
                     return self._submit(
-                        ready_args, ready_kwargs, progress, folder=folder
+                        ready_args,
+                        ready_kwargs,
+                        progress,
+                        folder=folder,
+                        run_name=run_name,
                     )
 
                 run._started(
@@ -527,6 +547,24 @@ class Task:
             attempts=attempts,
         )
 
+    def _take_name(
+        self, kwargs: dict[str, Any], *, reserve: bool
+    ) -> str | None:
+        """The run's name from ``name=`` in ``kwargs``, which it takes
+        out: ``<name>-<UTC time>``, or ``<name>-k-<hash>`` with a caller
+        key. ``None`` without it, or when the function has a parameter
+        named ``name`` (then ``name`` stays its argument)."""
+        if "name" in self.__signature__.parameters:
+            return None
+        given = kwargs.pop("name", None)
+        if given is None:
+            return None
+        label = plain_name(given)
+        if self.key is not None:
+            return f"{label}-{keyed_name(self.key)}"
+        stamp = submit.run_name(f"{self.name}/{label}", reserve=reserve)
+        return f"{label}-{stamp}"
+
     def _names(
         self,
         run_name: str | None,
@@ -669,6 +707,8 @@ class Task:
     ) -> dict[str, Any]:
         """``dry_run``: plan the first attempt, and create nothing."""
         self._check_server_name(kwargs)
+        kwargs = dict(kwargs)
+        named = self._take_name(kwargs, reserve=False)
         self._check_buckets((args, kwargs))
         bound = self._bind(
             tuple(_placeholders(list(args))), _placeholders(kwargs)
@@ -691,7 +731,7 @@ class Task:
             backend, bucket, server=server, found=found
         )
         run_name, job_name, run_id = self._names(
-            None, None, None, None, reserve=False
+            named, None, None, None, reserve=False
         )
         key_info = self._planned_key(
             backend, bucket, run_id, bound, found=found

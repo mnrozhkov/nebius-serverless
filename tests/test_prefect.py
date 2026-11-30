@@ -655,12 +655,70 @@ def test_a_prefect_task_keeps_the_name_signature_and_result(
     )
     assert wrapped.name == "double-it"
     assert wrapped.retries == 2
-    assert str(inspect.signature(wrapped.fn)) == "(x, times=2)"
+    assert str(inspect.signature(wrapped.fn)) == "(x, times=2, *, name=None)"
     assert wrapped.fn(21) == 42
     assert transport.bodies[0]["metadata"] == {
         "parent_id": "project-1",
         "name": f"double-it-{STAMP}",
     }
+
+
+def named(name, x):
+    return f"{name}: {x}"
+
+
+def test_submit_name_names_the_run_and_its_jobs(
+    backend: FakeBackend, transport: RunningTransport
+) -> None:
+    task = ns.Task(double, image=IMAGE)
+    run = task.submit(4, name="Shard 0")
+    assert run.name == f"shard-0-{STAMP}"
+    assert transport.bodies[0]["metadata"]["name"] == f"double-shard-0-{STAMP}"
+    assert run.result() == 8
+    # The same name again in the same second gets a counter.
+    assert task.submit(1, name="shard-0").name == f"shard-0-{STAMP}-2"
+    assert task(2, name="shard-1") == 4
+    assert transport.bodies[2]["metadata"]["name"] == f"double-shard-1-{STAMP}"
+    assert task.dry_run(3, name="shard-2")["task"]["run_id"].endswith(
+        f"shard-2-{STAMP}"
+    )
+    # A function with its own name parameter gets name= as its argument.
+    assert ns.Task(named, image=IMAGE)(name="a", x=1) == "a: 1"
+    assert transport.bodies[-1]["metadata"]["name"] == f"named-{STAMP}"
+
+
+def test_a_prefect_task_run_is_named_after_its_run_name(
+    backend: FakeBackend, transport: RunningTransport
+) -> None:
+    pytest.importorskip("prefect")
+    from prefect import flow
+    from prefect.client.orchestration import get_client
+    from prefect.testing.utilities import prefect_test_harness
+
+    doubled = prefect_task(ns.Task(double, image=IMAGE))
+
+    @flow
+    def pipeline() -> list[int]:
+        runs = [doubled.submit(i, name=f"shard{i}") for i in range(2)]
+        return [r.result() for r in runs] + [doubled(5)]
+
+    with prefect_test_harness():
+        assert pipeline() == [0, 2, 10]
+        with get_client(sync_client=True) as client:
+            names = sorted(item.name for item in client.read_task_runs())
+    unnamed = [n for n in names if "shard" not in n]
+    assert sorted(set(names) - set(unnamed)) == [
+        "double-shard0",
+        "double-shard1",
+    ]
+    # A call without name= keeps Prefect's name: <task>-<3 characters>.
+    assert len(unnamed) == 1 and len(unnamed[0]) == len("double-") + 3
+    jobs = sorted(body["metadata"]["name"] for body in transport.bodies)
+    assert jobs == [
+        f"double-{STAMP}",
+        f"double-shard0-{STAMP}",
+        f"double-shard1-{STAMP}",
+    ]
 
 
 def test_a_prefect_task_run_shows_its_job_and_inputs(

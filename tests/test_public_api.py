@@ -32,6 +32,7 @@ DRIVER_INTERFACE = [
     "job_settings",
     "job_tasks",
     "logs_url",
+    "plain_name",
     "run_paths",
     "say",
     "start_run",
