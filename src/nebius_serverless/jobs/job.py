@@ -805,20 +805,22 @@ def _sdk_transport(
 
 
 def preempted(record: dict[str, object]) -> bool:
-    """Whether a job record ended in ``ERROR`` because of preemption."""
+    """Whether a job record ended because of preemption (``ERROR`` or
+    ``FAILED`` with code ``Preempted``)."""
     return _error_code(record) == PREEMPTED_CODE.lower()
 
 
 def unscheduled(record: dict[str, object]) -> bool:
-    """Whether a job record ended in ``ERROR`` because Nebius had no
-    capacity to schedule it (``NotEnoughResources``)."""
+    """Whether a job record ended because Nebius had no capacity to
+    schedule it (``ERROR`` or ``FAILED`` with ``NotEnoughResources``)."""
     return _error_code(record) == NOT_ENOUGH_RESOURCES_CODE.lower()
 
 
 def _error_code(record: dict[str, object]) -> str | None:
     """The lowercased ``state_details.code`` of a job that ended in
-    ``ERROR``, else ``None``."""
-    if state_of(record) != "ERROR":
+    ``ERROR`` or ``FAILED``, else ``None``. Nebius ends a preempted job
+    either way: ``FAILED`` with ``Preempted`` was seen on 2026-11-30."""
+    if state_of(record) not in ("ERROR", "FAILED"):
         return None
     status = record.get("status")
     details = status.get("state_details") if isinstance(status, dict) else None

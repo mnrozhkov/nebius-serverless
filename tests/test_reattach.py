@@ -45,7 +45,8 @@ class Nebius(RunningTransport):
     """Job ids as Nebius gives them, and ``get`` returns the job's spec.
 
     A create whose number is in ``preempt`` does not run its job: the
-    job ends ``ERROR`` with code ``Preempted``. One in ``late_preempt``
+    job ends ``preempted_as`` (``ERROR`` unless set) with code
+    ``Preempted``. One in ``late_preempt``
     runs, writes its result, and is preempted before it completes. One
     in ``refuse`` is never scheduled: it ends ``ERROR`` with code
     ``NotEnoughResources``. One in ``fail`` ends ``FAILED`` without
@@ -60,6 +61,7 @@ class Nebius(RunningTransport):
         self.refuse: set[int] = set()
         self.fail: set[int] = set()
         self.idle: set[int] = set()
+        self.preempted_as = "ERROR"
         self.base64_files = False
         self.hide_env = False
         # The platform and preset ``get`` says Nebius chose, if any.
@@ -76,7 +78,7 @@ class Nebius(RunningTransport):
         new_id = f"aijob-{result.resource_id}"
         state = self.ended.pop(str(result.resource_id), None)
         if number in self.preempt | self.late_preempt:
-            state = f"ERROR:{PREEMPTED_CODE}"
+            state = f"{self.preempted_as}:{PREEMPTED_CODE}"
         if number in self.refuse:
             state = f"ERROR:{NOT_ENOUGH_RESOURCES_CODE}"
         if number in self.fail:
@@ -276,6 +278,27 @@ def test_any_attempt_reaches_the_latest_result(
         assert again.job.id == "aijob-job-2"
         assert again.result() == 14
     assert len(nebius.bodies) == 2
+
+
+def test_a_preempted_job_that_ends_failed_gets_another_attempt(
+    backend: FakeBackend, nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nebius ends a preempted job FAILED as well as ERROR, both with
+    # code Preempted.
+    monkeypatch.delenv(run_module.CONSOLE_ENV, raising=False)
+    nebius.preempt = {1}
+    nebius.preempted_as = "FAILED"
+    run = ns.Task(double, image=IMAGE, gpu="h100", pricing="spot").submit(7)
+    assert run.result() == 14
+    assert [(a["job_id"], a["reason"]) for a in run.attempts] == [
+        ("aijob-job-1", "first"),
+        ("aijob-job-2", "preempted"),
+    ]
+    page = "https://console.nebius.com/project-1/serverless/job"
+    assert artifacts.job_markdown(run).splitlines()[2:] == [
+        f"| 1 | preempted | [job]({page}/aijob-job-1) |",
+        f"| 2 | completed | [job]({page}/aijob-job-2) |",
+    ]
 
 
 def test_get_never_resubmits_and_result_resubmits_once(

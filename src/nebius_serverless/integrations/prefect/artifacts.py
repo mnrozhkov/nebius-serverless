@@ -113,15 +113,16 @@ def cause(attempt: Mapping[str, Any]) -> str:
 def state(attempt: Mapping[str, Any]) -> str:
     """An attempt's state in a word or two: the job's state in lower
     case (``provisioning``, ``running``, ``completed``, ...), with
-    ``preempted`` and ``no capacity`` for those ``ERROR`` codes, and
+    ``preempted`` and ``no capacity`` for those codes (the job ends
+    ``ERROR`` or ``FAILED`` with them), and
     ``running`` when the record has no state yet."""
     raw = attempt.get("state")
     if not raw:
         return "running"
     code = str(attempt.get("code") or "").lower()
-    if raw == "ERROR" and code == "preempted":
+    if raw in ("ERROR", "FAILED") and code == "preempted":
         return "preempted"
-    if raw == "ERROR" and code == "notenoughresources":
+    if raw in ("ERROR", "FAILED") and code == "notenoughresources":
         return "no capacity"
     return str(raw).lower().replace("_", " ")
 
