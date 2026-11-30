@@ -673,12 +673,12 @@ def test_submit_name_names_the_run_and_its_jobs(
     task = ns.Task(double, image=IMAGE)
     run = task.submit(4, name="Shard 0")
     assert run.name == f"shard-0-{STAMP}"
-    assert transport.bodies[0]["metadata"]["name"] == f"double-shard-0-{STAMP}"
+    assert transport.bodies[0]["metadata"]["name"] == f"shard-0-{STAMP}"
     assert run.result() == 8
     # The same name again in the same second gets a counter.
     assert task.submit(1, name="shard-0").name == f"shard-0-{STAMP}-2"
     assert task(2, name="shard-1") == 4
-    assert transport.bodies[2]["metadata"]["name"] == f"double-shard-1-{STAMP}"
+    assert transport.bodies[2]["metadata"]["name"] == f"shard-1-{STAMP}"
     assert task.dry_run(3, name="shard-2")["task"]["run_id"].endswith(
         f"shard-2-{STAMP}"
     )
@@ -706,18 +706,18 @@ def test_a_prefect_task_run_is_named_after_its_run_name(
         assert pipeline() == [0, 2, 10]
         with get_client(sync_client=True) as client:
             names = sorted(item.name for item in client.read_task_runs())
-    unnamed = [n for n in names if "shard" not in n]
+    unnamed = [n for n in names if not n.startswith("shard")]
     assert sorted(set(names) - set(unnamed)) == [
-        "double-shard0",
-        "double-shard1",
+        "shard0",
+        "shard1",
     ]
     # A call without name= keeps Prefect's name: <task>-<3 characters>.
     assert len(unnamed) == 1 and len(unnamed[0]) == len("double-") + 3
     jobs = sorted(body["metadata"]["name"] for body in transport.bodies)
     assert jobs == [
         f"double-{STAMP}",
-        f"double-shard0-{STAMP}",
-        f"double-shard1-{STAMP}",
+        f"shard0-{STAMP}",
+        f"shard1-{STAMP}",
     ]
 
 

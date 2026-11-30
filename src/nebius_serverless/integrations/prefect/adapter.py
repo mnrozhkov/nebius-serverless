@@ -33,9 +33,9 @@ def prefect_task(
     ``prefect.task``, for example ``retries=2``. The Prefect task is
     named after the task unless ``name`` is given.
 
-    A call may pass ``name=`` as ``Task.submit`` takes it: the run, its
-    jobs and the Prefect task run (``<task>-<name>``) are named after
-    it. Without it the task run keeps Prefect's name.
+    A call may pass ``name=`` as ``Task.submit`` takes it: the Prefect
+    task run is then ``<name>``, and the run and its jobs
+    ``<name>-<UTC time>``. Without it the task run keeps Prefect's name.
     """
     try:
         from prefect import task as make_task  # type: ignore[import-not-found]
@@ -84,7 +84,7 @@ def _with_name(signature: inspect.Signature) -> inspect.Signature:
 
 
 def _task_run_name(task: Task) -> Callable[..., str]:
-    """The Prefect task run's name: ``<task>-<name>`` for a call with
+    """The Prefect task run's name: ``<name>`` for a call with
     ``name=``, else the name Prefect gave it."""
     own = "name" in task.__signature__.parameters
 
@@ -96,7 +96,7 @@ def _task_run_name(task: Task) -> Callable[..., str]:
             )
 
             return str(task_run.name or task.name)
-        return f"{task.name}-{plain_name(given)}"
+        return plain_name(given)
 
     return name
 

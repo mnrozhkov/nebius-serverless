@@ -289,10 +289,10 @@ class Task:
         waiting for its inputs when the script ends is not started.
 
         ``name="shard-0"`` names the run, to tell it from other runs of
-        the task: the run is ``<name>-<UTC time>`` and its jobs are
-        ``<task>-<name>-<UTC time>`` (``-r2`` and on for later
-        attempts); an orchestrator integration may name its own run
-        after it too.
+        the task: the run and its jobs are ``<name>-<UTC time>``
+        (``-r2`` and on for later attempts), in place of
+        ``<task>-<UTC time>``; an orchestrator integration may name its
+        own run ``<name>`` too.
         ``name`` is this method's own option unless the function has a
         parameter named ``name``: then it goes to the function.
         """
@@ -354,12 +354,21 @@ class Task:
         run_name = self._take_name(kwargs, reserve=True)
         if _has_runs((args, kwargs)):
             return self._submit_later(
-                args, kwargs, folder=folder, run_name=run_name
+                args,
+                kwargs,
+                folder=folder,
+                run_name=run_name,
+                job_name=run_name,
             )
 
         def work(progress: Progress) -> "TaskRun":
             return self._submit(
-                args, kwargs, progress, folder=folder, run_name=run_name
+                args,
+                kwargs,
+                progress,
+                folder=folder,
+                run_name=run_name,
+                job_name=run_name,
             )
 
         return call_progress(quiet=False, logger_name=_LOG, work=work)
@@ -371,6 +380,7 @@ class Task:
         *,
         folder: str | None = None,
         run_name: str | None = None,
+        job_name: str | None = None,
     ) -> "TaskRun":
         """Return a run now, and start its job when its inputs are done."""
         self._check_names(args, kwargs)
@@ -391,6 +401,7 @@ class Task:
                         progress,
                         folder=folder,
                         run_name=run_name,
+                        job_name=job_name,
                     )
 
                 run._started(
@@ -550,10 +561,11 @@ class Task:
     def _take_name(
         self, kwargs: dict[str, Any], *, reserve: bool
     ) -> str | None:
-        """The run's name from ``name=`` in ``kwargs``, which it takes
-        out: ``<name>-<UTC time>``, or ``<name>-k-<hash>`` with a caller
-        key. ``None`` without it, or when the function has a parameter
-        named ``name`` (then ``name`` stays its argument)."""
+        """The run's name, and its jobs' name, from ``name=`` in
+        ``kwargs``, which it takes out: ``<name>-<UTC time>``, or
+        ``<name>-k-<hash>`` with a caller key. ``None`` without it, or
+        when the function has a parameter named ``name`` (then ``name``
+        stays its argument)."""
         if "name" in self.__signature__.parameters:
             return None
         given = kwargs.pop("name", None)
@@ -731,7 +743,7 @@ class Task:
             backend, bucket, server=server, found=found
         )
         run_name, job_name, run_id = self._names(
-            named, None, None, None, reserve=False
+            named, named, None, None, reserve=False
         )
         key_info = self._planned_key(
             backend, bucket, run_id, bound, found=found
