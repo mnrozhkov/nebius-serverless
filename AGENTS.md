@@ -40,21 +40,30 @@ uv run --no-sync mkdocs build --strict
 ## How work is organized
 
 - Work targets `main`.
-- Work is tracked in GitHub issues. Each phase is a milestone (`Phase 1`, `Phase 2`, ...). Its description lists the issues in the order to build them.
+- Work is tracked in GitHub issues, grouped in milestones. A milestone is a release: its title is the version (`v0.3.0`), and its description gives the theme and the issues in build order.
+- Issues without a milestone are the backlog. Issues labelled `track: decorators` are not scheduled. Don't start either unless asked.
 - The issue body is the spec: problem, proposal, acceptance criteria, notes. Read all of it, and its comments, before starting.
-- Issues labelled `track: decorators` are not scheduled. Don't start them unless asked.
+
+**Labels**
+- `type:` feature, bug, docs or chore. It sets the commit prefix: `feat:`, `fix:`, `docs:`, and `chore:`, `refactor:`, `test:` or `ci:` for chores.
+- `area:` the part of the library: jobs, endpoints, tasks, images, core, ops, integrations. `area: docs` is the docs site as a whole: navigation, search, build.
+- `priority:` critical, must-have, should-have, nice-to-have.
+- `breaking`: the PR body has an "Upgrading" note with the old and the new call.
+- `needs: decision`: don't start. Ask the maintainer.
+- `needs: live-check`: the PR lists the exact steps for the maintainer. Don't run them yourself.
+- `blocked`: don't start. The reason is in a comment.
 
 **Picking the next item**
-1. Take the lowest open milestone.
-2. Take the first open issue in its order whose dependencies ("Depends on #n") are closed.
-3. If it is blocked, stop and say what blocks it.
+1. Take the open milestone with the lowest version.
+2. Take the first open issue in its order whose dependencies ("after #n", "Depends on #n") are closed and that has no `needs: decision` or `blocked` label.
+3. If none can start, stop and say what blocks each one.
 4. An issue too thin to build from: ask, or comment on the issue. Don't guess.
 
 **One issue per branch and PR**
 - Branch from `origin/main`. Name it `<issue number>-<short-slug>`.
 - Open the PR against `main`. The body starts with `Closes #<number>` and lists the acceptance criteria as a checklist, ticked where done.
 - If the issue needs a live check on Nebius, list the exact steps for the maintainer. Don't run them yourself.
-- Commit messages follow the history: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`.
+- Commit messages follow the history: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`.
 
 **Decisions in issues**
 - Implement what the issue states.
@@ -69,6 +78,16 @@ uv run --no-sync mkdocs build --strict
 4. Implement with tests. Run every check above and fix until all pass.
 5. Commit. Show the diff summary and the check results. Wait for an OK.
 6. Push and open the PR as described above.
+
+## When asked to release a milestone
+
+1. Check: no open `priority: critical` or `priority: must-have` issue in the milestone, and no issue labelled `needs: live-check` or `needs: decision`. Otherwise stop and list them. Ask which other open issues move to the next milestone.
+2. Branch `release/vX.Y.Z` from `origin/main`. Set `[project].version` in `pyproject.toml`, then run `uv lock` without `--upgrade`.
+3. Add `.github/release-notes/vX.Y.Z.md` from the milestone's closed issues: highlights, fixes, and an "Upgrading" table for `breaking` issues. Update `docs/whats-new.md`.
+4. Run every check, and `mkdocs build --strict`. Commit `chore: release vX.Y.Z`. Show the notes and wait for an OK. Push and open the PR. No `Closes`.
+5. After the maintainer merges it: show the tag commands and wait for an OK. Tag `origin/main` and push the tag. The Publish workflow does the rest. Its PyPI step waits for the maintainer's approval.
+6. Never move a tag after PyPI has the version. Release the next patch instead.
+7. When the GitHub Release exists, close the milestone.
 
 ## Rules
 
