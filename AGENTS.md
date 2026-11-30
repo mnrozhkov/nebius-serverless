@@ -78,3 +78,4 @@ uv run --no-sync mkdocs build --strict
 - **Docs and examples change with the code.** README snippets and examples are tested (`tests/test_readme_links.py`, `tests/test_example_scripts.py`, `tests/test_examples_hygiene.py`).
 - **Keep the existing style.** Docs use short, plain sentences. Error messages say what happened and what to do next (`recovery=`).
 - Ask before adding a dependency, unless the issue names it.
+- A release PR adds `.github/release-notes/vX.Y.Z.md`. The publish workflow fails without it and uses it as the GitHub Release notes.

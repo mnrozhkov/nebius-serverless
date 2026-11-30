@@ -140,6 +140,7 @@ OLD_CALLS = re.compile(
 )
 # The release notes show the old calls next to their replacements.
 OLD_CALLS_ALLOWED = {Path("docs/whats-new.md")}
+OLD_CALLS_ALLOWED_DIRS = {Path(".github/release-notes")}
 
 
 def find_old_calls(paths: Iterable[Path], root: Path) -> list[str]:
@@ -147,7 +148,8 @@ def find_old_calls(paths: Iterable[Path], root: Path) -> list[str]:
     found: list[str] = []
     for path in paths:
         where = path.relative_to(root)
-        if where in OLD_CALLS_ALLOWED:
+        allowed = where in OLD_CALLS_ALLOWED
+        if allowed or where.parent in OLD_CALLS_ALLOWED_DIRS:
             continue
         try:
             text = path.read_text(encoding="utf-8")
