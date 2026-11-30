@@ -77,7 +77,7 @@ nav:
       - First task: quickstarts/first-task.md
       - First Prefect flow: quickstarts/first-flow.md
       - Notebooks: quickstarts/notebooks.md
-      - "What's new in 0.2.0": whats-new.md
+      - "What's new": whats-new.md
   # The catalog (examples/index.md) is the only examples index: the groups
   # below are labels, and their old index URLs redirect to its sections.
   - Examples:
