@@ -3,7 +3,8 @@
 One task call is one run, with a stable run id: its folder in the
 bucket, relative to the library's root, such as
 ``tasks/train/20261127-152011``. A run has one or more attempts, one
-Nebius job each: the first, then one per preemption.
+Nebius job each: the first, then one per preemption or per time Nebius
+had no capacity to schedule the job.
 
 The record holds what is needed to find the run's result and to start
 another attempt without the caller's code: the task's definition (the
@@ -36,6 +37,7 @@ def new(
     scripted: bool,
     definition: dict[str, Any],
     preemption_retries: int,
+    capacity_retries: int = 0,
     caller_key: str | None = None,
     args_sha256: str | None = None,
 ) -> dict[str, Any]:
@@ -60,6 +62,7 @@ def new(
         "definition": definition,
         "attempts": [],
         "preemption_retries": preemption_retries,
+        "capacity_retries": capacity_retries,
         "caller_key": caller_key,
         "args_sha256": args_sha256,
     }

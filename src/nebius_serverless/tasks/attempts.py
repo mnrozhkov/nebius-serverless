@@ -1,4 +1,5 @@
-"""Create a run's jobs: the first attempt, then one per preemption.
+"""Create a run's jobs: the first attempt, then one per preemption or
+per time Nebius had no capacity to schedule the job.
 
 Every attempt is built from the run's record (``record.py``): the task's
 definition, the run's folder, and its ``payload.json``. So a process that
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from ..core.profile import resolve_location
 from ..core.recipe import resolved_pricing
 from ..core.transport import Transport
-from ..jobs.job import Job, resubmit_budget
+from ..jobs.job import Job, preempted, resubmit_budget
 from ..jobs.spec import JobSpec
 from ..ui.output import Progress
 from . import record, runtime, submit
@@ -67,6 +68,7 @@ class Attempts:
             int(options.get("restart_attempts", 0)),
             options.get("preemption_retries"),
         )
+        self.capacity_budget = int(options.get("capacity_retries") or 0)
 
     @property
     def run_id(self) -> str:
@@ -83,14 +85,24 @@ class Attempts:
         progress: Progress,
         ended: dict[str, object] | None = None,
     ) -> tuple[str, str | None]:
-        """Create the next attempt after a preemption. ``Job.wait`` calls
-        it, up to ``budget`` times, with the record the preempted job
-        ended with."""
+        """Create the next attempt after a preemption, or after Nebius
+        could not schedule the job. ``Job.wait`` calls it, up to
+        ``budget`` and ``capacity_budget`` times, with the record the
+        job ended with."""
+        reason = "preempted"
         if ended is not None:
             self.ended(ended, write=False)
-        job = self._create(name, progress, reason="preempted", again=False)
+            if not preempted(ended):
+                reason = "no-capacity"
+        job = self._create(name, progress, reason=reason, again=False)
         assert job.id is not None
         return job.id, job.status
+
+    @property
+    def refusals(self) -> int:
+        """Attempts created because the one before had no capacity."""
+        attempts = self.run["attempts"]
+        return sum(1 for item in attempts if item["reason"] == "no-capacity")
 
     @property
     def latest(self) -> int:
@@ -128,7 +140,9 @@ class Attempts:
             transport=transport,
             resubmit=self.resubmit if can_resubmit else None,
             budget=self.budget,
+            capacity_budget=self.capacity_budget,
             attempts=[str(item["job_id"]) for item in attempts],
+            refusals=self.refusals,
             base_name=str(attempts[0]["name"]),
         )
 

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..core.poll import Timeout
 from ..errors import Error, TaskFailed, WaitTimeout
-from ..jobs.job import Job, preempted
+from ..jobs.job import Job, preempted, unscheduled
 from ..ui.output import Progress, call_progress
 from . import runtime
 from .storage import Bucket, SdkTaskBackend
@@ -192,9 +192,10 @@ class TaskRun:
         """The run's attempts, oldest first: one Nebius job each.
 
         Each is a dict with ``n`` (from 1), ``job_id``, ``state``,
-        ``started_at``, ``finished_at`` and ``reason`` (``"first"`` or
-        ``"preempted"``). Every attempt is billed. A state is ``None``
-        until it is known.
+        ``started_at``, ``finished_at`` and ``reason`` (``"first"``,
+        ``"preempted"``, or ``"no-capacity"`` after Nebius could not
+        schedule the attempt before it). Every attempt is billed. A
+        state is ``None`` until it is known.
         """
         settled = self._settled()
         if settled._attempts is None:
@@ -314,6 +315,8 @@ class TaskRun:
         state = _state(record)
         if preempted(record):
             return False, self._out_of_retries(state)
+        if unscheduled(record):
+            return False, self._out_of_capacity(state)
         item = "outputs.bin" if self._scripted else "result.json"
         data = self._read(item, tries=RESULT_TRIES if _done(state) else 1)
         if data is None:
@@ -356,6 +359,39 @@ class TaskRun:
             f"Task {self.task} run {self._key} was preempted {times}, and "
             f"its preemption_retries budget ({budget}) is used up "
             f"(job {self.job.id}).",
+            operation="task",
+            project=self._project,
+            resource_id=self.job.id,
+            state=state,
+            recovery=recovery,
+        )
+
+    def _out_of_capacity(self, state: str) -> TaskFailed:
+        """Nebius could not schedule the last attempt, and no retry is
+        left."""
+        budget = 0
+        refused = 1
+        if self._attempts is not None:
+            budget = self._attempts.capacity_budget
+            refused += self._attempts.refusals
+        times = "once" if refused == 1 else f"{refused} times"
+        if budget:
+            recovery = (
+                "Start the task again later, allow more with "
+                "capacity_retries=, or choose another gpu, platform or "
+                "preset."
+            )
+        else:
+            recovery = (
+                "Set capacity_retries=N on the task to create the job "
+                "again when Nebius has no capacity, or choose another "
+                "gpu, platform or preset."
+            )
+        return TaskFailed(
+            f"Task {self.task} run {self._key} could not be scheduled "
+            f"{times}: Nebius had not enough resources "
+            f"(NotEnoughResources), and its capacity_retries budget "
+            f"({budget}) is used up (job {self.job.id}).",
             operation="task",
             project=self._project,
             resource_id=self.job.id,

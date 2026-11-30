@@ -168,7 +168,7 @@ run = gen.clone(key="l24-keyframe").submit(prompt=p)
 - The same key with the same arguments returns the existing run, reattached as [`ns.tasks.get`](#tasksget) does. No job is created. This works from a new process too: the run is found through its `run.json`.
 - The same key with other arguments, or after the task changed (its source, image, libraries, or job options), raises `KeyConflict`. Its `diff` names what differs: `("arguments",)`, or the changed fields of the task's definition. Use a new key to start a new run.
 - A failed keyed run is returned as it is: `result()` raises the same `TaskFailed`. To run it again, use a new key.
-- A keyed run whose latest attempt was preempted is returned reattached. Its `result()` starts the next attempt within the `preemption_retries` budget, as for any reattached run.
+- A keyed run whose latest attempt was preempted, or could not be scheduled, is returned reattached. Its `result()` starts the next attempt within the `preemption_retries` or `capacity_retries` budget, as for any reattached run.
 
 The key is set on the task, not on `submit`, because `submit` passes every keyword to the function: a function may have its own parameter named `key`. Every `submit` of a keyed task uses that key, so a loop over different arguments with one keyed task raises `KeyConflict` on the second call: one key, one run.
 
@@ -211,7 +211,17 @@ A spot job can be preempted. With `preemption_retries=N`, a preempted run is cre
 train = ns.Task(train_fn, image=IMAGE, gpu="h100", pricing="spot", preemption_retries=2)
 ```
 
-Only a confirmed preemption starts another attempt. A function that raises, a script that fails, and a job that ends without a result are never retried. `restart_attempts` is not available on a task, because a container restart runs the function again on the same machine even after it raised; passing it raises `ValidationError`.
+Nebius can also fail to schedule a job at all: after trying to find a machine for a while, it ends the job in `ERROR` with `NotEnoughResources`. With `capacity_retries=N`, such a run gets another attempt, up to `N` times, after a 60 s pause. It works on spot and on-demand, has its own budget, and the attempt's `reason` is `"no-capacity"`. The function never ran in the refused attempt.
+
+```python
+train = ns.Task(
+    train_fn, image=IMAGE, gpu="h100",
+    preemption_retries=2,  # the machine was taken away
+    capacity_retries=4,    # no machine was found
+)
+```
+
+Only a confirmed preemption or lack of capacity starts another attempt. A function that raises, a script that fails, and a job that ends without a result are never retried. `restart_attempts` is not available on a task, because a container restart runs the function again on the same machine even after it raised; passing it raises `ValidationError`.
 
 **What survives between attempts: only files in `$NS_OUTPUT_DIR`**, the run's shared `files/` folder. Memory, local disk, and the earlier attempt's return value do not: a preempted attempt never returns. The next attempt runs the function from the start. To continue work, save checkpoints to `$NS_OUTPUT_DIR` and load them at the start. `NS_TASK_ATTEMPT` is set in the job: `1`, then `2` after one preemption.
 
@@ -274,7 +284,7 @@ value = run.result(timeout="30m")
 
 `run_id` is a run id, or the job id (`aijob-...`) of any of the run's attempts. **Store the run id**: it is the run's identity and works without a job read. A job id identifies one attempt; it is accepted because it is what progress output and the console show.
 
-`ns.tasks.get` never starts or resubmits a job. The run it returns follows the latest attempt. When `result()` finds that attempt was preempted and the run's `preemption_retries` budget is not used up, it starts the next attempt.
+`ns.tasks.get` never starts or resubmits a job. The run it returns follows the latest attempt. When `result()` finds that attempt was preempted and the run's `preemption_retries` budget is not used up, or could not be scheduled and its `capacity_retries` budget is not used up, it starts the next attempt.
 
 `bucket=` is the bucket the run is in when you chose one, with the same defaults as `Task(bucket=)`. A job id finds its bucket and project from the job. Only one process should wait on a run: two processes waiting on the same preempted run can both start a new attempt.
 

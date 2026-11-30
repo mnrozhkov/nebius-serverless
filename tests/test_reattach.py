@@ -22,7 +22,10 @@ from test_task import (
 
 import nebius_serverless as ns
 from nebius_serverless.core.transport import CreateResult
-from nebius_serverless.jobs.job import PREEMPTED_CODE
+from nebius_serverless.jobs.job import (
+    NOT_ENOUGH_RESOURCES_CODE,
+    PREEMPTED_CODE,
+)
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import runtime as runner_module
 from nebius_serverless.tasks import storage as storage_module
@@ -37,7 +40,9 @@ class Nebius(RunningTransport):
     A create whose number is in ``preempt`` does not run its job: the
     job ends ``ERROR`` with code ``Preempted``. One in ``late_preempt``
     runs, writes its result, and is preempted before it completes. One
-    in ``fail`` ends ``FAILED`` without running. One in ``idle`` does
+    in ``refuse`` is never scheduled: it ends ``ERROR`` with code
+    ``NotEnoughResources``. One in ``fail`` ends ``FAILED`` without
+    running. One in ``idle`` does
     not run, and stays in ``states``.
     """
 
@@ -45,6 +50,7 @@ class Nebius(RunningTransport):
         super().__init__(folder)
         self.preempt: set[int] = set()
         self.late_preempt: set[int] = set()
+        self.refuse: set[int] = set()
         self.fail: set[int] = set()
         self.idle: set[int] = set()
         self.base64_files = False
@@ -54,12 +60,16 @@ class Nebius(RunningTransport):
         self, body: Mapping[str, object], idempotency_key: str = ""
     ) -> CreateResult:
         number = len(self.bodies) + 1
-        self.run = number not in self.preempt | self.idle | self.fail
+        self.run = number not in self.preempt | self.idle | self.fail | (
+            self.refuse
+        )
         result = super().create(body, idempotency_key)
         new_id = f"aijob-{result.resource_id}"
         state = self.ended.pop(str(result.resource_id), None)
         if number in self.preempt | self.late_preempt:
             state = f"ERROR:{PREEMPTED_CODE}"
+        if number in self.refuse:
+            state = f"ERROR:{NOT_ENOUGH_RESOURCES_CODE}"
         if number in self.fail:
             state = "FAILED"
         if state is not None:
@@ -446,4 +456,83 @@ def test_without_a_budget_a_preemption_says_how_to_retry(
     with pytest.raises(ns.TaskFailed, match="preempted once") as caught:
         run.result()
     assert "preemption_retries=N" in caught.value.recovery
+    assert len(nebius.bodies) == 1
+
+
+ON_DEMAND = {"gpu": "h100", "pricing": "on-demand", "capacity_retries": 1}
+
+
+def test_an_unscheduled_run_gets_another_attempt(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.refuse = {1}
+    run = ns.Task(double, image=IMAGE, **ON_DEMAND).submit(8)
+    assert run.result() == 16
+    assert [(a["n"], a["reason"], a["state"]) for a in run.attempts] == [
+        (1, "first", "ERROR"),
+        (2, "no-capacity", "COMPLETED"),
+    ]
+    record = _record(backend, run.id)
+    assert record["attempts"][0]["code"] == NOT_ENOUGH_RESOURCES_CODE  # type: ignore[index]
+    assert record["capacity_retries"] == 1
+    assert record["preemption_retries"] == 0
+
+
+def test_get_after_a_refusal_resubmits_once(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.refuse = {1}
+    run_id = ns.Task(double, image=IMAGE, **ON_DEMAND).submit(3).id
+    again = ns.tasks.get(run_id)
+    assert len(nebius.bodies) == 1
+    assert again.result() == 6
+    assert len(nebius.bodies) == 2
+
+
+def test_a_reattached_run_keeps_its_preemption_budget_after_a_refusal(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.refuse = {1}
+    nebius.idle = {2}
+    nebius.states = ["RUNNING"]
+    task = ns.Task(double, image=IMAGE, **SPOT, capacity_retries=1)
+    run = task.submit(5)
+    with pytest.raises(ns.WaitTimeout):
+        run.result(timeout=120)
+    assert len(nebius.bodies) == 2
+    # The waiting process is gone; attempt 2 is then preempted.
+    nebius.ended["aijob-job-2"] = f"ERROR:{PREEMPTED_CODE}"
+    again = ns.tasks.get(run.id)
+    assert again.result() == 10
+    assert [a["reason"] for a in again.attempts] == [
+        "first",
+        "no-capacity",
+        "preempted",
+    ]
+
+
+def test_a_used_up_capacity_budget_says_so(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.refuse = {1, 2}
+    run = ns.Task(double, image=IMAGE, **ON_DEMAND).submit(1)
+    with pytest.raises(ns.TaskFailed) as caught:
+        run.result()
+    message = str(caught.value)
+    assert "could not be scheduled 2 times" in message
+    assert "NotEnoughResources" in message
+    assert "budget (1)" in message
+    assert len(nebius.bodies) == 2
+
+
+def test_without_a_capacity_budget_a_refusal_says_how_to_retry(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.refuse = {1}
+    run = ns.Task(double, image=IMAGE, gpu="h100").submit(1)
+    with pytest.raises(
+        ns.TaskFailed, match="could not be scheduled once"
+    ) as caught:
+        run.result()
+    assert "capacity_retries=N" in caught.value.recovery
     assert len(nebius.bodies) == 1

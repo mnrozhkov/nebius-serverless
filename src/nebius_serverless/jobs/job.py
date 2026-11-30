@@ -34,7 +34,7 @@ _LOG = "nebius_serverless.job"
 _OP = "Job"
 
 # Creates the job again under a new name and key, given the record the
-# preempted job ended with; returns (id, state).
+# preempted or unscheduled job ended with; returns (id, state).
 Resubmit = Callable[
     [str, str, Progress, dict[str, object] | None], tuple[str, str | None]
 ]
@@ -42,6 +42,11 @@ Resubmit = Callable[
 # state_details.code of a preempted job: the same code Nebius uses for
 # a preempted endpoint.
 PREEMPTED_CODE = "Preempted"
+# state_details.code of a job Nebius could not schedule: it retried
+# provisioning for a while, then gave up before the job started.
+NOT_ENOUGH_RESOURCES_CODE = "NotEnoughResources"
+# Seconds to wait before creating an unscheduled job again.
+CAPACITY_PAUSE = 60.0
 # Resubmits allowed by restart_attempts=-1.
 RESUBMIT_CAP = 10
 
@@ -104,6 +109,7 @@ class Job:
         pricing: str | None = None,
         restart_attempts: int = 0,
         preemption_retries: int | None = None,
+        capacity_retries: int | None = None,
         volumes: Sequence[str] | None = None,
         inject_files: Sequence[str] | None = None,
         env: Mapping[str, str] | None = None,
@@ -152,6 +158,9 @@ class Job:
         self._record: dict[str, object] | None = None
         self._resubmit: Resubmit | None = None
         self._budget = 0
+        self._capacity_budget = 0
+        self._preempted = 0
+        self._refused = 0
         self._base_name = ""
         self._attempts: list[str] = []
         self._lock = threading.Lock()
@@ -166,14 +175,18 @@ class Job:
         record: dict[str, object] | None = None,
         resubmit: Resubmit | None = None,
         budget: int = 0,
+        capacity_budget: int = 0,
         attempts: list[str] | None = None,
+        refusals: int = 0,
         base_name: str | None = None,
     ) -> "Job":
         """A handle to a job that exists. Its spec is not known.
 
         ``resubmit`` and ``budget`` let ``wait()`` create a preempted job
-        again; ``attempts`` are the earlier job ids, oldest first, and
-        count against the budget.
+        again, and ``capacity_budget`` an unscheduled one. ``attempts``
+        are the earlier job ids, oldest first. ``refusals`` of them were
+        created after a lack of capacity and count against
+        ``capacity_budget``; the others count against ``budget``.
         """
         job = cls.__new__(cls)
         job._spec = None
@@ -184,8 +197,11 @@ class Job:
         job._record = record
         job._resubmit = resubmit
         job._budget = budget if resubmit is not None else 0
+        job._capacity_budget = capacity_budget if resubmit is not None else 0
         job._base_name = base_name or name
         job._attempts = list(attempts or [job_id])
+        job._refused = refusals
+        job._preempted = max(0, len(job._attempts) - 1 - refusals)
         job._lock = threading.Lock()
         return job
 
@@ -230,15 +246,21 @@ class Job:
         """Every job id this handle created, oldest first.
 
         Empty before ``create()``. More than one when a preempted spot
-        job was created again while ``wait()`` was running. ``id`` is
-        the newest.
+        job, or one Nebius could not schedule, was created again while
+        ``wait()`` was running. ``id`` is the newest.
         """
         return list(self._attempts)
 
     @property
     def preemptions(self) -> int:
-        """How many times ``wait()`` created the job again."""
-        return max(0, len(self._attempts) - 1)
+        """How many times ``wait()`` created a preempted job again."""
+        return self._preempted
+
+    @property
+    def capacity_refusals(self) -> int:
+        """How many times ``wait()`` created the job again because
+        Nebius had no capacity to schedule it."""
+        return self._refused
 
     @property
     def record(self) -> dict[str, object] | None:
@@ -401,8 +423,11 @@ class Job:
         ``timeout=0`` is one fetch. A local timeout leaves the cloud
         job running. Failed and cancelled states are returned as data.
         A preempted spot job is created again, up to the spec's
-        ``preemption_retries``. Progress shows the observation and the
-        outcome. ``quiet=True`` suppresses it for this call only.
+        ``preemption_retries``, and a job Nebius could not schedule
+        (``NotEnoughResources``) up to its ``capacity_retries``, after a
+        pause of ``CAPACITY_PAUSE`` seconds. Progress shows the
+        observation and the outcome. ``quiet=True`` suppresses it for
+        this call only.
         """
         self._created("wait")
 
@@ -508,8 +533,9 @@ class Job:
     ) -> "Job":
         """Send the create. Runs once per object.
 
-        ``resubmit`` replaces how a preempted job is created again; by
-        default the same request is sent under a new name and key.
+        ``resubmit`` replaces how a preempted or unscheduled job is
+        created again; by default the same request is sent under a new
+        name and key.
         """
         spec = self.spec
         with self._lock:
@@ -545,13 +571,17 @@ class Job:
                 spec.restart_attempts,
                 spec.preemption_retries,
             )
+            capacity = spec.capacity_retries or 0
             self._id = job_id
             self._name = name
             self._base_name = name
             self._transport = chosen
             self._create_state = state
-            self._resubmit = (resubmit or submit) if budget else None
+            self._resubmit = (
+                (resubmit or submit) if budget or capacity else None
+            )
             self._budget = budget
+            self._capacity_budget = capacity
             self._attempts = [job_id]
         return self
 
@@ -641,29 +671,48 @@ class Job:
                 noun="job",
                 poll_seconds=POLL_SECONDS,
             )
-            if not self._resubmits(record):
+            reason = self._resubmit_reason(record)
+            if reason is None:
                 return record
-            self._submit_again(progress)
+            if reason == "no-capacity":
+                pause = CAPACITY_PAUSE
+                if seconds is not None:
+                    elapsed = poll.monotonic() - started
+                    pause = min(pause, max(0.0, seconds - elapsed))
+                poll.sleep(pause)
+            self._submit_again(progress, reason)
             if seconds is not None:
                 left = max(0.0, seconds - (poll.monotonic() - started))
 
-    def _resubmits(self, record: dict[str, object]) -> bool:
-        return (
-            self._resubmit is not None
-            and preempted(record)
-            and self.preemptions < self._budget
-        )
+    def _resubmit_reason(self, record: dict[str, object]) -> str | None:
+        """``"preempted"`` or ``"no-capacity"`` when ``wait()`` creates
+        the job again after this record, else ``None``."""
+        if self._resubmit is None:
+            return None
+        if preempted(record) and self._preempted < self._budget:
+            return "preempted"
+        if unscheduled(record) and self._refused < self._capacity_budget:
+            return "no-capacity"
+        return None
 
-    def _submit_again(self, progress: Progress) -> None:
+    def _submit_again(self, progress: Progress, reason: str) -> None:
         assert self._resubmit is not None
         attempt = len(self._attempts) + 1
+        if reason == "preempted":
+            message = (
+                f"preempted; resubmitting ({self._preempted + 1}/"
+                f"{self._budget})"
+            )
+        else:
+            message = (
+                "not enough resources to schedule it; resubmitting "
+                f"({self._refused + 1}/{self._capacity_budget})"
+            )
         report(
             Status(
                 kind="resubmitted",
                 job_id=self._known_id,
-                message=(
-                    f"preempted; resubmitting ({attempt - 1}/{self._budget})"
-                ),
+                message=message,
             ),
             progress,
         )
@@ -671,6 +720,11 @@ class Job:
         job_id, state = self._resubmit(
             name, str(uuid.uuid4()), progress, self._record
         )
+        # Counted once the job exists: a failed create uses no retry.
+        if reason == "preempted":
+            self._preempted += 1
+        else:
+            self._refused += 1
         self._attempts.append(job_id)
         self._id = job_id
         self._name = name
@@ -731,12 +785,24 @@ def _sdk_transport(
 
 def preempted(record: dict[str, object]) -> bool:
     """Whether a job record ended in ``ERROR`` because of preemption."""
+    return _error_code(record) == PREEMPTED_CODE.lower()
+
+
+def unscheduled(record: dict[str, object]) -> bool:
+    """Whether a job record ended in ``ERROR`` because Nebius had no
+    capacity to schedule it (``NotEnoughResources``)."""
+    return _error_code(record) == NOT_ENOUGH_RESOURCES_CODE.lower()
+
+
+def _error_code(record: dict[str, object]) -> str | None:
+    """The lowercased ``state_details.code`` of a job that ended in
+    ``ERROR``, else ``None``."""
     if state_of(record) != "ERROR":
-        return False
+        return None
     status = record.get("status")
     details = status.get("state_details") if isinstance(status, dict) else None
     code = details.get("code") if isinstance(details, dict) else None
-    return isinstance(code, str) and code.lower() == PREEMPTED_CODE.lower()
+    return code.lower() if isinstance(code, str) else None
 
 
 def resubmit_budget(

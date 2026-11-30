@@ -67,6 +67,7 @@ job = ns.Job(spec).create()
 - **Spot by default on a GPU.** Jobs, endpoints and tasks on a GPU machine run on spot unless `pricing="on-demand"` is set. CPU machines run on-demand. See [On-demand or spot](guides/machines.md#on-demand-or-spot).
 - **Server dry run.** `dry_run(server=True)` asks Nebius to validate the request, and creates nothing.
 - **Spot preemption.** `preemption_retries=N` on a spot `JobSpec` creates a preempted job again while `wait()` runs. See [Spot preemption](reference/jobs.md#spot-preemption).
+- **No-capacity retries.** `capacity_retries=N` creates a job Nebius could not schedule (`NotEnoughResources`) again while `wait()` runs, on spot or on-demand. See [No capacity](reference/jobs.md#no-capacity).
 - **Buckets by name.** `s3://<bucket name>:/path` volumes now work: the name is looked up and the bucket is mounted by its id. A missing bucket fails before create. See [Storage and files](guides/storage.md).
 - **Sync calls in notebooks.** `create()`, `wait()` and the other sync calls work in a Jupyter cell: inside a running event loop they run on a worker thread.
 
@@ -79,7 +80,7 @@ job = ns.Job(spec).create()
 - **`ns.Task`** runs a Python function or a bash script as a job and returns its result. `submit()` returns a run at once, and a run can be passed to another task. See [Tasks](reference/tasks.md).
 - **The task bucket** is the project's `ns-workspace-<project id>`, created on the first run, or a bucket you choose with `bucket=`, `ns.configure(bucket=...)` or `NS_BUCKET`.
 - **Reattach.** A run has a stable run id. `ns.tasks.get(run_id)` reconnects after a kernel restart or a crash, from the run id or any attempt's job id.
-- **Preemption retries.** `preemption_retries=N` on a spot task creates a preempted job again, as another attempt of the same run. Only a confirmed preemption is retried, never a function that raised. Files in `$NS_OUTPUT_DIR` survive between attempts, and `NS_TASK_ATTEMPT` tells the job which attempt it is.
+- **Preemption retries.** `preemption_retries=N` on a spot task creates a preempted job again, as another attempt of the same run. Only a confirmed preemption is retried, never a function that raised. Files in `$NS_OUTPUT_DIR` survive between attempts, and `NS_TASK_ATTEMPT` tells the job which attempt it is. `capacity_retries=N` does the same for a run Nebius could not schedule.
 - **Notebook functions.** A function defined in a notebook cell is sent as its source. The job warns when its Python version differs from yours.
 - **Task dry run.** `task.dry_run(*args, server=False, **kwargs)` shows the job a call would start, and creates nothing.
 - **Caller keys.** `task.clone(key="...").submit(...)` makes a repeated call return the existing run and start no job, also from a new process. Other arguments, or a changed task, raise `KeyConflict`. See [Caller keys](reference/tasks.md#caller-keys).

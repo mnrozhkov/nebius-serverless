@@ -277,6 +277,7 @@
         "self:POSITIONAL_OR_KEYWORD",
         "quiet:KEYWORD_ONLY=False"
       ],
+      "capacity_refusals": "property",
       "create": [
         "self:POSITIONAL_OR_KEYWORD",
         "region:KEYWORD_ONLY=None",
@@ -345,6 +346,7 @@
       "pricing=None",
       "restart_attempts=0",
       "preemption_retries=None",
+      "capacity_retries=None",
       "volumes=()",
       "inject_files=()",
       "env={}",
@@ -373,6 +375,7 @@
         "pricing:KEYWORD_ONLY=None",
         "restart_attempts:KEYWORD_ONLY=0",
         "preemption_retries:KEYWORD_ONLY=None",
+        "capacity_retries:KEYWORD_ONLY=None",
         "volumes:KEYWORD_ONLY=None",
         "inject_files:KEYWORD_ONLY=None",
         "env:KEYWORD_ONLY=None",

@@ -507,6 +507,7 @@ class Task:
             region=region,
         )
         run["preemption_retries"] = attempts.budget
+        run["capacity_retries"] = attempts.capacity_budget
         # The record exists before the first job does.
         record.write(backend, bucket, run)
         job = attempts.first(job_name, progress)

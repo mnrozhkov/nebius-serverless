@@ -82,6 +82,7 @@ Building a `Job` contacts nothing. `create()` sends the job once and sets `id`. 
 | Parameter | Required | Meaning |
 | --- | --- | --- |
 | `preemption_retries` | no | How many times `wait()` creates a preempted spot job again. Above `0` on on-demand raises `ValidationError`. `None` (default) takes the number from `restart_attempts`. See [Spot preemption](#spot-preemption). |
+| `capacity_retries` | no | How many times `wait()` creates the job again after Nebius could not schedule it (`NotEnoughResources`). Spot and on-demand. `None` (default) never does. See [No capacity](#no-capacity). |
 | `restart_attempts` | no | Restarts of the container on the same machine after the command fails. `0` (default) runs it once, `-1` has no limit. On spot, it is also the number of preemption retries, unless `preemption_retries` is set. [Details](#restart_attempts) |
 
 **Where**
@@ -231,6 +232,7 @@ Two budgets are involved:
 | Field | What it retries | Where |
 | --- | --- | --- |
 | `preemption_retries` | A preempted spot job, created again as a new job. | This client, while `wait()` runs. |
+| `capacity_retries` | A job Nebius could not schedule, created again as a new job. See [No capacity](#no-capacity). | This client, while `wait()` runs. |
 | `restart_attempts` | The container, after the command exits non-zero. | Nebius, on the same VM. |
 
 With `preemption_retries` set, it is the resubmit budget, and `restart_attempts` only restarts failed commands. Without it, `restart_attempts` sets both, at most 10 resubmits for `-1`. That older rule also reruns a command that failed for its own reasons, so on spot set `preemption_retries` and leave `restart_attempts` at `0` unless you want failed commands restarted.
@@ -249,6 +251,23 @@ job = ns.Job(
 Tasks use `preemption_retries` only: see [Preemption and checkpoints](tasks.md#preemption-and-checkpoints).
 
 **This happens only while a process is running `wait()`.** If the notebook or script stops, nothing is resubmitted. Each attempt starts from scratch with the full `timeout`, so save checkpoints to a mounted volume and resume from them ([Storage and files](../guides/storage.md)).
+
+#### No capacity
+
+When Nebius has no machine for the job, it retries provisioning for a while (about 30 minutes), then ends the job in `ERROR` with `state_details.code` `"NotEnoughResources"` ("Requested resources are currently unavailable"). The job never started. With `capacity_retries=N`, `wait()` waits `CAPACITY_PAUSE` (60 s), then creates the job again, up to `N` times, the same way as after a preemption: a new id, the name plus `-r2`, `-r3`, …, and progress says `not enough resources to schedule it; resubmitting (1/3)`. It works on spot and on-demand, and has its own budget: preemptions do not use it up, nor it theirs. `job.capacity_refusals` counts these resubmits, and `job.preemptions` the others.
+
+```python
+job = ns.Job(
+    command=["python", "train.py"],
+    image=IMAGE,
+    gpu="l40s",
+    preemption_retries=2,  # after a preemption
+    capacity_retries=6,    # after Nebius found no machine, about 3 hours in all
+    timeout="24h",
+)
+```
+
+As with preemption, this happens only while `wait()` runs. Other `ERROR` codes, such as a startup failure, are not retried.
 
 ### `Job.cancel`
 
