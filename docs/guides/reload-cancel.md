@@ -69,5 +69,3 @@ except ns.SubmissionUncertain as exc:
 ```
 
 A key you pass on an endpoint with token auth needs `token=` or `token_secret=`, because a token generated in another process would differ. How long Nebius remembers a key is not documented. Details are under [`Job.create`](../reference/jobs.md#jobcreate).
-
-For tasks, a caller key does the same across processes: `task.clone(key="l24-keyframe").submit(...)` returns the existing run instead of starting a second job. See [Caller keys](../reference/tasks.md#caller-keys).

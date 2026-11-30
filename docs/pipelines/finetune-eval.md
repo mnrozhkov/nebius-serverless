@@ -5,8 +5,8 @@
 
 ```mermaid
 flowchart LR
-    prepare["prepare<br>CPU"] -- "train.jsonl in /ns" --> finetune["finetune<br>spot H100"]
-    finetune -- "adapter in /ns" --> evaluate["evaluate<br>spot H100"]
+    prepare["prepare<br>CPU"] -- "train.jsonl in /ns" --> finetune["finetune<br>H100"]
+    finetune -- "adapter in /ns" --> evaluate["evaluate<br>H100"]
     prepare -- "heldout.jsonl in /ns" --> evaluate
     evaluate --> report["report<br>CPU"]
 ```

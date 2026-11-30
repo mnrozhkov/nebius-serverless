@@ -268,7 +268,6 @@
         "spec:POSITIONAL_ONLY=None",
         "fields:VAR_KEYWORD"
       ],
-      "attempts": "property",
       "cancel": [
         "self:POSITIONAL_OR_KEYWORD",
         "quiet:KEYWORD_ONLY=False"
@@ -313,7 +312,6 @@
       ],
       "id": "property",
       "name": "property",
-      "preemptions": "property",
       "record": "property",
       "spec": "property",
       "status": "property",
@@ -344,7 +342,6 @@
       "timeout",
       "pricing=None",
       "restart_attempts=0",
-      "preemption_retries=None",
       "volumes=()",
       "inject_files=()",
       "env={}",
@@ -372,7 +369,6 @@
         "preset:KEYWORD_ONLY=None",
         "pricing:KEYWORD_ONLY=None",
         "restart_attempts:KEYWORD_ONLY=0",
-        "preemption_retries:KEYWORD_ONLY=None",
         "volumes:KEYWORD_ONLY=None",
         "inject_files:KEYWORD_ONLY=None",
         "env:KEYWORD_ONLY=None",
@@ -443,19 +439,7 @@
         "image:KEYWORD_ONLY",
         "local_libs:KEYWORD_ONLY=()",
         "name:KEYWORD_ONLY=None",
-        "bucket:KEYWORD_ONLY=None",
-        "key:KEYWORD_ONLY=None",
         "job_options:VAR_KEYWORD"
-      ],
-      "clone": [
-        "self:POSITIONAL_OR_KEYWORD",
-        "changes:VAR_KEYWORD"
-      ],
-      "dry_run": [
-        "self:POSITIONAL_OR_KEYWORD",
-        "args:VAR_POSITIONAL",
-        "server:KEYWORD_ONLY=False",
-        "kwargs:VAR_KEYWORD"
       ],
       "submit": [
         "self:POSITIONAL_OR_KEYWORD",
@@ -512,9 +496,7 @@
       "credentials_file:KEYWORD_ONLY=None",
       "profile:KEYWORD_ONLY=None",
       "project:KEYWORD_ONLY=None",
-      "region:KEYWORD_ONLY=None",
-      "bucket:KEYWORD_ONLY=None",
-      "prefix:KEYWORD_ONLY=None"
+      "region:KEYWORD_ONLY=None"
     ]
   },
   "configure_logging": {
@@ -562,17 +544,6 @@
         "project:KEYWORD_ONLY=None",
         "transport:KEYWORD_ONLY=None",
         "quiet:KEYWORD_ONLY=False"
-      ]
-    }
-  },
-  "tasks": {
-    "kind": "lookup",
-    "members": {
-      "get": [
-        "run_id:POSITIONAL_OR_KEYWORD",
-        "bucket:KEYWORD_ONLY=None",
-        "profile:KEYWORD_ONLY=None",
-        "project:KEYWORD_ONLY=None"
       ]
     }
   },

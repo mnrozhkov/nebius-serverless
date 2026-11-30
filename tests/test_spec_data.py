@@ -10,7 +10,6 @@ from nebius_serverless.core.sdk_transport import (
     build_create_request,
     build_endpoint_request,
 )
-from nebius_serverless.jobs.job import PREEMPTED_CODE
 
 WHERE = {"region": "eu-north1", "project": "project-test-0001"}
 SECRET = "env-value-not-shown"
@@ -186,7 +185,7 @@ def test_the_sdk_request_carries_dry_run() -> None:
 def test_create_returns_self_and_runs_once() -> None:
     fake = FakeTransport()
     job = ns.Job(_spec())
-    assert job.id is None and job.attempts == []
+    assert job.id is None
     assert job.create(transport=fake, quiet=True, **WHERE) is job
     assert job.id == "job-1"
     assert job.name is not None and job.name.startswith("job-")
@@ -228,18 +227,19 @@ def test_a_loaded_job_has_no_spec() -> None:
     assert fake.bodies == []
 
 
-def test_preemption_retries_needs_spot() -> None:
-    with pytest.raises(ns.ValidationError, match="needs spot pricing"):
-        _spec(pricing="on-demand", preemption_retries=2)
-    with pytest.raises(ns.ValidationError, match="needs spot pricing"):
-        _spec(gpu=None, preemption_retries=2)  # CPU: on-demand
-    assert _spec(preemption_retries=2).preemption_retries == 2  # GPU: spot
-    assert _spec(preemption_retries=0).preemption_retries == 0
-    with pytest.raises(ns.ValidationError, match="0 or more"):
-        _spec(pricing="spot", preemption_retries=-1)
+def test_preemption_retries_is_not_a_job_field(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="preemption_retries"):
+        _spec(preemption_retries=1)
+    with pytest.raises(TypeError, match="preemption_retries"):
+        ns.Job(command=["x"], image="a:b", timeout="1h", preemption_retries=1)
+    path = tmp_path / "job.yaml"
+    document = _spec(name="train").to_yaml(redact=False)
+    path.write_text(document + "preemption_retries: 1\n", encoding="utf-8")
+    with pytest.raises(ns.ValidationError, match="preemption_retries"):
+        ns.JobSpec.from_yaml(path)
 
 
-def test_preemption_retries_sets_the_resubmit_budget(
+def test_a_preempted_spot_job_ends_in_error_and_is_not_created_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = FakeClock()
@@ -247,21 +247,22 @@ def test_preemption_retries_sets_the_resubmit_budget(
         "nebius_serverless.core.poll.monotonic", clock.monotonic
     )
     monkeypatch.setattr("nebius_serverless.core.poll.sleep", clock.sleep)
-    preempted = f"ERROR:{PREEMPTED_CODE}"
     fake = FakeTransport()
-    fake.states = [preempted, preempted, "COMPLETED"]
-    spec = _spec(pricing="spot", preemption_retries=1, restart_attempts=0)
+    fake.states = ["ERROR:Preempted", "COMPLETED"]
+    spec = _spec(pricing="spot", restart_attempts=2)
     job = ns.Job(spec).create(transport=fake, quiet=True, **WHERE)
     record = job.wait(quiet=True)
     assert record["status"] == {
         "state": "ERROR",
-        "state_details": {"code": PREEMPTED_CODE},
+        "state_details": {"code": "Preempted"},
     }
-    assert job.attempts == ["job-1", "job-2"]
+    assert len(fake.bodies) == 1
+    assert job.id == "job-1"
+    assert not hasattr(job, "attempts") and not hasattr(job, "preemptions")
 
 
 def test_yaml_round_trip(tmp_path: Path) -> None:
-    spec = _spec(pricing="spot", preemption_retries=2, name="train")
+    spec = _spec(pricing="spot", restart_attempts=2, name="train")
     path = tmp_path / "job.yaml"
     path.write_text(spec.to_yaml(redact=False), encoding="utf-8")
     assert ns.JobSpec.from_yaml(path) == spec

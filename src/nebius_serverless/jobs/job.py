@@ -4,12 +4,10 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, overload
 
-from ..core import poll
-from ..core.poll import Timeout, state_of, wait_seconds, wait_until
-from ..core.recipe import resolved_pricing
+from ..core.poll import Timeout, state_of, wait_until
 from ..core.transport import (
     Transport,
     call_dry_run,
@@ -32,18 +30,6 @@ from .spec import Duration, JobSpec
 
 _LOG = "nebius_serverless.job"
 _OP = "Job"
-
-# Creates the job again under a new name and key, given the record the
-# preempted job ended with; returns (id, state).
-Resubmit = Callable[
-    [str, str, Progress, dict[str, object] | None], tuple[str, str | None]
-]
-
-# state_details.code of a preempted job: the same code Nebius uses for
-# a preempted endpoint.
-PREEMPTED_CODE = "Preempted"
-# Resubmits allowed by restart_attempts=-1.
-RESUBMIT_CAP = 10
 
 TERMINAL_STATES = frozenset(
     {"COMPLETED", "FAILED", "CANCELLED", "ERROR", "DELETING"}
@@ -103,7 +89,6 @@ class Job:
         preset: str | None = None,
         pricing: str | None = None,
         restart_attempts: int = 0,
-        preemption_retries: int | None = None,
         volumes: Sequence[str] | None = None,
         inject_files: Sequence[str] | None = None,
         env: Mapping[str, str] | None = None,
@@ -150,10 +135,6 @@ class Job:
         self._transport: Transport | None = None
         self._create_state: str | None = None
         self._record: dict[str, object] | None = None
-        self._resubmit: Resubmit | None = None
-        self._budget = 0
-        self._base_name = ""
-        self._attempts: list[str] = []
         self._lock = threading.Lock()
 
     @classmethod
@@ -164,17 +145,8 @@ class Job:
         name: str,
         transport: Transport,
         record: dict[str, object] | None = None,
-        resubmit: Resubmit | None = None,
-        budget: int = 0,
-        attempts: list[str] | None = None,
-        base_name: str | None = None,
     ) -> "Job":
-        """A handle to a job that exists. Its spec is not known.
-
-        ``resubmit`` and ``budget`` let ``wait()`` create a preempted job
-        again; ``attempts`` are the earlier job ids, oldest first, and
-        count against the budget.
-        """
+        """A handle to a job that exists. Its spec is not known."""
         job = cls.__new__(cls)
         job._spec = None
         job._id = job_id
@@ -182,10 +154,6 @@ class Job:
         job._transport = transport
         job._create_state = None
         job._record = record
-        job._resubmit = resubmit
-        job._budget = budget if resubmit is not None else 0
-        job._base_name = base_name or name
-        job._attempts = list(attempts or [job_id])
         job._lock = threading.Lock()
         return job
 
@@ -216,7 +184,7 @@ class Job:
     def id(self) -> str | None:
         """Nebius job id, or ``None`` before ``create()``.
 
-        After a preemption resubmit, the id of the newest attempt.
+        It never changes after ``create()``.
         """
         return self._id
 
@@ -224,21 +192,6 @@ class Job:
     def name(self) -> str | None:
         """Display name. Set by ``create()`` when the spec has none."""
         return self._name
-
-    @property
-    def attempts(self) -> list[str]:
-        """Every job id this handle created, oldest first.
-
-        Empty before ``create()``. More than one when a preempted spot
-        job was created again while ``wait()`` was running. ``id`` is
-        the newest.
-        """
-        return list(self._attempts)
-
-    @property
-    def preemptions(self) -> int:
-        """How many times ``wait()`` created the job again."""
-        return max(0, len(self._attempts) - 1)
 
     @property
     def record(self) -> dict[str, object] | None:
@@ -400,9 +353,10 @@ class Job:
 
         ``timeout=0`` is one fetch. A local timeout leaves the cloud
         job running. Failed and cancelled states are returned as data.
-        A preempted spot job is created again, up to the spec's
-        ``preemption_retries``. Progress shows the observation and the
-        outcome. ``quiet=True`` suppresses it for this call only.
+        A preempted spot job ends in ``ERROR`` with ``state_details.code``
+        ``Preempted``; nothing creates it again. Progress shows the
+        observation and the outcome. ``quiet=True`` suppresses it for
+        this call only.
         """
         self._created("wait")
 
@@ -504,13 +458,8 @@ class Job:
         transport: Transport | None,
         progress: Progress,
         idempotency_key: str | None,
-        resubmit: Resubmit | None = None,
     ) -> "Job":
-        """Send the create. Runs once per object.
-
-        ``resubmit`` replaces how a preempted job is created again; by
-        default the same request is sent under a new name and key.
-        """
+        """Send the create. Runs once per object."""
         spec = self.spec
         with self._lock:
             if self._id is not None:
@@ -527,32 +476,12 @@ class Job:
             chosen = transport or _sdk_transport(
                 spec.profile, where.project
             )
-
-            def submit(
-                attempt_name: str,
-                attempt_key: str,
-                handle: Progress,
-                _ended: dict[str, object] | None = None,
-            ) -> tuple[str, str | None]:
-                body = request.spec_body(spec, where, attempt_name)
-                return _send(chosen, body, attempt_name, attempt_key, handle)
-
-            job_id, state = submit(name, key, progress)
-            budget = resubmit_budget(
-                resolved_pricing(
-                    spec.pricing, spec.gpu, spec.cpu, spec.platform
-                ),
-                spec.restart_attempts,
-                spec.preemption_retries,
-            )
+            body = request.spec_body(spec, where, name)
+            job_id, state = _send(chosen, body, name, key, progress)
             self._id = job_id
             self._name = name
-            self._base_name = name
             self._transport = chosen
             self._create_state = state
-            self._resubmit = (resubmit or submit) if budget else None
-            self._budget = budget
-            self._attempts = [job_id]
         return self
 
     def _get(self) -> dict[str, object]:
@@ -625,57 +554,16 @@ class Job:
         timeout: Timeout,
         progress: Progress,
     ) -> dict[str, object]:
-        job_id, _transport = self._created("wait")
-        seconds = wait_seconds(timeout, job_id)
-        # One deadline across resubmits; the first wait is unchanged.
-        tracked = seconds is not None and self._resubmit is not None
-        started = poll.monotonic() if tracked else 0.0
-        left: Timeout = timeout
-        while True:
-            record = wait_until(
-                self._get,
-                lambda record: state_of(record) in TERMINAL_STATES,
-                timeout=left,
-                progress=progress,
-                resource_id=self._known_id,
-                noun="job",
-                poll_seconds=POLL_SECONDS,
-            )
-            if not self._resubmits(record):
-                return record
-            self._submit_again(progress)
-            if seconds is not None:
-                left = max(0.0, seconds - (poll.monotonic() - started))
-
-    def _resubmits(self, record: dict[str, object]) -> bool:
-        return (
-            self._resubmit is not None
-            and preempted(record)
-            and self.preemptions < self._budget
+        self._created("wait")
+        return wait_until(
+            self._get,
+            lambda record: state_of(record) in TERMINAL_STATES,
+            timeout=timeout,
+            progress=progress,
+            resource_id=self._known_id,
+            noun="job",
+            poll_seconds=POLL_SECONDS,
         )
-
-    def _submit_again(self, progress: Progress) -> None:
-        assert self._resubmit is not None
-        attempt = len(self._attempts) + 1
-        report(
-            Status(
-                kind="resubmitted",
-                job_id=self._known_id,
-                message=(
-                    f"preempted; resubmitting ({attempt - 1}/{self._budget})"
-                ),
-            ),
-            progress,
-        )
-        name = f"{self._base_name}-r{attempt}"
-        job_id, state = self._resubmit(
-            name, str(uuid.uuid4()), progress, self._record
-        )
-        self._attempts.append(job_id)
-        self._id = job_id
-        self._name = name
-        self._record = None
-        self._create_state = state
 
 
 def _send(
@@ -727,33 +615,3 @@ def _sdk_transport(
     from ..core.sdk_transport import SdkTransport
 
     return SdkTransport(profile=profile, project=project)
-
-
-def preempted(record: dict[str, object]) -> bool:
-    """Whether a job record ended in ``ERROR`` because of preemption."""
-    if state_of(record) != "ERROR":
-        return False
-    status = record.get("status")
-    details = status.get("state_details") if isinstance(status, dict) else None
-    code = details.get("code") if isinstance(details, dict) else None
-    return isinstance(code, str) and code.lower() == PREEMPTED_CODE.lower()
-
-
-def resubmit_budget(
-    pricing: str,
-    restart_attempts: int,
-    preemption_retries: int | None = None,
-) -> int:
-    """How many preemption resubmits ``wait()`` may make.
-
-    Only spot jobs are resubmitted. ``preemption_retries`` sets the
-    number when given. Without it, the number comes from
-    ``restart_attempts``, with ``-1`` meaning ``RESUBMIT_CAP``.
-    """
-    if pricing != "spot":
-        return 0
-    if preemption_retries is not None:
-        return preemption_retries
-    if restart_attempts == 0:
-        return 0
-    return RESUBMIT_CAP if restart_attempts < 0 else restart_attempts

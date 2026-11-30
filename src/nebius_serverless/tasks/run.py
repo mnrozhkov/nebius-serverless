@@ -4,17 +4,13 @@ import json
 import os
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from ..core.poll import Timeout
-from ..errors import Error, TaskFailed, WaitTimeout
-from ..jobs.job import Job, preempted
+from ..errors import Error, TaskFailed
+from ..jobs.job import Job
 from ..ui.output import Progress, call_progress
 from . import runtime
 from .storage import Bucket, SdkTaskBackend
-
-if TYPE_CHECKING:
-    from .attempts import Attempts
 
 _LOG = "nebius_serverless.task"
 
@@ -35,12 +31,10 @@ class TaskRun:
     """One run of a task: its job, its inputs, and where its files are.
 
     ``result()`` waits for the job and returns the task's result.
-    ``id`` is the run id: the run's folder in the bucket, such as
-    ``tasks/train/20261127-152011``. Store it to reconnect later with
-    ``ns.tasks.get(id)``. ``name`` is the UTC time the task was called,
-    such as ``20261124-153922``. ``output_path`` is the run's file
-    folder as jobs see it, and ``output_uri`` is the same folder as an
-    ``s3://`` address.
+    ``name`` is the UTC time the task was called, such as
+    ``20261124-153922``. ``output_path`` is the run's file folder as jobs
+    see it, and ``output_uri`` is the same folder as an ``s3://``
+    address.
 
     A run whose task was given other runs as arguments has no job until
     those runs have finished. ``job``, ``name``, ``inputs``,
@@ -59,7 +53,6 @@ class TaskRun:
         "_project",
         "_output_path",
         "_output_uri",
-        "_attempts",
     )
     _name: str
     _job: Job
@@ -71,7 +64,6 @@ class TaskRun:
     _project: str
     _output_path: str
     _output_uri: str
-    _attempts: "Attempts | None"
 
     def __init__(
         self,
@@ -85,28 +77,22 @@ class TaskRun:
         scripted: bool,
         backend: SdkTaskBackend,
         project: str,
-        bucket_choice: str | None = None,
-        attempts: "Attempts | None" = None,
     ) -> None:
-        self._begin(task, bucket_choice)
+        self._begin(task)
         self._name = name
         self._job = job
         self._inputs = inputs
-        folder = bucket.key(key)
-        self._output_path = f"{runtime.MOUNT}/{folder}/files"
-        self._output_uri = f"s3://{bucket.name}/{folder}/files/"
+        self._output_path = f"{runtime.MOUNT}/{key}/files"
+        self._output_uri = f"s3://{bucket.name}/{key}/files/"
         self._bucket = bucket
         self._key = key
         self._scripted = scripted
         self._backend = backend
         self._project = project
-        self._attempts = attempts
         self._ready.set()
 
-    def _begin(self, task: str, bucket_choice: str | None) -> None:
+    def _begin(self, task: str) -> None:
         self.task = task
-        # The bucket the user chose for the task, or None for the default.
-        self._bucket_choice = bucket_choice
         # Set once the job exists, or once it is known that it never will.
         self._ready = threading.Event()
         self._error: BaseException | None = None
@@ -114,12 +100,10 @@ class TaskRun:
         self._outcome: tuple[bool, Any] | None = None
 
     @classmethod
-    def _waiting(
-        cls, task: str, bucket_choice: str | None = None
-    ) -> "TaskRun":
+    def _waiting(cls, task: str) -> "TaskRun":
         """A run that has no job yet, because its inputs are not done."""
         run = cls.__new__(cls)
-        run._begin(task, bucket_choice)
+        run._begin(task)
         return run
 
     def _started(self, real: "TaskRun") -> None:
@@ -174,51 +158,6 @@ class TaskRun:
             pass
 
     @property
-    def id(self) -> str:
-        """The run id: the run's folder in the bucket, relative to the
-        library's root. The same across preemptions. Pass it to
-        ``ns.tasks.get`` to reconnect."""
-        return self._settled()._key
-
-    @property
-    def uri(self) -> str:
-        """The run's folder as an ``s3://`` address, for other tools."""
-        settled = self._settled()
-        folder = settled._bucket.key(settled._key)
-        return f"s3://{settled._bucket.name}/{folder}/"
-
-    @property
-    def attempts(self) -> list[dict[str, Any]]:
-        """The run's attempts, oldest first: one Nebius job each.
-
-        Each is a dict with ``n`` (from 1), ``job_id``, ``state``,
-        ``started_at``, ``finished_at`` and ``reason`` (``"first"`` or
-        ``"preempted"``). Every attempt is billed. A state is ``None``
-        until it is known.
-        """
-        settled = self._settled()
-        if settled._attempts is None:
-            return []
-        items = settled._attempts.run["attempts"]
-        shown = []
-        for index, item in enumerate(items):
-            entry = {
-                field: item.get(field)
-                for field in (
-                    "n",
-                    "job_id",
-                    "state",
-                    "started_at",
-                    "finished_at",
-                    "reason",
-                )
-            }
-            if index == len(items) - 1 and entry["state"] is None:
-                entry["state"] = settled._job.status
-            shown.append(entry)
-        return shown
-
-    @property
     def project(self) -> str:
         """The project the run's job is in."""
         return self._settled()._project
@@ -264,7 +203,7 @@ class TaskRun:
             return f"TaskRun({self.task!r}, not started)"
         return f"TaskRun({self.task!r}, {self._name!r}, job={self._job.id!r})"
 
-    def result(self, timeout: Timeout = None) -> Any:
+    def result(self) -> Any:
         """Wait for the job, then return the task's result.
 
         Returns the function's return value, or the script's ``outputs``
@@ -273,17 +212,13 @@ class TaskRun:
         a result, or the run was not started because one of its inputs
         failed. Later calls return or raise the same outcome without
         waiting again.
-
-        ``timeout`` is a local deadline, such as ``"30m"`` or seconds.
-        When it passes, ``WaitTimeout`` is raised with the latest job id
-        and the job keeps running; call ``result()`` again later.
         """
         self._settled()
         with self._lock:
             if self._outcome is None:
 
                 def work(progress: Progress) -> tuple[bool, Any]:
-                    return self._collect(progress, timeout)
+                    return self._collect(progress)
 
                 self._outcome = call_progress(
                     quiet=False, logger_name=_LOG, work=work
@@ -293,75 +228,29 @@ class TaskRun:
             return value
         raise value
 
-    def _collect(
-        self, progress: Progress, timeout: Timeout = None
-    ) -> tuple[bool, Any]:
-        try:
-            record = self.job._wait(timeout, progress)
-        except WaitTimeout as exc:
-            raise WaitTimeout(
-                f"Stopped waiting for task {self.task} run {self._key} "
-                f"(job {self.job.id}). The job may still be running.",
-                operation="result",
-                resource_id=self.job.id,
-                recovery=(
-                    "Call result() again to keep waiting, or later "
-                    f"reconnect with ns.tasks.get({self._key!r})."
-                ),
-            ) from exc
-        if self._attempts is not None:
-            self._attempts.ended(record)
+    def _collect(self, progress: Progress) -> tuple[bool, Any]:
+        record = self.job._wait(None, progress)
         state = _state(record)
-        if preempted(record):
-            return False, self._out_of_retries(state)
         item = "outputs.bin" if self._scripted else "result.json"
         data = self._read(item, tries=RESULT_TRIES if _done(state) else 1)
         if data is None:
+            reason = _reason(record)
+            ended = f"{state} ({reason})" if reason else state
             return False, self._failed(
-                f"ended {state} without a result", state
+                f"ended {ended} without a result", state
             )
         if self._scripted:
             return self._script_outcome(data, state)
         return self._function_outcome(data, state)
 
     def _read(self, item: str, *, tries: int) -> bytes | None:
-        """The latest attempt's result. A result an earlier attempt left
-        behind does not count: that attempt never finished."""
-        latest = 1 if self._attempts is None else self._attempts.latest
         for attempt in range(tries):
             data = self._backend.get(self._bucket, f"{self._key}/{item}")
-            if data is not None and _attempt_of(data) == latest:
+            if data is not None:
                 return data
             if attempt + 1 < tries:
                 time.sleep(RESULT_PAUSE)
         return None
-
-    def _out_of_retries(self, state: str) -> TaskFailed:
-        """The last attempt was preempted, and no retry is left."""
-        count = 1 if self._attempts is None else self._attempts.latest
-        budget = 0 if self._attempts is None else self._attempts.budget
-        times = "once" if count == 1 else f"{count} times"
-        if budget:
-            recovery = (
-                "Start the task again, or allow more with "
-                "preemption_retries=. Files the attempts wrote are kept "
-                f"in {self._output_uri}."
-            )
-        else:
-            recovery = (
-                "Set preemption_retries=N on the task to create a "
-                "preempted spot job again, or use on-demand pricing."
-            )
-        return TaskFailed(
-            f"Task {self.task} run {self._key} was preempted {times}, and "
-            f"its preemption_retries budget ({budget}) is used up "
-            f"(job {self.job.id}).",
-            operation="task",
-            project=self._project,
-            resource_id=self.job.id,
-            state=state,
-            recovery=recovery,
-        )
 
     def _function_outcome(self, data: bytes, state: str) -> tuple[bool, Any]:
         try:
@@ -387,8 +276,6 @@ class TaskRun:
 
     def _script_outcome(self, data: bytes, state: str) -> tuple[bool, Any]:
         parts = data.split(b"\0")
-        if parts[0].startswith(b"attempt="):
-            parts = parts[1:]
         try:
             code = int(parts[0])
         except ValueError:
@@ -416,26 +303,18 @@ class TaskRun:
         )
 
 
-def _attempt_of(data: bytes) -> int | None:
-    """Which attempt wrote a result: from ``result.json`` or the first
-    field of ``outputs.bin``. A result without one is attempt 1."""
-    if data.startswith(b"attempt="):
-        head = data.split(b"\0", 1)[0].removeprefix(b"attempt=")
-        return int(head) if head.isdigit() else None
-    if data.startswith(b"{"):
-        try:
-            body = json.loads(data)
-        except ValueError:
-            return 1
-        value = body.get("attempt", 1) if isinstance(body, dict) else 1
-        return value if isinstance(value, int) else None
-    return 1
-
-
 def _state(record: dict[str, object]) -> str:
     status = record.get("status")
     state = status.get("state") if isinstance(status, dict) else None
     return state if isinstance(state, str) else "UNKNOWN"
+
+
+def _reason(record: dict[str, object]) -> str | None:
+    """Why the job ended, such as ``Preempted``, when Nebius says."""
+    status = record.get("status")
+    details = status.get("state_details") if isinstance(status, dict) else None
+    code = details.get("code") if isinstance(details, dict) else None
+    return code if isinstance(code, str) and code else None
 
 
 def _done(state: str) -> bool:

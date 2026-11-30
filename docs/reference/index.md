@@ -15,7 +15,7 @@ import nebius_serverless as ns
 | --- | --- |
 | [Jobs](jobs.md) | [`Job`](jobs.md#job) · [`Job.dry_run`](jobs.md#jobdry_run) · [`Job.create`](jobs.md#jobcreate) · [`Job.wait`](jobs.md#jobwait) · [`Job.cancel`](jobs.md#jobcancel) · [`jobs.get`](jobs.md#jobsget) · [`JobSpec`](jobs.md#jobspec) · [`JobSpec.from_yaml`](jobs.md#jobspecfrom_yaml) |
 | [Endpoints](endpoints.md) | [`Endpoint`](endpoints.md#endpoint) · [`Endpoint.create`](endpoints.md#endpointcreate) · [`Endpoint.wait`](endpoints.md#endpointwait) · [`stop`](endpoints.md#endpointstop) · [`start`](endpoints.md#endpointstart) · [`delete`](endpoints.md#endpointdelete) · [`endpoints.get`](endpoints.md#endpointsget) · [`EndpointSpec`](endpoints.md#endpointspec) |
-| [Tasks](tasks.md) | [`Task`](tasks.md#task) · [`Task.submit`](tasks.md#tasksubmit) · [`Task.dry_run`](tasks.md#taskdry_run) · [`Task.clone`](tasks.md#taskclone) · [caller keys](tasks.md#caller-keys) · [`TaskRun`](tasks.md#taskrun) · [`tasks.get`](tasks.md#tasksget) |
+| [Tasks](tasks.md) | [`Task`](tasks.md#task) · [`Task.submit`](tasks.md#tasksubmit) · [`TaskRun`](tasks.md#taskrun) |
 | [Images](images.md) | [`Image`](images.md#image) · [`Image.build`](images.md#imagebuild) |
 | [Session and auth](session.md) | [`configure`](session.md#configure) · [`whoami`](session.md#whoami) · [`close`](session.md#close) · [`configure_logging`](session.md#configure_logging) · [`diagnostics`](session.md#diagnostics) |
 
@@ -36,7 +36,7 @@ These imports are supported, and changes to them are called out in the release n
 
 | Import | For |
 | --- | --- |
-| `import nebius_serverless as ns`, and every name in `ns.__all__` | Everyone. `ns.JobSpec`, `ns.Task`, `ns.jobs.get(id)`, `ns.tasks.get(id)`, and the rest on these pages. |
+| `import nebius_serverless as ns`, and every name in `ns.__all__` | Everyone. `ns.JobSpec`, `ns.Task`, `ns.jobs.get(id)`, and the rest on these pages. |
 | `nebius_serverless.errors` | The same exceptions as `ns.Error` and its subclasses. |
 | `nebius_serverless.integrations.<name>` | An integration, such as `nebius_serverless.integrations.prefect`. |
 | `nebius_serverless.tasks.driver` | Writing an integration: the names in its `__all__`. |

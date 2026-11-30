@@ -30,7 +30,7 @@ Every error is an `Error`. `UnsupportedFeature` is a `ValidationError`. Exceptio
 | `CapacityError` | The API rejected the job for quota or capacity. |
 | `TransportError` | The call failed and there is no reason to think create was accepted. |
 | `SubmissionUncertain` | The outcome of create is still unknown after the same request was sent 3 times with one idempotency key. `idempotency_key` holds that key; `create(idempotency_key=…)` with the same recipe returns the job Nebius made, if any, without making a second one. |
-| `KeyConflict` | The API reports an existing resource and its id is known (`resource_id`). Reload that resource. Do not send a second create. Also raised by a task with a [caller key](tasks.md#caller-keys) whose run was made with other arguments or a different task: `resource_id` is that run's id, `key` the caller key, and `diff` what differs. Use a new key. |
+| `KeyConflict` | The API reports an existing resource and its id is known (`resource_id`). Reload that resource. Do not send a second create. |
 | `WaitTimeout` | Local waiting stopped. No cancellation was requested. The job may still be running. |
 | `BuildFailed` | An [image build](images.md#imagebuild) job did not end `COMPLETED`. `resource_id` is the build job; `nebius ai job logs <id>` shows why. |
 | `TaskFailed` | A [task](tasks.md)'s function raised, its script exited non-zero, its job ended without a result, or it was not started because an input failed. `resource_id` is the job id. `remote_traceback` holds a function's traceback from the job; `exit_code` and `outputs` a script's exit code and the outputs it had set. |

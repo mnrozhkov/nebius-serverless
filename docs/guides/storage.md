@@ -28,16 +28,16 @@ An `s3://` string with a fourth `:profile` part raises `UnsupportedFeature`. A s
 
 ## The task bucket
 
-Tasks keep their code, arguments, results and files in one bucket: the project's `ns-workspace-<project id>` by default, created on the first run, or a bucket you choose with `bucket=` on the task, `ns.configure(bucket=...)`, or `NS_BUCKET`. A chosen bucket is never created, and the package keeps its files under `ns/` in it. Plain jobs and endpoints do not use it.
+Tasks keep their code, arguments, results and files in one bucket: the project's `ns-workspace-<project id>`, created on the first run. It is not configurable. Plain jobs and endpoints do not use it.
 
 ```
-<bucket>/
+ns-workspace-<project id>/
 ├── libs/<hash>.tar.gz           task code archives
 ├── tasks/<task>/<run>/          a task called on its own
 └── flows/<flow>/<run>/<job>/    tasks inside a Prefect flow
 ```
 
-Each run folder holds `run.json` (the run's record), `payload.json` (its arguments), its result, and `files/`, which is `$NS_OUTPUT_DIR` in the job. The run id is that folder: `ns.tasks.get(run_id)` reconnects to it. Every task job mounts the bucket at `/ns`. The details are in [Files and the task bucket](../reference/tasks.md#files-and-the-task-bucket).
+Each run folder holds `payload.json` (its arguments), its result, and `files/`, which is `$NS_OUTPUT_DIR` in the job. Every task job mounts the bucket at `/ns`. The details are in [Files and the task bucket](../reference/tasks.md#files-and-the-task-bucket).
 
 !!! warning "Every task job can write the whole bucket"
     Task jobs mount the whole bucket read-write at `/ns`, so a job can read and overwrite any run in it. Keep data you must protect in another bucket, and mount that one with `volumes`.
