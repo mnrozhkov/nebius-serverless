@@ -250,12 +250,18 @@ def test_a_script_run_is_reattached_by_run_id_and_job_id(
 
 
 def test_any_attempt_reaches_the_latest_result(
-    backend: FakeBackend, nebius: Nebius
+    backend: FakeBackend, nebius: Nebius, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv(run_module.CONSOLE_ENV, raising=False)
     nebius.preempt = {1}
     run = ns.Task(double, image=IMAGE, **SPOT).submit(7)
     first = run.job.id
     assert run.result() == 14
+    page = "https://console.nebius.com/project-1/serverless/job"
+    assert artifacts.job_markdown(run).splitlines()[2:] == [
+        f"| 1 | preempted | [job]({page}/aijob-job-1) |",
+        f"| 2 | completed | [job]({page}/aijob-job-2) |",
+    ]
     assert run.job.attempts == ["aijob-job-1", "aijob-job-2"]
     record = _record(backend, run.id)
     attempts = record["attempts"]
@@ -551,7 +557,7 @@ def test_without_a_capacity_budget_a_refusal_says_how_to_retry(
     assert len(nebius.bodies) == 1
 
 
-def test_the_job_artifact_lists_the_settings_then_every_attempt(
+def test_the_job_artifact_has_a_row_per_attempt(
     backend: FakeBackend,
     nebius: Nebius,
     monkeypatch: pytest.MonkeyPatch,
@@ -559,43 +565,18 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
     monkeypatch.setenv(
         run_module.CONSOLE_ENV, "https://c.test/{project}/{job}"
     )
-    monkeypatch.setenv(run_module.LOGS_ENV, "https://c.test/{job}/logs")
     nebius.refuse = {1}
-    nebius.machine = {
-        "platform": "gpu-h100-sxm",
-        "preset": "1gpu-16vcpu-200gb",
-    }
     run = ns.Task(double, image=IMAGE, **ON_DEMAND).submit(2)
-    before = artifacts.job_markdown(run)
-    assert "- Machine given" not in before
-    assert before.splitlines()[-1] == (
-        f"| 1 | `double-{STAMP}` | [`aijob-job-1`](https://c.test/project-1/"
-        "aijob-job-1) | first | PROVISIONING |  | [logs](https://c.test/aijob-job-1/"
-        "logs) |"
-    )
-    assert run.result() == 4
-    lines = artifacts.job_markdown(run).splitlines()
-    assert lines[:10] == [
-        "### Nebius job of `double`",
-        "",
-        f"- Image: `{IMAGE}`",
-        "- Machine: gpu h100 (Nebius picks the platform and preset)",
-        "- Pricing: on-demand",
-        "- Timeout: 24h",
-        "- Retries: 1 after no capacity",
-        "- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb",
-        f"- Files: `{run.output_uri}`",
-        "",
+    assert artifacts.job_markdown(run).splitlines() == [
+        "| # | State | Job |",
+        "| --- | --- | --- |",
+        "| 1 | provisioning | [job](https://c.test/project-1/aijob-job-1) |",
     ]
-    first, second = lines[-2:]
-    assert first.startswith(f"| 1 | `double-{STAMP}` | [`aijob-job-1`]")
-    assert (
-        "| first | ERROR | NotEnoughResources: Requested resources are "
-        "currently unavailable. Try again later \\| or choose a different "
-        "platform or preset |"
-    ) in first
-    assert second.startswith(f"| 2 | `double-{STAMP}-r2` | [`aijob-job-2`]")
-    assert "| no-capacity | COMPLETED |  | [logs](" in second
+    assert run.result() == 4
+    assert artifacts.job_markdown(run).splitlines()[2:] == [
+        "| 1 | no capacity | [job](https://c.test/project-1/aijob-job-1) |",
+        "| 2 | completed | [job](https://c.test/project-1/aijob-job-2) |",
+    ]
     assert run.attempts[0]["message"] == " ".join(REFUSAL.split())
 
 
@@ -617,8 +598,8 @@ def test_watchers_hear_each_new_attempt_and_each_end(
         [(1, "ERROR"), (2, None)],
         [(1, "ERROR"), (2, "COMPLETED")],
     ]
-    assert "| no-capacity | in progress |" in shown[0]
-    assert "| no-capacity | COMPLETED |" in shown[1]
+    assert shown[0].startswith("| 2 | running |")
+    assert shown[1].startswith("| 2 | completed |")
 
 
 def test_a_failing_watcher_does_not_fail_the_run(
@@ -658,8 +639,8 @@ def test_a_prefect_task_run_rewrites_its_job_artifact_per_attempt(
             ]
     assert len(found) == 1
     data = str(found[0].data)
-    assert "| 1 | " in data and "| first | ERROR | NotEnoughResources" in data
-    assert "| no-capacity | COMPLETED |" in data
+    assert "| 1 | no capacity | [job](" in data
+    assert "| 2 | completed | [job](" in data
     assert (
         found[0].description == "Nebius job aijob-job-2 of double, attempt 2"
     )

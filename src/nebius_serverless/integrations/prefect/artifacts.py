@@ -2,29 +2,21 @@
 
 Each task run gets three Markdown artifacts: ``nebius-job`` and
 ``inputs`` when the job has started, and ``outputs`` when it has ended.
-``nebius-job`` first lists what every attempt asks for (the image, the
-machine, pricing, timeout, retry budgets, where the files are), then
-one row per attempt: its job name and id, why it was made, its state,
-why it failed, and its logs. It is rewritten in place each time an
+``nebius-job`` is a table with one row per attempt: its number, its
+state (provisioning, completed, preempted, no capacity, failed, ...) and a
+link to its job in the console. It is rewritten in place each time an
 attempt is created or ends. The same goes to the task run's log.
 
-With ``NS_CONSOLE_JOB_URL`` set to the console address of a job, with
-``{project}`` and ``{job}`` in it, each job id links to its job. With
-``NS_CONSOLE_LOGS_URL`` set the same way, the logs link to the console;
-without it, they show the CLI command.
+The link is ``NS_CONSOLE_JOB_URL`` when it is set (the console address
+of a job, with ``{project}`` and ``{job}`` in it), else the Nebius
+console's job page.
 """
 
 import json
 from collections.abc import Mapping
 from typing import Any
 
-from ...tasks.driver import (
-    TaskRun,
-    console_url,
-    job_settings,
-    logs_url,
-    watch_attempts,
-)
+from ...tasks.driver import TaskRun, console_url, watch_attempts
 
 # The names of the artifacts a Prefect task run gets.
 JOB_ARTIFACT = "nebius-job"
@@ -39,7 +31,10 @@ OUTPUTS_ARTIFACT = "outputs"
 # How much of one input or output value is shown in Prefect.
 _SHOWN_MAX = 500
 
-# How much of a failure cause one attempt row shows.
+# A job's page in the console, when NS_CONSOLE_JOB_URL is not set.
+CONSOLE_JOB_URL = "https://console.nebius.com/{project}/serverless/job/{job}"
+
+# How much of a failure cause the log shows.
 _CAUSE_MAX = 300
 
 # Job states that end an attempt without a failure, and with one.
@@ -99,11 +94,6 @@ def _attempts(run: TaskRun) -> list[dict[str, Any]]:
     ]
 
 
-def _cell(text: str) -> str:
-    """Text for one Markdown table cell."""
-    return " ".join(text.split()).replace("|", "\\|")
-
-
 def cause(attempt: Mapping[str, Any]) -> str:
     """Why an attempt failed, from Nebius: ``code: message``, cut when
     long. Empty while it runs and after it completed."""
@@ -120,51 +110,36 @@ def cause(attempt: Mapping[str, Any]) -> str:
     return text
 
 
-def _job_link(project: str, job_id: str | None) -> str:
-    url = console_url(project, job_id)
-    return f"[`{job_id}`]({url})" if url else f"`{job_id}`"
+def state(attempt: Mapping[str, Any]) -> str:
+    """An attempt's state in a word or two: the job's state in lower
+    case (``provisioning``, ``running``, ``completed``, ...), with
+    ``preempted`` and ``no capacity`` for those ``ERROR`` codes, and
+    ``running`` when the record has no state yet."""
+    raw = attempt.get("state")
+    if not raw:
+        return "running"
+    code = str(attempt.get("code") or "").lower()
+    if raw == "ERROR" and code == "preempted":
+        return "preempted"
+    if raw == "ERROR" and code == "notenoughresources":
+        return "no capacity"
+    return str(raw).lower().replace("_", " ")
 
 
-def _logs_link(project: str, job_id: str | None) -> str:
-    url = logs_url(project, job_id)
-    return f"[logs]({url})" if url else f"`nebius ai job logs {job_id}`"
+def _job_url(project: str, job_id: str) -> str:
+    return console_url(project, job_id) or CONSOLE_JOB_URL.replace(
+        "{project}", project
+    ).replace("{job}", job_id)
 
 
 def job_markdown(run: TaskRun) -> str:
-    """A run's Nebius job, for the Prefect artifact ``nebius-job``.
-
-    What every attempt asks for, then a table with one row per attempt.
-    """
-    attempts = _attempts(run)
-    lines = [f"### Nebius job of `{run.task}`", ""]
-    for label, value in job_settings(run).items():
-        shown = f"`{value}`" if label == "Image" else value
-        lines.append(f"- {label}: {shown}")
-    given = [a for a in attempts if a.get("platform")]
-    if given:
-        latest = given[-1]
-        machine = f"{latest['platform']} / {latest.get('preset') or '?'}"
-        lines.append(f"- Machine given: {machine}")
-    lines.append(f"- Files: `{run.output_uri}`")
-    lines += [
-        "",
-        "#### Attempts",
-        "",
-        "| # | Job name | Job | Reason | State | Failure cause | Logs |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for item in attempts:
+    """A run's Nebius jobs, for the Prefect artifact ``nebius-job``:
+    one row per attempt, with its number, state and job link."""
+    lines = ["| # | State | Job |", "| --- | --- | --- |"]
+    for item in _attempts(run):
         job_id = item.get("job_id")
-        row = [
-            str(item.get("n")),
-            f"`{item.get('name')}`",
-            _job_link(run.project, job_id),
-            str(item.get("reason") or ""),
-            str(item.get("state") or "in progress"),
-            _cell(cause(item)),
-            _logs_link(run.project, job_id),
-        ]
-        lines.append("| " + " | ".join(row) + " |")
+        job = f"[job]({_job_url(run.project, job_id)})" if job_id else ""
+        lines.append(f"| {item.get('n')} | {state(item)} | {job} |")
     return "\n".join(lines)
 
 
