@@ -234,8 +234,10 @@ class TaskRun:
         item = "outputs.bin" if self._scripted else "result.json"
         data = self._read(item, tries=RESULT_TRIES if _done(state) else 1)
         if data is None:
+            reason = _reason(record)
+            ended = f"{state} ({reason})" if reason else state
             return False, self._failed(
-                f"ended {state} without a result", state
+                f"ended {ended} without a result", state
             )
         if self._scripted:
             return self._script_outcome(data, state)
@@ -305,6 +307,14 @@ def _state(record: dict[str, object]) -> str:
     status = record.get("status")
     state = status.get("state") if isinstance(status, dict) else None
     return state if isinstance(state, str) else "UNKNOWN"
+
+
+def _reason(record: dict[str, object]) -> str | None:
+    """Why the job ended, such as ``Preempted``, when Nebius says."""
+    status = record.get("status")
+    details = status.get("state_details") if isinstance(status, dict) else None
+    code = details.get("code") if isinstance(details, dict) else None
+    return code if isinstance(code, str) and code else None
 
 
 def _done(state: str) -> bool:

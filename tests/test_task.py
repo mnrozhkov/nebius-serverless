@@ -828,3 +828,45 @@ def test_restart_attempts_is_accepted(
     assert task(5) == 10
     (body,) = transport.bodies
     assert "restart" in json.dumps(body["spec"], default=str).lower()
+
+
+class PreemptedJobs(RunningTransport):
+    """Every job is preempted before it runs."""
+
+    def create(
+        self,
+        body: Mapping[str, object],
+        idempotency_key: str = "",
+    ) -> CreateResult:
+        self.run = False
+        result = super().create(body, idempotency_key)
+        self.ended[str(result.resource_id)] = "ERROR"
+        return result
+
+    def get(self, job_id: str) -> dict[str, object]:
+        record = super().get(job_id)
+        record["status"] = {
+            "state": "ERROR",
+            "state_details": {"code": "Preempted"},
+        }
+        return record
+
+
+def test_a_preempted_task_fails_and_is_not_created_again(
+    backend: FakeBackend, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transport = PreemptedJobs(tmp_path / "containers")
+    monkeypatch.setattr(submit_module, "job_transport", lambda: transport)
+    task = ns.Task(
+        double,
+        image=IMAGE,
+        gpu="h100",
+        pricing="spot",
+        restart_attempts=2,
+        timeout="10m",
+    )
+    with pytest.raises(ns.TaskFailed) as caught:
+        task(21)
+    assert caught.value.state == "ERROR"
+    assert "Preempted" in str(caught.value)
+    assert len(transport.bodies) == 1

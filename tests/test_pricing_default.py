@@ -13,7 +13,6 @@ import pytest
 from fakes import FakeTransport
 
 import nebius_serverless as ns
-from nebius_serverless.jobs.job import resubmit_budget
 
 CUDA = "nvidia/cuda:13.1.1-runtime-ubuntu24.04"
 VLLM = "vllm/vllm-openai:v0.19.1"
@@ -97,36 +96,6 @@ def test_the_create_request_and_the_cli_use_the_machine_pricing() -> None:
 
 
 def test_spot_only_options_follow_the_default() -> None:
-    assert _job(gpu="h100", preemption_retries=2).preemption_retries == 2
     assert _job(gpu="h100", spot_policy="pricingpolicy-1").spot_policy
-    with pytest.raises(ns.ValidationError, match="needs spot pricing"):
-        _job(preemption_retries=2)
     with pytest.raises(ns.ValidationError, match="requires pricing='spot'"):
         _job(spot_policy="pricingpolicy-1")
-
-
-def test_a_gpu_job_gets_its_preemption_retries_by_default() -> None:
-    fake = FakeTransport()
-    job = ns.Job(_job(gpu="h100", preemption_retries=2)).create(
-        transport=fake, quiet=True, **WHERE
-    )
-    assert job._budget == 2
-    assert resubmit_budget("on-demand", 0, None) == 0
-
-
-def test_a_task_sets_preemption_retries_only_with_spot() -> None:
-    """A task runs on-demand unless it asks for spot, on a GPU too."""
-
-    def work() -> int:
-        return 1
-
-    ns.Task(
-        work,
-        image="python:3.12",
-        gpu="h100",
-        pricing="spot",
-        preemption_retries=2,
-    )
-    for options in ({"gpu": "h100"}, {}):
-        with pytest.raises(ns.ValidationError, match="needs spot pricing"):
-            ns.Task(work, image="python:3.12", preemption_retries=2, **options)

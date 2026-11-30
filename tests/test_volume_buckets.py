@@ -3,14 +3,13 @@
 from types import SimpleNamespace
 
 import pytest
-from fakes import FakeClock, FakeEndpointTransport, FakeTransport
+from fakes import FakeEndpointTransport, FakeTransport
 from grpc import StatusCode
 from nebius.aio.service_error import RequestError, RequestStatusExtended
 
 import nebius_serverless as ns
 from nebius_serverless.core.buckets import find_bucket
 from nebius_serverless.core.sdk_transport import SdkTransport
-from nebius_serverless.jobs.job import PREEMPTED_CODE
 
 WHERE = {"region": "eu-north1", "project": "project-test-0001"}
 SECRET = "env-value-not-shown"
@@ -98,25 +97,6 @@ def test_a_bucket_id_or_filesystem_needs_no_lookup() -> None:
         ("computefilesystem-1", "rw"),
     ]
     assert fake.bucket_lookups == []
-
-
-def test_a_preemption_resubmit_sends_the_same_resolved_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clock = FakeClock()
-    monkeypatch.setattr(
-        "nebius_serverless.core.poll.monotonic", clock.monotonic
-    )
-    monkeypatch.setattr("nebius_serverless.core.poll.sleep", clock.sleep)
-    fake = FakeTransport()
-    fake.buckets = {"data": "storagebucket-1"}
-    fake.states = [f"ERROR:{PREEMPTED_CODE}", "COMPLETED"]
-    job = _job(
-        "s3://data:/d:ro", gpu="h100", pricing="spot", preemption_retries=1
-    ).create(transport=fake, quiet=True, **WHERE)
-    job.wait(quiet=True)
-    assert len(fake.bodies) == 2
-    assert _sources(fake.bodies[0]) == _sources(fake.bodies[1])
 
 
 def test_endpoints_look_up_bucket_names_too() -> None:

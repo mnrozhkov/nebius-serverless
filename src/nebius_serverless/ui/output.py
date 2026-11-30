@@ -66,7 +66,6 @@ _LOG_FACT = {
     "image": (logging.INFO, "Image build", "image"),
     "task": (logging.INFO, "Task run", "task"),
     "probe": (logging.INFO, "Application probe", "probe"),
-    "resubmitted": (logging.INFO, "Preempted; resubmitting", "resubmitted"),
     "local_timeout": (
         logging.INFO,
         "Local waiting ended",
@@ -212,7 +211,7 @@ class Progress:
         if fact.kind == "delete_accepted":
             self._write(self._visible(_delete_parts(fact.job_id)))
             return
-        if fact.kind in ("probe", "resubmitted"):
+        if fact.kind == "probe":
             self._write(
                 self._visible(
                     [
