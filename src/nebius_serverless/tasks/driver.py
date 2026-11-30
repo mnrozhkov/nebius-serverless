@@ -373,10 +373,12 @@ def watch_attempts(run: TaskRun, listener: Callable[[], None]) -> None:
 def job_settings(run: TaskRun) -> dict[str, str]:
     """What every attempt of a run asks Nebius for, as display text.
 
-    Keys, in order: ``Image``, ``Machine`` (as requested), ``Pricing``,
-    ``Timeout`` (all attempts together), ``Deadline`` (when the run's
-    time is up, in UTC) once the run has started, then ``Disk`` and
-    ``Shared memory`` when set. Empty for a run without a record.
+    Keys, in order: ``Image``, ``Machine`` (as requested), ``Job type``
+    (``spot`` or ``on-demand``), ``Max price`` for spot (see
+    ``max_price``), ``Timeout`` (all attempts together), ``Deadline``
+    (when the run's time is up, in UTC) once the run has started, then
+    ``Disk`` and ``Shared memory`` when set. Empty for a run without a
+    record.
     """
     definition = run._definition()
     if not definition:
@@ -391,13 +393,16 @@ def job_settings(run: TaskRun) -> dict[str, str]:
         asked = f"gpu {gpu} (Nebius picks the platform and preset)"
     else:
         asked = f"cpu {cpu} (Nebius picks the platform and preset)"
+    pricing = resolved_pricing(options.get("pricing"), gpu, cpu, platform)
     settings = {
         "Image": str(definition.get("image")),
         "Machine": asked,
-        "Pricing": resolved_pricing(
-            options.get("pricing"), gpu, cpu, platform
-        ),
+        "Job type": pricing,
     }
+    if pricing == "spot":
+        settings["Max price"] = max_price(
+            options.get("spot_policy"), options.get("profile")
+        )
     timeout = options.get("timeout")
     seconds = duration_seconds(timeout)
     if timeout is not None:
@@ -411,6 +416,40 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     if options.get("shm"):
         settings["Shared memory"] = str(options["shm"])
     return settings
+
+
+# Pricing policy id -> its max price, or None when it could not be read.
+_MAX_PRICES: dict[str, str | None] = {}
+
+
+def max_price(policy: str | None, profile: str | None = None) -> str:
+    """A spot job's price cap, as display text: ``market price`` without
+    a pricing policy (the job follows the spot price), else the policy's
+    per-GPU hourly max price and its id, or the id alone when the price
+    cannot be read. Each policy is looked up once."""
+    if not policy:
+        return "market price"
+    if policy not in _MAX_PRICES:
+        _MAX_PRICES[policy] = _policy_price(policy, profile)
+    price = _MAX_PRICES[policy]
+    return f"${price} per GPU-hour ({policy})" if price else policy
+
+
+def _policy_price(policy: str, profile: str | None) -> str | None:
+    """The max price of a pricing policy, from the billing API."""
+    try:
+        from nebius.api.nebius.billing.v1 import (
+            GetPricingPolicyRequest,
+            PricingPolicyServiceClient,
+        )
+
+        from ..core.session import get_sdk
+
+        client = PricingPolicyServiceClient(get_sdk(profile))
+        found = client.get(GetPricingPolicyRequest(id=policy)).wait()
+        return str(found.spec.pricing.max_price_v1.max_price) or None
+    except Exception:
+        return None
 
 
 def run_paths(launch_folder: str, bucket: Bucket) -> tuple[str, str]:

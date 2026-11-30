@@ -663,6 +663,40 @@ def test_a_prefect_task_keeps_the_name_signature_and_result(
     }
 
 
+def test_the_job_settings_show_the_job_type_and_max_price(
+    backend: FakeBackend,
+    transport: RunningTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver_module._MAX_PRICES.clear()
+    asked: list[str] = []
+
+    def price(policy: str, profile: object) -> str | None:
+        asked.append(policy)
+        return "2.500" if policy == "pricingpolicy-a" else None
+
+    monkeypatch.setattr(driver_module, "_policy_price", price)
+    assert driver_module.max_price(None) == "market price"
+    capped = "$2.500 per GPU-hour (pricingpolicy-a)"
+    assert driver_module.max_price("pricingpolicy-a") == capped
+    # A price that cannot be read shows the policy id alone.
+    assert driver_module.max_price("pricingpolicy-b") == "pricingpolicy-b"
+    run = ns.Task(
+        double,
+        image=IMAGE,
+        gpu="h100",
+        pricing="spot",
+        spot_policy="pricingpolicy-a",
+    ).submit(1)
+    settings = driver_module.job_settings(run)
+    assert settings["Job type"] == "spot"
+    assert settings["Max price"] == capped
+    assert asked == ["pricingpolicy-a", "pricingpolicy-b"]  # looked up once
+    market = ns.Task(double, image=IMAGE, gpu="h100", pricing="spot")
+    settings = driver_module.job_settings(market.submit(1))
+    assert settings["Max price"] == "market price"
+
+
 def named(name, x):
     return f"{name}: {x}"
 
@@ -732,7 +766,8 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     shown = artifacts_module.job_markdown(run)
     assert shown.startswith("### Nebius job of `double`\n")
     assert "- Machine: cpu-d3 / 2vcpu-8gb" in shown
-    assert "- Pricing: on-demand" in shown
+    assert "- Job type: on-demand" in shown
+    assert "- Max price" not in shown
     assert f"- Files: `{run.output_uri}`" in shown
     assert shown.splitlines()[-5:] == [
         "#### Attempts",

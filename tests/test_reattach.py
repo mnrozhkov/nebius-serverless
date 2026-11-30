@@ -600,7 +600,8 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
         "",
         f"- Image: `{IMAGE}`",
     ]
-    assert "- Pricing: spot" in before
+    assert "- Job type: spot" in before
+    assert "- Max price: market price" in before
     assert f"- Files: `{run.output_uri}`" in before
     assert "- Machine given" not in before
     assert before.splitlines()[-5:] == [

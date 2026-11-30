@@ -110,17 +110,19 @@ The same goes to the task run's log. `nebius-job` is rewritten in place, not ver
 
 - Image: `cr.eu-north1.nebius.cloud/.../image:sha-cffee0204e6f`
 - Machine: gpu l40s (Nebius picks the platform and preset)
-- Pricing: spot
-- Timeout: 6h
-- Retries: 2 after preemption, 4 after no capacity
+- Job type: spot
+- Max price: $2.500 per GPU-hour (pricingpolicy-...)
+- Timeout: 6h for all attempts together
+- Deadline: 2026-11-30 21:09 UTC
 - Machine given: gpu-l40s-d / 1gpu-16vcpu-96gb
 - Files: `s3://.../files/`
 
 #### Attempts
 
-| # | Job name | Job | Reason | State | Failure cause | Logs |
-| 1 | `train-...` | `aijob-...` | first | ERROR | NotEnoughResources: ... | `nebius ai job logs aijob-...` |
-| 2 | `train-...-r2` | `aijob-...` | no-capacity | in progress |  | `nebius ai job logs aijob-...` |
+| # | State | Job |
+| --- | --- | --- |
+| 1 | no capacity | [train-20261130-150908](https://console.nebius.com/.../aijob-...) |
+| 2 | running | [train-20261130-150908-r2](https://console.nebius.com/.../aijob-...) |
 ```
 
 ## Server and login
