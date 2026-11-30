@@ -21,7 +21,7 @@ It follows lessons 2.2 and 2.3 of the course *Production AI agents for media gen
 
 **Who decides what.** The agent decides what to generate and when. Our code decides everything that costs money: the image, the GPU, at most four prompts per job, and the caller key.
 
-**Retries.** The same prompts give the same caller key, and so the same run: a retried tool call, or the same prompts in a later run, returns that run's images and starts no job. A run that failed is returned as it is, so the agent gets the same error: change the prompts to try again. A spot job that is preempted is created once more, as a second attempt of the same run (`preemption_retries=1`).
+**Retries.** The same prompts give the same caller key, and so the same run: a retried tool call, or the same prompts in a later run, returns that run's images and starts no job. A run that failed is returned as it is, so the agent gets the same error: change the prompts to try again. A spot job that is preempted, or that Nebius has no capacity for, is created again as the next attempt of the same run, until the task's `timeout` runs out.
 
 **Cleanup.** When the agent run breaks, `run_agent` cancels the task runs that haven't ended. A run that ended is left alone. The run id is printed at submit. After a crash, `ns.tasks.get("<run id>")` reconnects to it.
 

@@ -31,6 +31,10 @@ _OP = "Task"
 
 DEFAULT_TIMEOUT = "24h"
 
+# Retry counts a task does not take: it makes a new attempt after every
+# preemption or lack of capacity, until its timeout runs out.
+RETRY_OPTIONS = ("preemption_retries", "capacity_retries")
+
 
 _lock = threading.Lock()
 _stamps: dict[str, tuple[str, int]] = {}
@@ -109,6 +113,19 @@ def validate_options(options: dict[str, Any]) -> dict[str, Any]:
             "for code, and volumes for data.",
             operation=_OP,
         )
+    for name in RETRY_OPTIONS:
+        if name in options:
+            raise ValidationError(
+                f"{name} is not available on a task: a task makes a new "
+                "attempt after every preemption and every time Nebius has "
+                "no capacity for it, with no limit, until its timeout "
+                "runs out.",
+                operation=_OP,
+                recovery=(
+                    f"Remove {name}. Set timeout= to bound the run, all "
+                    "attempts together."
+                ),
+            )
     if options.get("restart_attempts", 0) != 0:
         raise ValidationError(
             "restart_attempts is not available on a task: a container "
@@ -116,9 +133,9 @@ def validate_options(options: dict[str, Any]) -> dict[str, Any]:
             "after it raised, and overwrites its result.",
             operation=_OP,
             recovery=(
-                "Use preemption_retries=N to create a preempted spot job "
-                "again, and capacity_retries=N for a job Nebius could "
-                "not schedule. A function that raises is never retried."
+                "A task already makes a new attempt after a preemption or "
+                "a lack of capacity, until its timeout. A function that "
+                "raises is never retried."
             ),
         )
     checked = {"timeout": DEFAULT_TIMEOUT, **options}

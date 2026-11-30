@@ -91,7 +91,6 @@ finetune = ns.Task(
     disk="500Gi",
     # A preempted job is created again once. Training is short, so the
     # new attempt starts over.
-    preemption_retries=1,
     timeout="2h",
     inputs=["config"],
     command="""
@@ -112,7 +111,6 @@ evaluate = ns.Task(
     image=IMAGE,
     local_libs=["lib"],
     gpu="h100",
-    preemption_retries=1,
     disk="500Gi",
     timeout="1h",
 )

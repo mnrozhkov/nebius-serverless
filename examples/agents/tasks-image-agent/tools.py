@@ -85,7 +85,6 @@ GENERATE = ns.Task(
     image=WORKER_IMAGE,
     gpu="h100",
     pricing="spot",
-    preemption_retries=1,
     timeout="1h",
     disk="500Gi",
 )

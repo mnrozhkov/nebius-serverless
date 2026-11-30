@@ -1,6 +1,11 @@
 """Create a run's jobs: the first attempt, then one per preemption or
 per time Nebius had no capacity to schedule the job.
 
+There is no limit on the number of attempts. The task's ``timeout``
+bounds the run instead, all attempts together: each attempt's job gets
+the time left until the run's deadline, and no attempt starts with less
+than ``MIN_ATTEMPT_SECONDS`` left.
+
 Every attempt is built from the run's record (``record.py``): the task's
 definition, the run's folder, and its ``payload.json``. So a process that
 reattached to a run with ``ns.tasks.get`` creates the next attempt the
@@ -12,14 +17,14 @@ import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..core.profile import resolve_location
-from ..core.recipe import resolved_pricing
 from ..core.transport import Transport
-from ..jobs.job import Job, preempted, resubmit_budget
-from ..jobs.spec import JobSpec
+from ..jobs.job import Job, preempted
+from ..jobs.spec import JobSpec, whole_seconds
 from ..ui.output import Progress
 from . import record, runtime, submit
 from .storage import Bucket, SdkTaskBackend, bucket_env
@@ -30,6 +35,10 @@ if TYPE_CHECKING:
 # Set in each task job to its run id, so the run can be found from the
 # job id.
 RUN_ENV = "NS_TASK_RUN"
+
+# The shortest job timeout Nebius takes: an attempt starts only with at
+# least this much of the run's time left.
+MIN_ATTEMPT_SECONDS = 300
 
 # How much of a failed attempt's state_details.message the record keeps.
 MESSAGE_MAX = 500
@@ -62,17 +71,36 @@ class Attempts:
         self._lock = threading.Lock()
         self._listeners: list[Callable[[], None]] = []
         options = run["definition"]["options"]
-        self.budget = resubmit_budget(
-            resolved_pricing(
-                options.get("pricing"),
-                options.get("gpu"),
-                options.get("cpu"),
-                options.get("platform"),
-            ),
-            int(options.get("restart_attempts", 0)),
-            options.get("preemption_retries"),
+        self.timeout = whole_seconds(
+            options.get("timeout") or submit.DEFAULT_TIMEOUT
         )
-        self.capacity_budget = int(options.get("capacity_retries") or 0)
+
+    @property
+    def deadline(self) -> datetime:
+        """When the run's time is up: its start plus the timeout.
+
+        A record from an older version has no deadline: its creation
+        time is the start.
+        """
+        text = self.run.get("deadline")
+        if text:
+            return datetime.fromisoformat(str(text))
+        created = self.run.get("created_at")
+        start = datetime.fromisoformat(str(created)) if created else _now()
+        return start + timedelta(seconds=self.timeout)
+
+    def start_clock(self) -> None:
+        """Set the run's deadline: the timeout from now."""
+        deadline = _now() + timedelta(seconds=self.timeout)
+        self.run["deadline"] = deadline.isoformat(timespec="seconds")
+
+    def time_left(self) -> float:
+        """Seconds until the run's deadline; negative after it."""
+        return (self.deadline - _now()).total_seconds()
+
+    def may_resubmit(self) -> bool:
+        """Whether enough of the run's time is left for an attempt."""
+        return self.time_left() >= MIN_ATTEMPT_SECONDS
 
     @property
     def run_id(self) -> str:
@@ -90,9 +118,8 @@ class Attempts:
         ended: dict[str, object] | None = None,
     ) -> tuple[str, str | None]:
         """Create the next attempt after a preemption, or after Nebius
-        could not schedule the job. ``Job.wait`` calls it, up to
-        ``budget`` and ``capacity_budget`` times, with the record the
-        job ended with."""
+        could not schedule the job. ``Job.wait`` calls it, while
+        ``may_resubmit`` allows, with the record the job ended with."""
         reason = "preempted"
         if ended is not None:
             self.ended(ended, write=False)
@@ -169,11 +196,12 @@ class Attempts:
             name=str(latest["name"]),
             transport=transport,
             resubmit=self.resubmit if can_resubmit else None,
-            budget=self.budget,
-            capacity_budget=self.capacity_budget,
+            budget=None,
+            capacity_budget=None,
             attempts=[str(item["job_id"]) for item in attempts],
             refusals=self.refusals,
             base_name=str(attempts[0]["name"]),
+            may_resubmit=self.may_resubmit,
         )
 
     def _create(
@@ -188,6 +216,7 @@ class Attempts:
             self.payload,
             attempt=attempt,
             name=name,
+            timeout=self._attempt_timeout(),
         ) as spec:
             job = Job(spec)._create(
                 region=self._region_id(),
@@ -196,6 +225,8 @@ class Attempts:
                 progress=progress,
                 idempotency_key=attempt_key(self.bucket, self.run_id, attempt),
                 resubmit=self.resubmit if again else None,
+                budgets=(None, None),
+                may_resubmit=self.may_resubmit if again else None,
             )
             assert job.id is not None
             record.add_attempt(
@@ -204,6 +235,12 @@ class Attempts:
             record.write(self.backend, self.bucket, self.run)
         self._changed()
         return job
+
+    def _attempt_timeout(self) -> int:
+        """The next attempt's job timeout: the run's time left, at most
+        the task's timeout, and never under the shortest Nebius takes."""
+        left = int(self.time_left())
+        return max(MIN_ATTEMPT_SECONDS, min(self.timeout, left))
 
     def _region_id(self) -> str:
         if self._region is None:
@@ -236,18 +273,26 @@ def attempt_spec(
     *,
     attempt: int,
     name: str,
+    timeout: int | None = None,
 ) -> Iterator[JobSpec]:
     """The ``JobSpec`` of one attempt of a run, with its files on disk.
 
     ``submit``, ``dry_run`` and a preemption resubmit all build the
-    request here, so they send the same job. The injected files exist
-    until the block ends: create or dry-run the spec inside it.
+    request here, so they send the same job. ``timeout`` replaces the
+    task's, for an attempt that has less of the run's time left. The
+    injected files exist until the block ends: create or dry-run the
+    spec inside it.
 
     A bucket without an id (a dry run that did not look it up) is
     mounted by its name, as ``s3://<name>``.
     """
     definition = run["definition"]
     options = dict(definition["options"])
+    # A record from an older version may hold retry counts.
+    for item in submit.RETRY_OPTIONS:
+        options.pop(item, None)
+    if timeout is not None:
+        options["timeout"] = timeout
     source = bucket.id or f"s3://{bucket.name}"
     volumes = [
         f"{source}:{runtime.MOUNT}:rw",
@@ -291,3 +336,7 @@ def staged(files: Mapping[str, bytes]) -> Iterator[Path]:
         for name, content in files.items():
             (root / name).write_bytes(content)
         yield root
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)

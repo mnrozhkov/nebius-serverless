@@ -509,8 +509,7 @@ class Task:
             payload=payload,
             region=region,
         )
-        run["preemption_retries"] = attempts.budget
-        run["capacity_retries"] = attempts.capacity_budget
+        attempts.start_clock()
         # The record exists before the first job does.
         record.write(backend, bucket, run)
         job = attempts.first(job_name, progress)
@@ -574,7 +573,6 @@ class Task:
             bucket=bucket,
             scripted=self.command is not None,
             definition=self._definition(image, libs_key),
-            preemption_retries=0,
             caller_key=self.key,
             args_sha256=args_sha256,
         )

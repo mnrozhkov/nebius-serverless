@@ -373,9 +373,9 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     """What every attempt of a run asks Nebius for, as display text.
 
     Keys, in order: ``Image``, ``Machine`` (as requested), ``Pricing``,
-    ``Timeout``, then ``Disk`` and ``Shared memory`` when set, and
-    ``Retries`` when the run has a budget. Empty for a run without a
-    record.
+    ``Timeout`` (all attempts together), ``Deadline`` (when the run's
+    time is up, in UTC) once the run has started, then ``Disk`` and
+    ``Shared memory`` when set. Empty for a run without a record.
     """
     definition = run._definition()
     if not definition:
@@ -400,21 +400,15 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     timeout = options.get("timeout")
     seconds = duration_seconds(timeout)
     if timeout is not None:
-        settings["Timeout"] = (
-            duration(seconds) if seconds is not None else str(timeout)
-        )
+        shown = duration(seconds) if seconds is not None else str(timeout)
+        settings["Timeout"] = f"{shown} for all attempts together"
+    deadline = run._deadline()
+    if deadline is not None:
+        settings["Deadline"] = deadline.strftime("%Y-%m-%d %H:%M UTC")
     if options.get("disk"):
         settings["Disk"] = str(options["disk"])
     if options.get("shm"):
         settings["Shared memory"] = str(options["shm"])
-    budgets = run._budgets()
-    retries = [
-        f"{count} after {what}"
-        for what, count in zip(("preemption", "no capacity"), budgets)
-        if count
-    ]
-    if retries:
-        settings["Retries"] = ", ".join(retries)
     return settings
 
 

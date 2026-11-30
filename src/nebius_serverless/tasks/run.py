@@ -5,8 +5,10 @@ import os
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from ..core.cli_flags import duration
 from ..core.poll import Timeout
 from ..errors import Error, TaskFailed, WaitTimeout
 from ..jobs.job import Job, preempted, unscheduled
@@ -250,13 +252,12 @@ class TaskRun:
             return {}
         return dict(settled._attempts.run["definition"])
 
-    def _budgets(self) -> tuple[int, int]:
-        """The run's preemption and capacity retry budgets."""
+    def _deadline(self) -> datetime | None:
+        """When the run's time is up, all attempts together."""
         settled = self._settled()
         if settled._attempts is None:
-            return 0, 0
-        attempts = settled._attempts
-        return attempts.budget, attempts.capacity_budget
+            return None
+        return settled._attempts.deadline
 
     @property
     def project(self) -> str:
@@ -353,9 +354,13 @@ class TaskRun:
             self._attempts.ended(record)
         state = _state(record)
         if preempted(record):
-            return False, self._out_of_retries(state)
+            return False, self._out_of_time(state, "was preempted")
         if unscheduled(record):
-            return False, self._out_of_capacity(state)
+            return False, self._out_of_time(
+                state,
+                "could not be scheduled: Nebius had not enough resources "
+                "(NotEnoughResources)",
+            )
         item = "outputs.bin" if self._scripted else "result.json"
         data = self._read(item, tries=RESULT_TRIES if _done(state) else 1)
         if data is None:
@@ -378,64 +383,26 @@ class TaskRun:
                 time.sleep(RESULT_PAUSE)
         return None
 
-    def _out_of_retries(self, state: str) -> TaskFailed:
-        """The last attempt was preempted, and no retry is left."""
+    def _out_of_time(self, state: str, why: str) -> TaskFailed:
+        """The last attempt was preempted or not scheduled, and too
+        little of the run's time is left for another."""
         count = 1 if self._attempts is None else self._attempts.latest
-        budget = 0 if self._attempts is None else self._attempts.budget
-        times = "once" if count == 1 else f"{count} times"
-        if budget:
-            recovery = (
-                "Start the task again, or allow more with "
-                "preemption_retries=. Files the attempts wrote are kept "
-                f"in {self._output_uri}."
-            )
-        else:
-            recovery = (
-                "Set preemption_retries=N on the task to create a "
-                "preempted spot job again, or use on-demand pricing."
-            )
-        return TaskFailed(
-            f"Task {self.task} run {self._key} was preempted {times}, and "
-            f"its preemption_retries budget ({budget}) is used up "
-            f"(job {self.job.id}).",
-            operation="task",
-            project=self._project,
-            resource_id=self.job.id,
-            state=state,
-            recovery=recovery,
-        )
-
-    def _out_of_capacity(self, state: str) -> TaskFailed:
-        """Nebius could not schedule the last attempt, and no retry is
-        left."""
-        budget = 0
-        refused = 1
+        times = "1 attempt" if count == 1 else f"{count} attempts"
+        timeout = ""
         if self._attempts is not None:
-            budget = self._attempts.capacity_budget
-            refused += self._attempts.refusals
-        times = "once" if refused == 1 else f"{refused} times"
-        if budget:
-            recovery = (
-                "Start the task again later, allow more with "
-                "capacity_retries=, or choose another gpu, platform or "
-                "preset."
-            )
-        else:
-            recovery = (
-                "Set capacity_retries=N on the task to create the job "
-                "again when Nebius has no capacity, or choose another "
-                "gpu, platform or preset."
-            )
+            timeout = f" ({duration(self._attempts.timeout)})"
         return TaskFailed(
-            f"Task {self.task} run {self._key} could not be scheduled "
-            f"{times}: Nebius had not enough resources "
-            f"(NotEnoughResources), and its capacity_retries budget "
-            f"({budget}) is used up (job {self.job.id}).",
+            f"Task {self.task} run {self._key} {why}, and its timeout"
+            f"{timeout} is used up after {times} (job {self.job.id}).",
             operation="task",
             project=self._project,
             resource_id=self.job.id,
             state=state,
-            recovery=recovery,
+            recovery=(
+                "Start the task again, or give it a longer timeout=: it "
+                "bounds all attempts together. Files the attempts wrote "
+                f"are kept in {self._output_uri}."
+            ),
         )
 
     def _function_outcome(self, data: bytes, state: str) -> tuple[bool, Any]:

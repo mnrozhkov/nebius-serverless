@@ -157,8 +157,10 @@ class Job:
         self._create_state: str | None = None
         self._record: dict[str, object] | None = None
         self._resubmit: Resubmit | None = None
-        self._budget = 0
-        self._capacity_budget = 0
+        # None: no limit.
+        self._budget: int | None = 0
+        self._capacity_budget: int | None = 0
+        self._may_resubmit: Callable[[], bool] | None = None
         self._preempted = 0
         self._refused = 0
         self._base_name = ""
@@ -174,11 +176,12 @@ class Job:
         transport: Transport,
         record: dict[str, object] | None = None,
         resubmit: Resubmit | None = None,
-        budget: int = 0,
-        capacity_budget: int = 0,
+        budget: int | None = 0,
+        capacity_budget: int | None = 0,
         attempts: list[str] | None = None,
         refusals: int = 0,
         base_name: str | None = None,
+        may_resubmit: Callable[[], bool] | None = None,
     ) -> "Job":
         """A handle to a job that exists. Its spec is not known.
 
@@ -186,7 +189,9 @@ class Job:
         again, and ``capacity_budget`` an unscheduled one. ``attempts``
         are the earlier job ids, oldest first. ``refusals`` of them were
         created after a lack of capacity and count against
-        ``capacity_budget``; the others count against ``budget``.
+        ``capacity_budget``; the others count against ``budget``. A
+        budget of ``None`` has no limit. ``may_resubmit``, when given,
+        is asked before each resubmit and can stop it.
         """
         job = cls.__new__(cls)
         job._spec = None
@@ -198,6 +203,7 @@ class Job:
         job._resubmit = resubmit
         job._budget = budget if resubmit is not None else 0
         job._capacity_budget = capacity_budget if resubmit is not None else 0
+        job._may_resubmit = may_resubmit
         job._base_name = base_name or name
         job._attempts = list(attempts or [job_id])
         job._refused = refusals
@@ -530,12 +536,16 @@ class Job:
         progress: Progress,
         idempotency_key: str | None,
         resubmit: Resubmit | None = None,
+        budgets: tuple[int | None, int | None] | None = None,
+        may_resubmit: Callable[[], bool] | None = None,
     ) -> "Job":
         """Send the create. Runs once per object.
 
         ``resubmit`` replaces how a preempted or unscheduled job is
         created again; by default the same request is sent under a new
-        name and key.
+        name and key. ``budgets`` (preemptions, lack of capacity)
+        replaces the spec's, ``None`` for no limit. ``may_resubmit``,
+        when given, is asked before each resubmit and can stop it.
         """
         spec = self.spec
         with self._lock:
@@ -571,17 +581,20 @@ class Job:
                 spec.restart_attempts,
                 spec.preemption_retries,
             )
-            capacity = spec.capacity_retries or 0
+            capacity: int | None = spec.capacity_retries or 0
+            if budgets is not None:
+                budget, capacity = budgets
             self._id = job_id
             self._name = name
             self._base_name = name
             self._transport = chosen
             self._create_state = state
             self._resubmit = (
-                (resubmit or submit) if budget or capacity else None
+                (resubmit or submit) if budget != 0 or capacity != 0 else None
             )
             self._budget = budget
             self._capacity_budget = capacity
+            self._may_resubmit = may_resubmit
             self._attempts = [job_id]
         return self
 
@@ -680,6 +693,8 @@ class Job:
                     elapsed = poll.monotonic() - started
                     pause = min(pause, max(0.0, seconds - elapsed))
                 poll.sleep(pause)
+            if self._may_resubmit is not None and not self._may_resubmit():
+                return record
             self._submit_again(progress, reason)
             if seconds is not None:
                 left = max(0.0, seconds - (poll.monotonic() - started))
@@ -689,9 +704,10 @@ class Job:
         the job again after this record, else ``None``."""
         if self._resubmit is None:
             return None
-        if preempted(record) and self._preempted < self._budget:
+        if preempted(record) and _under(self._preempted, self._budget):
             return "preempted"
-        if unscheduled(record) and self._refused < self._capacity_budget:
+        capacity = self._capacity_budget
+        if unscheduled(record) and _under(self._refused, capacity):
             return "no-capacity"
         return None
 
@@ -699,15 +715,15 @@ class Job:
         assert self._resubmit is not None
         attempt = len(self._attempts) + 1
         if reason == "preempted":
-            message = (
-                f"preempted; resubmitting ({self._preempted + 1}/"
-                f"{self._budget})"
-            )
+            count, budget = self._preempted + 1, self._budget
+            message = "preempted; resubmitting"
         else:
-            message = (
-                "not enough resources to schedule it; resubmitting "
-                f"({self._refused + 1}/{self._capacity_budget})"
-            )
+            count, budget = self._refused + 1, self._capacity_budget
+            message = "not enough resources to schedule it; resubmitting"
+        if budget is None:
+            message += f" (attempt {attempt})"
+        else:
+            message += f" ({count}/{budget})"
         report(
             Status(
                 kind="resubmitted",
@@ -730,6 +746,11 @@ class Job:
         self._name = name
         self._record = None
         self._create_state = state
+
+
+def _under(count: int, budget: int | None) -> bool:
+    """Whether another resubmit fits the budget; ``None`` has no limit."""
+    return budget is None or count < budget
 
 
 def _send(

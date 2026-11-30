@@ -36,8 +36,6 @@ def new(
     bucket: Bucket,
     scripted: bool,
     definition: dict[str, Any],
-    preemption_retries: int,
-    capacity_retries: int = 0,
     caller_key: str | None = None,
     args_sha256: str | None = None,
 ) -> dict[str, Any]:
@@ -61,8 +59,9 @@ def new(
         },
         "definition": definition,
         "attempts": [],
-        "preemption_retries": preemption_retries,
-        "capacity_retries": capacity_retries,
+        # Set when the run starts: its time is up then, all attempts
+        # together.
+        "deadline": None,
         "caller_key": caller_key,
         "args_sha256": args_sha256,
     }

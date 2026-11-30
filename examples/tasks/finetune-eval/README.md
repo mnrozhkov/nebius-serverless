@@ -35,7 +35,7 @@ Prepares data on a CPU, fine-tunes `Qwen/Qwen2.5-0.5B` on a spot H100, evaluates
 
 | | |
 | --- | --- |
-| Jobs | 4: `prepare` and `report` on CPU, `finetune` and `evaluate` on a spot H100 with `preemption_retries=1` |
+| Jobs | 4: `prepare` and `report` on CPU, `finetune` and `evaluate` on a spot H100, created again after a preemption until their `timeout` |
 | Image | `docker.io/axolotlai/axolotl:main-20260309-py3.11-cu128-2.9.1` for the first three; `python:3.12-slim-bookworm` for `report` |
 | Disk | `500Gi` for the GPU jobs |
 | Timeout | `30m` prepare, `2h` fine-tune, `1h` evaluate, `10m` report |
@@ -63,7 +63,7 @@ model: s3://ns-workspace-<project id>/tasks/finetune/<time>/files/model/
 ## How to adapt it
 
 - Use your own data: change `prepare_wikitext` in `lib/data.py` to write your lines. The fine-tune and the evaluation read whatever files it returns.
-- Train longer: raise `max_steps` in `CONFIG`, and `preemption_retries` with it.
+- Train longer: raise `max_steps` in `CONFIG`, and `timeout` on `finetune` with it: it bounds all attempts together.
 - Add a step: write a function in `lib`, wrap it in an `ns.Task` with `local_libs=["lib"]`, and pass it a path an earlier step returned.
 
 ## Troubleshooting

@@ -29,7 +29,7 @@ The configs are data in the script: `BASE_CONFIG`, and the learning rate and LoR
 | | |
 | --- | --- |
 | Jobs | 3 training, 3 evaluation, 1 pick |
-| Machine | `gpu="h100"` for training and evaluation, spot (the default on a GPU), `preemption_retries=1`. The pick runs on CPU |
+| Machine | `gpu="h100"` for training and evaluation, spot (the default on a GPU). The pick runs on CPU |
 | Image | `docker.io/axolotlai/axolotl:main-20260309-py3.11-cu128-2.9.1`; the pick uses `python:3.12-slim-bookworm` |
 | Disk | `500Gi` for the GPU jobs |
 | Timeout | `2h` per training job, `1h` per evaluation |
@@ -64,6 +64,6 @@ In Prefect mode the link to the flow run comes first, and the runs' folders are 
 ## Troubleshooting
 
 - **Axolotl fails writing `debug.log`.** Keep `output_dir: /workspace/output` on the job's disk: Axolotl appends to its log, which the bucket mount doesn't support. `train` copies the output to the bucket when training ends.
-- **A training job ends in `ERROR` with `Preempted`.** It is created again once, and training starts over. Raise `preemption_retries` for longer runs.
+- **A training job ends in `ERROR` with `Preempted` or `NotEnoughResources`.** It is created again as the next attempt, until the task's `timeout` (all attempts together) runs out, and training starts over. Raise `timeout` for longer runs.
 - **A run waits in `PROVISIONING`.** The project may not have spot capacity or quota for three H100s at once.
 <!-- --8<-- [end:body] -->
