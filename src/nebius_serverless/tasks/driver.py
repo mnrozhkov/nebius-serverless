@@ -375,8 +375,9 @@ def job_settings(run: TaskRun) -> dict[str, str]:
 
     Keys, in order: ``Image``, ``Machine`` (as requested), ``Job type``
     (``spot`` or ``on-demand``), ``Max price`` for spot (see
-    ``max_price``), ``Timeout`` (all attempts together), ``Deadline``
-    (when the run's time is up, in UTC) once the run has started, then
+    ``max_price``), ``Timeout`` (all attempts together), ``Retries``
+    (until the timeout, without retry counts), ``Deadline`` (when the
+    run's time is up, in UTC) once the run has started, then
     ``Disk`` and ``Shared memory`` when set. Empty for a run without a
     record.
     """
@@ -408,6 +409,10 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     if timeout is not None:
         shown = duration(seconds) if seconds is not None else str(timeout)
         settings["Timeout"] = f"{shown} for all attempts together"
+    settings["Retries"] = (
+        "after every preemption or lack of capacity, until the timeout "
+        "(no retry count)"
+    )
     deadline = run._deadline()
     if deadline is not None:
         settings["Deadline"] = deadline.strftime("%Y-%m-%d %H:%M UTC")

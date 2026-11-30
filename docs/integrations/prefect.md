@@ -113,6 +113,7 @@ The same goes to the task run's log. `nebius-job` is rewritten in place, not ver
 - Job type: spot
 - Max price: $2.500 per GPU-hour (pricingpolicy-...)
 - Timeout: 6h for all attempts together
+- Retries: after every preemption or lack of capacity, until the timeout (no retry count)
 - Deadline: 2026-11-30 21:09 UTC
 - Machine given: gpu-l40s-d / 1gpu-16vcpu-96gb
 - Files: `s3://.../files/`

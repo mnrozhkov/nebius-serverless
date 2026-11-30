@@ -691,6 +691,10 @@ def test_the_job_settings_show_the_job_type_and_max_price(
     settings = driver_module.job_settings(run)
     assert settings["Job type"] == "spot"
     assert settings["Max price"] == capped
+    assert settings["Retries"] == (
+        "after every preemption or lack of capacity, until the timeout "
+        "(no retry count)"
+    )
     assert asked == ["pricingpolicy-a", "pricingpolicy-b"]  # looked up once
     market = ns.Task(double, image=IMAGE, gpu="h100", pricing="spot")
     settings = driver_module.job_settings(market.submit(1))
