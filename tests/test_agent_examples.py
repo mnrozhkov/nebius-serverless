@@ -195,17 +195,23 @@ def task_tools(
     transport = RunningTransport(tmp_path / "containers")
     monkeypatch.setattr(submit_module, "job_transport", lambda: transport)
     tools = _load(TASKS_AGENT, "tools")
-    task = tools.GENERATE.clone(function=fake_generate, image="python:3.12")
+    # The example's task options, with a function that needs no GPU.
+    task = ns.Task(
+        fake_generate,
+        image="python:3.12",
+        name=tools.GENERATE.name,
+        **tools.GENERATE._options,
+    )
     return tools.TaskTools(task, out_dir=tmp_path / "out"), transport
 
 
-def test_e4b_runs_sana_on_a_spot_h100_with_one_retry(example: None) -> None:
+def test_e4b_runs_sana_on_an_h100_with_the_task_default(example: None) -> None:
     tools = _load(TASKS_AGENT, "tools")
     task = tools.GENERATE
     assert task.image == tools.WORKER_IMAGE
     assert task._options["gpu"] == "h100"
-    assert task._options["pricing"] == "spot"
-    assert task._options["preemption_retries"] == 1
+    assert "pricing" not in task._options
+    assert "preemption_retries" not in task._options
     assert "pydantic_ai" not in (TASKS_AGENT / "tools.py").read_text()
 
 
@@ -217,12 +223,12 @@ def test_e4b_one_list_of_prompts_makes_one_job_and_a_retry_no_second(
     previews = [Path(path).read_bytes() for path in paths]
     assert previews == [b"jpeg-0", b"jpeg-1"]
     assert len(transport.bodies) == 1
-    # A forced retry of the same tool call reattaches to the same run.
+    # A forced retry of the same tool call returns the same run.
     again = tools.generate_keyframe_options(PROMPTS)
     assert again == paths
     assert len(transport.bodies) == 1
+    assert len(tools.runs) == 1
     assert tools.cancel_unfinished() == []
-    assert tools.runs[0].id == tools.runs[1].id
 
 
 def test_e4b_a_bad_call_is_refused_before_any_job(
@@ -234,7 +240,7 @@ def test_e4b_a_bad_call_is_refused_before_any_job(
         tools.generate_keyframe_options(["a"] * 5)
     with pytest.raises(module.ToolError, match="between 1 and 4"):
         tools.generate_keyframe_options([])
-    with pytest.raises(module.ToolError, match="before any GPU started"):
+    with pytest.raises(module.ToolError, match="must be a string"):
         tools.generate_keyframe_options([{1, 2}])
     assert transport.bodies == []
 
@@ -244,8 +250,8 @@ def test_e4b_an_interrupted_run_cancels_its_job(
 ) -> None:
     tools, transport = task_tools
     transport.run = False
-    run = tools.start(PROMPTS)
-    assert tools.cancel_unfinished() == [run.id]
+    key, run = tools.start(PROMPTS)
+    assert tools.cancel_unfinished() == [key]
     assert transport.cancels == [run.job.id]
 
 

@@ -5,9 +5,9 @@
 
 ```mermaid
 flowchart LR
-    t1["train lr-2e-4-r8<br>spot H100"] --> e1["evaluate<br>spot H100"]
-    t2["train lr-1e-4-r16<br>spot H100"] --> e2["evaluate<br>spot H100"]
-    t3["train lr-5e-5-r16<br>spot H100"] --> e3["evaluate<br>spot H100"]
+    t1["train lr-2e-4-r8<br>H100"] --> e1["evaluate<br>H100"]
+    t2["train lr-1e-4-r16<br>H100"] --> e2["evaluate<br>H100"]
+    t3["train lr-5e-5-r16<br>H100"] --> e3["evaluate<br>H100"]
     e1 & e2 & e3 --> pick["pick<br>CPU"]
 ```
 

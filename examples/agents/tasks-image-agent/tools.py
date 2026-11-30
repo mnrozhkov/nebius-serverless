@@ -5,9 +5,10 @@ turns the methods of ``TaskTools`` into Pydantic AI tools.
 
 The agent writes up to four prompts. One task makes all the images in
 one GPU job, which stops by itself: Sana loads once for all of them.
-This code decides everything that costs money: the image, the GPU, the
-number of prompts, and a caller key, so a retried tool call reattaches
-to its run instead of starting a second job.
+This code decides everything that costs money: the image, the GPU, and
+the number of prompts. It also keeps each call's run, so a retried tool
+call in the same process returns that run instead of starting a second
+job.
 """
 
 import base64
@@ -78,14 +79,12 @@ def generate_images(prompts: list[str], preview_px: int = 512) -> dict:
     }
 
 
-# One spot H100 job per call. A preempted job is created once more, as a
-# second attempt of the same run. The job stops by itself, or at 1 hour.
+# One H100 job per call, on-demand: the task default. The job stops by
+# itself, or at 1 hour.
 GENERATE = ns.Task(
     generate_images,
     image=WORKER_IMAGE,
     gpu="h100",
-    pricing="spot",
-    preemption_retries=1,
     timeout="1h",
     disk="500Gi",
 )
@@ -99,10 +98,10 @@ class ToolError(Exception):
 
 
 def prompts_key(prompts: list[str]) -> str:
-    """The caller key of a list of prompts.
+    """The key of a list of prompts.
 
-    The same prompts give the same key, so a retried tool call returns
-    the run it started, even from a new process. A run that failed is
+    The same prompts give the same key, so a retried tool call in the
+    same process returns the run it started. A run that failed is
     returned as it is: change the prompts to try again.
     """
     text = json.dumps(prompts, separators=(",", ":"))
@@ -117,7 +116,7 @@ class TaskTools:
     ) -> None:
         self.task = task
         self.out_dir = Path(out_dir)
-        self.runs: list[Any] = []
+        self.runs: dict[str, Any] = {}
         self.ended: set[str] = set()
         self._lock = threading.Lock()
 
@@ -127,52 +126,58 @@ class TaskTools:
         Waits for the job. The full PNGs stay in the run's folder in the
         bucket, at ``run.output_uri``.
         """
-        run = self.start(prompts)
+        key, run = self.start(prompts)
         try:
             result = run.result()
         finally:
             with self._lock:
-                self.ended.add(run.id)
-        return self._previews(run, result)
+                self.ended.add(key)
+        return self._previews(key, run, result)
 
-    def start(self, prompts: list[str]) -> Any:
-        """Check the call with a dry run, then submit it under its key."""
+    def start(self, prompts: list[str]) -> tuple[str, Any]:
+        """Submit the call, or return the run of the same prompts.
+
+        Returns the prompts' key and the run.
+        """
         count = len(prompts) if isinstance(prompts, list) else 0
         if not 1 <= count <= MAX_PROMPTS:
             raise ToolError(f"Send between 1 and {MAX_PROMPTS} prompts.")
-        try:
-            # Checks the arguments and builds the request. Creates nothing.
-            self.task.dry_run(prompts)
-        except ns.ValidationError as exc:
-            raise ToolError(
-                f"The call was refused before any GPU started: {exc}"
-            ) from None
-        run = self.task.clone(key=prompts_key(prompts)).submit(prompts)
-        print(
-            f"Run {run.id}, job {run.job.id}. To reconnect after a crash: "
-            f"ns.tasks.get({run.id!r})"
-        )
+        if not all(isinstance(prompt, str) for prompt in prompts):
+            raise ToolError("Each prompt must be a string.")
+        key = prompts_key(prompts)
         with self._lock:
-            self.runs.append(run)
-        return run
+            if key in self.runs:
+                return key, self.runs[key]
+            try:
+                # Checks the arguments before it creates the job.
+                run = self.task.submit(prompts)
+            except ns.ValidationError as exc:
+                raise ToolError(
+                    f"The call was refused before any GPU started: {exc}"
+                ) from None
+            self.runs[key] = run
+        print(f"Job {run.job.id}: {key}")
+        return key, run
 
     def cancel_unfinished(self) -> list[str]:
-        """Cancel the runs that haven't ended. Returns their run ids.
+        """Cancel the runs that haven't ended. Returns their keys.
 
         ``run_agent`` calls this when the agent run breaks. A run that
         ended is left alone.
         """
         cancelled = []
         with self._lock:
-            for run in self.runs:
-                if run.id not in self.ended:
+            for key, run in self.runs.items():
+                if key not in self.ended:
                     run.cancel()
-                    cancelled.append(run.id)
+                    cancelled.append(key)
         return cancelled
 
-    def _previews(self, run: Any, result: dict[str, Any]) -> list[str]:
+    def _previews(
+        self, key: str, run: Any, result: dict[str, Any]
+    ) -> list[str]:
         """Save the JPEG previews here; their paths."""
-        folder = self.out_dir / run.id.rsplit("/", 1)[-1]
+        folder = self.out_dir / key
         folder.mkdir(parents=True, exist_ok=True)
         paths = []
         for i, preview in enumerate(result["previews"]):
