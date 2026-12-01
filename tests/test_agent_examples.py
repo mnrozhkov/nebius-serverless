@@ -199,13 +199,14 @@ def task_tools(
     return tools.TaskTools(task, out_dir=tmp_path / "out"), transport
 
 
-def test_e4b_runs_sana_on_a_spot_h100_with_one_retry(example: None) -> None:
+def test_e4b_runs_sana_on_a_spot_h100(example: None) -> None:
     tools = _load(TASKS_AGENT, "tools")
     task = tools.GENERATE
     assert task.image == tools.WORKER_IMAGE
     assert task._options["gpu"] == "h100"
     assert task._options["pricing"] == "spot"
-    assert task._options["preemption_retries"] == 1
+    # Retried after a preemption until its timeout: no retry count.
+    assert "preemption_retries" not in task._options
     assert "pydantic_ai" not in (TASKS_AGENT / "tools.py").read_text()
 
 

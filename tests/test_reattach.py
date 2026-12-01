@@ -28,6 +28,7 @@ from nebius_serverless.jobs.job import (
     NOT_ENOUGH_RESOURCES_CODE,
     PREEMPTED_CODE,
 )
+from nebius_serverless.tasks import attempts as attempts_module
 from nebius_serverless.tasks import driver
 from nebius_serverless.tasks import record as record_module
 from nebius_serverless.tasks import run as run_module
@@ -35,7 +36,7 @@ from nebius_serverless.tasks import runtime as runner_module
 from nebius_serverless.tasks import storage as storage_module
 from nebius_serverless.tasks import submit as submit_module
 
-SPOT = {"gpu": "h100", "pricing": "spot", "preemption_retries": 1}
+SPOT = {"gpu": "h100", "pricing": "spot"}
 REFUSAL = (
     "Requested resources are currently unavailable.\n"
     "Try again later | or choose a different platform or preset"
@@ -403,7 +404,7 @@ def resumes(steps):
 def test_a_task_refuses_restart_attempts() -> None:
     with pytest.raises(ns.ValidationError, match="restart_attempts") as caught:
         ns.Task(double, image=IMAGE, restart_attempts=1)
-    assert "preemption_retries" in caught.value.recovery
+    assert "until its timeout" in caught.value.recovery
 
 
 def test_the_second_attempt_returns_its_own_value(
@@ -484,32 +485,48 @@ def test_files_survive_and_the_attempt_number_is_set(
     assert {item["NS_TASK_RUN"] for item in variables} == {run.id}
 
 
-def test_a_used_up_budget_names_the_preemptions_and_the_run(
+def test_preemptions_are_retried_without_a_count(
     backend: FakeBackend, nebius: Nebius
 ) -> None:
-    nebius.preempt = {1, 2}
-    run = ns.Task(double, image=IMAGE, **SPOT).submit(1)
+    nebius.preempt = {1, 2, 3}
+    run = ns.Task(double, image=IMAGE, **SPOT).submit(4)
+    assert run.result() == 8
+    assert [a["reason"] for a in run.attempts] == [
+        "first",
+        "preempted",
+        "preempted",
+        "preempted",
+    ]
+
+
+def _late(monkeypatch: pytest.MonkeyPatch, seconds_left: int) -> None:
+    """From now on the run's clock reads ``seconds_left`` before the
+    deadline of a run started at the fixture's time with a 1h timeout."""
+    start = datetime(2026, 11, 24, 15, 39, 22, tzinfo=timezone.utc)
+    from datetime import timedelta
+
+    late = start + timedelta(seconds=3600 - seconds_left)
+    monkeypatch.setattr(attempts_module, "_now", lambda: late)
+
+
+def test_a_preemption_with_too_little_time_left_fails_the_run(
+    backend: FakeBackend, nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = datetime(2026, 11, 24, 15, 39, 22, tzinfo=timezone.utc)
+    monkeypatch.setattr(attempts_module, "_now", lambda: start)
+    nebius.preempt = {1}
+    run = ns.Task(double, image=IMAGE, timeout="1h", **SPOT).submit(1)
+    _late(monkeypatch, seconds_left=60)  # under MIN_ATTEMPT_SECONDS
     with pytest.raises(ns.TaskFailed) as caught:
         run.result()
     message = str(caught.value)
-    assert "preempted 2 times" in message
+    assert "was preempted" in message
+    assert "timeout (1h) is used up after 1 attempt" in message
     assert run.id in message
-    assert "budget (1)" in message
-    assert len(nebius.bodies) == 2
-
-
-def test_without_a_budget_a_preemption_says_how_to_retry(
-    backend: FakeBackend, nebius: Nebius
-) -> None:
-    nebius.preempt = {1}
-    run = ns.Task(double, image=IMAGE, gpu="h100", pricing="spot").submit(1)
-    with pytest.raises(ns.TaskFailed, match="preempted once") as caught:
-        run.result()
-    assert "preemption_retries=N" in caught.value.recovery
     assert len(nebius.bodies) == 1
 
 
-ON_DEMAND = {"gpu": "h100", "pricing": "on-demand", "capacity_retries": 1}
+ON_DEMAND = {"gpu": "h100", "pricing": "on-demand"}
 
 
 def test_an_unscheduled_run_gets_another_attempt(
@@ -524,8 +541,10 @@ def test_an_unscheduled_run_gets_another_attempt(
     ]
     record = _record(backend, run.id)
     assert record["attempts"][0]["code"] == NOT_ENOUGH_RESOURCES_CODE  # type: ignore[index]
-    assert record["capacity_retries"] == 1
-    assert record["preemption_retries"] == 0
+    # No retry counts: the run's deadline bounds its attempts.
+    assert "capacity_retries" not in record
+    assert "preemption_retries" not in record
+    assert record["deadline"]
 
 
 def test_get_after_a_refusal_resubmits_once(
@@ -539,13 +558,13 @@ def test_get_after_a_refusal_resubmits_once(
     assert len(nebius.bodies) == 2
 
 
-def test_a_reattached_run_keeps_its_preemption_budget_after_a_refusal(
+def test_a_reattached_run_is_retried_after_a_refusal_and_a_preemption(
     backend: FakeBackend, nebius: Nebius
 ) -> None:
     nebius.refuse = {1}
     nebius.idle = {2}
     nebius.states = ["RUNNING"]
-    task = ns.Task(double, image=IMAGE, **SPOT, capacity_retries=1)
+    task = ns.Task(double, image=IMAGE, **SPOT)
     run = task.submit(5)
     with pytest.raises(ns.WaitTimeout):
         run.result(timeout=120)
@@ -561,30 +580,20 @@ def test_a_reattached_run_keeps_its_preemption_budget_after_a_refusal(
     ]
 
 
-def test_a_used_up_capacity_budget_says_so(
-    backend: FakeBackend, nebius: Nebius
+def test_a_refusal_with_too_little_time_left_fails_the_run(
+    backend: FakeBackend, nebius: Nebius, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    nebius.refuse = {1, 2}
-    run = ns.Task(double, image=IMAGE, **ON_DEMAND).submit(1)
+    start = datetime(2026, 11, 24, 15, 39, 22, tzinfo=timezone.utc)
+    monkeypatch.setattr(attempts_module, "_now", lambda: start)
+    nebius.refuse = {1}
+    run = ns.Task(double, image=IMAGE, timeout="1h", **ON_DEMAND).submit(1)
+    _late(monkeypatch, seconds_left=60)
     with pytest.raises(ns.TaskFailed) as caught:
         run.result()
     message = str(caught.value)
-    assert "could not be scheduled 2 times" in message
+    assert "could not be scheduled" in message
     assert "NotEnoughResources" in message
-    assert "budget (1)" in message
-    assert len(nebius.bodies) == 2
-
-
-def test_without_a_capacity_budget_a_refusal_says_how_to_retry(
-    backend: FakeBackend, nebius: Nebius
-) -> None:
-    nebius.refuse = {1}
-    run = ns.Task(double, image=IMAGE, gpu="h100").submit(1)
-    with pytest.raises(
-        ns.TaskFailed, match="could not be scheduled once"
-    ) as caught:
-        run.result()
-    assert "capacity_retries=N" in caught.value.recovery
+    assert "timeout (1h) is used up after 1 attempt" in message
     assert len(nebius.bodies) == 1
 
 

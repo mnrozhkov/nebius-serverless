@@ -344,10 +344,10 @@ def test_axolotl_sweep_tasks_trains_evaluates_and_picks(
         assert config["base_model"] == "Qwen/Qwen2.5-0.5B"
         assert config["output_dir"] == "/workspace/output"
         assert "name" not in config
-    # Spot (the GPU default) with one retry; the pick on a CPU.
+    # Spot (the GPU default), retried until its timeout; the pick on a CPU.
     assert module.train._options["gpu"] == "h100"
     assert "pricing" not in module.train._options
-    assert module.train._options["preemption_retries"] == 1
+    assert "preemption_retries" not in module.train._options
     assert module.evaluate._options["gpu"] == "h100"
     assert "gpu" not in module.pick._options
     assert module.train.inputs == ("name", "config")

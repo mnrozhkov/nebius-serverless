@@ -134,15 +134,17 @@ def test_capacity_retries_round_trips_through_yaml(tmp_path: Path) -> None:
     assert ns.JobSpec.from_yaml(path).capacity_retries == 4
 
 
-def test_a_task_accepts_capacity_retries_on_demand() -> None:
+def test_a_task_refuses_capacity_retries() -> None:
+    # A task makes a new attempt after every lack of capacity until its
+    # timeout; a retry count is for a plain job.
     def work() -> None:
         pass
 
-    task = ns.Task(
-        work,
-        image="python:3.12",
-        gpu="h100",
-        pricing="on-demand",
-        capacity_retries=2,
-    )
-    assert task._options["capacity_retries"] == 2
+    with pytest.raises(ns.ValidationError, match="capacity_retries"):
+        ns.Task(
+            work,
+            image="python:3.12",
+            gpu="h100",
+            pricing="on-demand",
+            capacity_retries=2,
+        )
