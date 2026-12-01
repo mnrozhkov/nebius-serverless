@@ -4,7 +4,8 @@ Each task run gets three Markdown artifacts: ``nebius-job`` and
 ``inputs`` when the job has started, and ``outputs`` when it has ended.
 ``nebius-job`` first lists what every attempt asks for (the image, the
 machine, pricing, timeout, disk, where the files are), then a table with
-one row per attempt: its number, its state (provisioning, completed,
+one row per attempt: its number, when it was made (UTC), its state
+(provisioning, completed,
 preempted, no capacity, failed, ...) and its job's name, linked to the
 job in the console. It is rewritten in place each time an
 attempt is created or ends. The same goes to the task run's log.
@@ -16,6 +17,7 @@ console's job page.
 
 import json
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any
 
 from ...tasks.driver import TaskRun, console_url, job_settings, watch_attempts
@@ -129,6 +131,20 @@ def state(attempt: Mapping[str, Any]) -> str:
     return str(raw).lower().replace("_", " ")
 
 
+def _created(attempt: Mapping[str, Any]) -> str:
+    """When an attempt was made, as ``YYYY-MM-DD HH:MM:SS`` in UTC."""
+    text = attempt.get("created_at")
+    if not text:
+        return ""
+    try:
+        when = datetime.fromisoformat(str(text))
+    except ValueError:
+        return str(text)
+    if when.tzinfo is not None:
+        when = when.astimezone(timezone.utc)
+    return when.strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _job_url(project: str, job_id: str) -> str:
     return console_url(project, job_id) or CONSOLE_JOB_URL.replace(
         "{project}", project
@@ -156,14 +172,17 @@ def job_markdown(run: TaskRun) -> str:
         "",
         "#### Attempts",
         "",
-        "| # | State | Job |",
-        "| --- | --- | --- |",
+        "| # | Created (UTC) | State | Job |",
+        "| --- | --- | --- | --- |",
     ]
     for item in attempts:
         job_id = item.get("job_id")
         text = item.get("name") or job_id
         job = f"[{text}]({_job_url(run.project, job_id)})" if job_id else ""
-        lines.append(f"| {item.get('n')} | {state(item)} | {job} |")
+        created = _created(item)
+        lines.append(
+            f"| {item.get('n')} | {created} | {state(item)} | {job} |"
+        )
     return "\n".join(lines)
 
 

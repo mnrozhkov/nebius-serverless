@@ -19,6 +19,7 @@ from fakes import FakeTransport
 import nebius_serverless as ns
 from nebius_serverless.core.transport import CreateResult
 from nebius_serverless.images.image import Image
+from nebius_serverless.tasks import record as record_module
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import runtime as runner_module
 from nebius_serverless.tasks import storage as storage_module
@@ -149,6 +150,9 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         submit_module,
         "_now",
         lambda: datetime(2026, 11, 24, 15, 39, 22, tzinfo=timezone.utc),
+    )
+    monkeypatch.setattr(
+        record_module, "_now", lambda: "2026-11-24T15:39:22+00:00"
     )
     submit_module._stamps.clear()
     yield

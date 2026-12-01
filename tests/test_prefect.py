@@ -776,9 +776,9 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     assert shown.splitlines()[-5:] == [
         "#### Attempts",
         "",
-        "| # | State | Job |",
-        "| --- | --- | --- |",
-        f"| 1 | provisioning | [double-{STAMP}](https://console.nebius.com/"
+        "| # | Created (UTC) | State | Job |",
+        "| --- | --- | --- | --- |",
+        f"| 1 | 2026-11-24 15:39:22 | provisioning | [double-{STAMP}](https://console.nebius.com/"
         "project-1/serverless/"
         "job/job-1) |",
     ]

@@ -29,6 +29,7 @@ from nebius_serverless.jobs.job import (
     PREEMPTED_CODE,
 )
 from nebius_serverless.tasks import driver
+from nebius_serverless.tasks import record as record_module
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import runtime as runner_module
 from nebius_serverless.tasks import storage as storage_module
@@ -39,6 +40,10 @@ REFUSAL = (
     "Requested resources are currently unavailable.\n"
     "Try again later | or choose a different platform or preset"
 )
+
+
+# When the fixture says every attempt was made (record._now).
+AT = "2026-11-24 15:39:22"
 
 
 class Nebius(RunningTransport):
@@ -123,6 +128,9 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         submit_module,
         "_now",
         lambda: datetime(2026, 11, 24, 15, 39, 22, tzinfo=timezone.utc),
+    )
+    monkeypatch.setattr(
+        record_module, "_now", lambda: "2026-11-24T15:39:22+00:00"
     )
     clock = FakeClock()
     monkeypatch.setattr(
@@ -261,8 +269,8 @@ def test_any_attempt_reaches_the_latest_result(
     assert run.result() == 14
     page = "https://console.nebius.com/project-1/serverless/job"
     assert artifacts.job_markdown(run).splitlines()[-2:] == [
-        f"| 1 | preempted | [double-{STAMP}]({page}/aijob-job-1) |",
-        f"| 2 | completed | [double-{STAMP}-r2]({page}/aijob-job-2) |",
+        f"| 1 | {AT} | preempted | [double-{STAMP}]({page}/aijob-job-1) |",
+        f"| 2 | {AT} | completed | [double-{STAMP}-r2]({page}/aijob-job-2) |",
     ]
     assert run.job.attempts == ["aijob-job-1", "aijob-job-2"]
     record = _record(backend, run.id)
@@ -296,8 +304,8 @@ def test_a_preempted_job_that_ends_failed_gets_another_attempt(
     ]
     page = "https://console.nebius.com/project-1/serverless/job"
     assert artifacts.job_markdown(run).splitlines()[-2:] == [
-        f"| 1 | preempted | [double-{STAMP}]({page}/aijob-job-1) |",
-        f"| 2 | completed | [double-{STAMP}-r2]({page}/aijob-job-2) |",
+        f"| 1 | {AT} | preempted | [double-{STAMP}]({page}/aijob-job-1) |",
+        f"| 2 | {AT} | completed | [double-{STAMP}-r2]({page}/aijob-job-2) |",
     ]
 
 
@@ -607,18 +615,18 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
     assert before.splitlines()[-5:] == [
         "#### Attempts",
         "",
-        "| # | State | Job |",
-        "| --- | --- | --- |",
-        f"| 1 | provisioning | [double-{STAMP}](https://c.test/project-1/"
+        "| # | Created (UTC) | State | Job |",
+        "| --- | --- | --- | --- |",
+        f"| 1 | 2026-11-24 15:39:22 | provisioning | [double-{STAMP}](https://c.test/project-1/"
         "aijob-job-1) |",
     ]
     assert run.result() == 4
     after = artifacts.job_markdown(run)
     assert "- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb" in after
     assert after.splitlines()[-2:] == [
-        f"| 1 | no capacity | [double-{STAMP}](https://c.test/project-1/"
+        f"| 1 | 2026-11-24 15:39:22 | no capacity | [double-{STAMP}](https://c.test/project-1/"
         "aijob-job-1) |",
-        f"| 2 | completed | [double-{STAMP}-r2](https://c.test/project-1/"
+        f"| 2 | 2026-11-24 15:39:22 | completed | [double-{STAMP}-r2](https://c.test/project-1/"
         "aijob-job-2) |",
     ]
     assert run.attempts[0]["message"] == " ".join(REFUSAL.split())
@@ -642,8 +650,8 @@ def test_watchers_hear_each_new_attempt_and_each_end(
         [(1, "ERROR"), (2, None)],
         [(1, "ERROR"), (2, "COMPLETED")],
     ]
-    assert shown[0].startswith("| 2 | running |")
-    assert shown[1].startswith("| 2 | completed |")
+    assert shown[0].startswith("| 2 | 2026-11-24 15:39:22 | running |")
+    assert shown[1].startswith("| 2 | 2026-11-24 15:39:22 | completed |")
 
 
 def test_a_failing_watcher_does_not_fail_the_run(
@@ -683,8 +691,12 @@ def test_a_prefect_task_run_rewrites_its_job_artifact_per_attempt(
             ]
     assert len(found) == 1
     data = str(found[0].data)
-    assert f"| 1 | no capacity | [double-{STAMP}](" in data
-    assert f"| 2 | completed | [double-{STAMP}-r2](" in data
+    assert (
+        f"| 1 | 2026-11-24 15:39:22 | no capacity | [double-{STAMP}](" in data
+    )
+    assert (
+        f"| 2 | 2026-11-24 15:39:22 | completed | [double-{STAMP}-r2](" in data
+    )
     assert (
         found[0].description == "Nebius job aijob-job-2 of double, attempt 2"
     )

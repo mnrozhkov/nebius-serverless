@@ -197,7 +197,8 @@ class TaskRun:
         """The run's attempts, oldest first: one Nebius job each.
 
         Each is a dict with ``n`` (from 1), ``job_id``, ``name`` (the
-        job's name), ``state``, ``started_at``, ``finished_at``,
+        job's name), ``created_at`` (when the attempt was made, ISO
+        8601 in UTC), ``state``, ``started_at``, ``finished_at``,
         ``reason`` (``"first"``, ``"preempted"``, or ``"no-capacity"``
         after Nebius could not schedule the attempt before it), and,
         once the job has ended, ``code`` and ``message`` (why it failed,
@@ -217,6 +218,7 @@ class TaskRun:
                     "n",
                     "job_id",
                     "name",
+                    "created_at",
                     "state",
                     "started_at",
                     "finished_at",
