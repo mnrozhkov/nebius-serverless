@@ -1,6 +1,6 @@
 # What's new
 
-## Unreleased
+## 0.3.0
 
 - **Task attempts.** A task whose job is preempted, or that Nebius has no machine for (`NotEnoughResources`), gets a new job as the next attempt of the same run, while `result()` waits. There is no retry count: the task's `timeout` bounds the run, all attempts together. `run.attempts` lists them, `NS_TASK_ATTEMPT` tells the job its number, and files in `$NS_OUTPUT_DIR` survive between attempts. Jobs are unchanged: `ns.Job` never creates a job again. See [Pricing, restarts and preemption](reference/tasks.md#pricing-restarts-and-preemption).
 - **Run names.** `task.submit(..., name="shard0")` names the run and its jobs `shard0-<UTC time>`, and a Prefect task run `shard0`.
