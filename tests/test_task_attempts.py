@@ -129,7 +129,9 @@ def test_a_preempted_attempt_is_created_again_with_the_time_left(
     backend: FakeBackend, nebius: Nebius
 ) -> None:
     nebius.plan = {1: "preempt"}
-    run = ns.Task(double, image=IMAGE, gpu="h100", timeout="2h").submit(21)
+    run = ns.Task(
+        double, image=ns.Image(IMAGE), gpu="h100", timeout="2h"
+    ).submit(21)
     assert run.result() == 42
     assert _names(nebius) == [f"double-{STAMP}", f"double-{STAMP}-r2"]
     assert [_env(nebius, n)["NS_TASK_ATTEMPT"] for n in (1, 2)] == ["1", "2"]
@@ -147,7 +149,7 @@ def test_a_failed_job_with_code_preempted_is_retried(
     backend: FakeBackend, nebius: Nebius
 ) -> None:
     nebius.plan = {1: "failed-preempt"}
-    run = ns.Task(double, image=IMAGE, gpu="h100").submit(1)
+    run = ns.Task(double, image=ns.Image(IMAGE), gpu="h100").submit(1)
     assert run.result() == 2
     assert [a["reason"] for a in run.attempts] == ["first", "preempted"]
 
@@ -156,7 +158,7 @@ def test_no_capacity_waits_then_makes_another_attempt(
     backend: FakeBackend, nebius: Nebius, clock: FakeClock
 ) -> None:
     nebius.plan = {1: "refuse"}
-    run = ns.Task(double, image=IMAGE, gpu="h100").submit(3)
+    run = ns.Task(double, image=ns.Image(IMAGE), gpu="h100").submit(3)
     assert run.result() == 6
     # One poll of each job, and the pause between them.
     assert clock.now == 60 + attempts_module.CAPACITY_PAUSE + 60
@@ -168,7 +170,9 @@ def test_attempts_stop_when_the_timeout_is_used_up(
     backend: FakeBackend, nebius: Nebius
 ) -> None:
     nebius.every = "preempt"
-    run = ns.Task(double, image=IMAGE, gpu="h100", timeout="10m").submit(1)
+    run = ns.Task(
+        double, image=ns.Image(IMAGE), gpu="h100", timeout="10m"
+    ).submit(1)
     with pytest.raises(ns.TaskFailed) as caught:
         run.result()
     # A minute per attempt; none starts with under 5 minutes left.
@@ -185,7 +189,9 @@ def test_no_capacity_until_the_timeout_says_so(
     backend: FakeBackend, nebius: Nebius
 ) -> None:
     nebius.every = "refuse"
-    run = ns.Task(double, image=IMAGE, gpu="h100", timeout="10m").submit(1)
+    run = ns.Task(
+        double, image=ns.Image(IMAGE), gpu="h100", timeout="10m"
+    ).submit(1)
     with pytest.raises(ns.TaskFailed, match="NotEnoughResources"):
         run.result()
     # Two minutes per attempt: a poll and the pause.
@@ -198,7 +204,7 @@ def test_a_result_left_by_a_preempted_attempt_is_never_returned(
     # Attempt 1 writes its result and is then preempted; attempt 2
     # fails before it writes anything.
     nebius.plan = {1: "late-preempt", 2: "fail"}
-    run = ns.Task(double, image=IMAGE, gpu="h100").submit(5)
+    run = ns.Task(double, image=ns.Image(IMAGE), gpu="h100").submit(5)
     assert backend.exists(None, f"tasks/double/{STAMP}/result.json")  # type: ignore[arg-type]
     with pytest.raises(ns.TaskFailed, match="ended FAILED without a result"):
         run.result()
@@ -213,7 +219,7 @@ def test_a_script_attempt_writes_its_own_outputs(
         command='outputs[word]="$(echo ${inputs[word]} | tr a-z A-Z)"',
         inputs=["word"],
         name="shout",
-        image=IMAGE,
+        image=ns.Image(IMAGE),
     )
     run = task.submit(word="hi")
     assert run.result() == {"word": "HI"}
@@ -228,7 +234,7 @@ def test_other_endings_are_not_retried(
 ) -> None:
     if outcome:
         nebius.plan = {1: outcome}
-    run = ns.Task(double, image=IMAGE).submit(1)
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(1)
     if outcome:
         with pytest.raises(ns.TaskFailed):
             run.result()
@@ -250,7 +256,9 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
         "platform": "gpu-h100-sxm",
         "preset": "1gpu-16vcpu-200gb",
     }
-    run = ns.Task(double, image=IMAGE, gpu="h100", timeout="2h").submit(2)
+    run = ns.Task(
+        double, image=ns.Image(IMAGE), gpu="h100", timeout="2h"
+    ).submit(2)
     before = artifacts.job_markdown(run)
     assert before.splitlines()[:3] == [
         "### Nebius job of `double`",
@@ -280,7 +288,7 @@ def test_watchers_hear_each_end_and_each_new_attempt(
     backend: FakeBackend, nebius: Nebius
 ) -> None:
     nebius.plan = {1: "preempt"}
-    run = ns.Task(double, image=IMAGE, gpu="h100").submit(2)
+    run = ns.Task(double, image=ns.Image(IMAGE), gpu="h100").submit(2)
     seen: list[list[tuple[object, object]]] = []
     driver.watch_attempts(
         run, lambda: seen.append([(a["n"], a["state"]) for a in run.attempts])
@@ -296,7 +304,7 @@ def test_watchers_hear_each_end_and_each_new_attempt(
 def test_a_failing_watcher_does_not_fail_the_run(
     backend: FakeBackend, nebius: Nebius
 ) -> None:
-    run = ns.Task(double, image=IMAGE).submit(2)
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(2)
 
     def boom() -> None:
         raise RuntimeError("watcher")
@@ -314,7 +322,7 @@ def test_a_prefect_task_run_rewrites_its_job_artifact_per_attempt(
     from prefect.testing.utilities import prefect_test_harness
 
     nebius.plan = {1: "refuse"}
-    doubled = prefect_task(ns.Task(double, image=IMAGE, gpu="h100"))
+    doubled = prefect_task(ns.Task(double, image=ns.Image(IMAGE), gpu="h100"))
 
     @flow
     def pipeline() -> int:

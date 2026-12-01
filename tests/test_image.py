@@ -421,3 +421,16 @@ def test_a_task_and_a_flow_keep_a_reference_as_a_string() -> None:
         operation="test",
     )
     assert driver.image == PUBLIC
+
+
+def test_a_task_takes_only_an_image_not_a_string() -> None:
+    def work(x: int) -> int:
+        return x
+
+    with pytest.raises(ns.ValidationError, match="ns.Image") as caught:
+        ns.Task(work, image="python:3.12-slim-bookworm", timeout="10m")
+    assert "image=ns.Image('python:3.12-slim-bookworm')" in str(
+        caught.value.recovery
+    )
+    task = ns.Task(work, image=ns.Image("python:3.12-slim-bookworm"))
+    assert task.image == "python:3.12-slim-bookworm"

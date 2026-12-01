@@ -31,7 +31,7 @@ ns.Task(
 | `function` | one of these two | A plain Python function, not `async`. Its arguments and return value must be JSON values. |
 | `command` | one of these two | A bash script, run with `set -e`. The image needs bash 4 or newer. |
 | `inputs` | no | A script's input names: letters, digits, and underscores. Not used with a function, whose inputs are its arguments. |
-| `image` | yes | An [`ns.Image`](images.md), built on the first run and reused after that, or an image reference such as `python:3.12-slim-bookworm`. A function task needs `python3` in the image. |
+| `image` | yes | An [`ns.Image`](images.md): of an existing image, such as `ns.Image("python:3.12-slim-bookworm")`, or of a Dockerfile, built on the first run and reused after that. A plain string raises `ValidationError`: wrap it in `ns.Image(...)`. A function task needs `python3` in the image. |
 | `local_libs` | no | Import names of local packages or modules to send with the task, such as `["mylib"]` or `["mylib.training"]`. |
 | `name` | for a script | The task's name. Defaults to the function's name. Lowercased, with other characters turned into hyphens, at most 40 characters. Each run's job is named `<name>-<UTC time>`. |
 | `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing` (on-demand by default, on a GPU too), `timeout` (default `24h`), `disk`, `volumes`, `env`, `secrets`, `restart_attempts`, `profile`, `project`, and the rest. They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. |
@@ -56,7 +56,7 @@ A script reads its inputs from the bash array `inputs`, and returns values by se
 ```python
 hello = ns.Task(
     name="hello",
-    image="python:3.12-slim-bookworm",
+    image=ns.Image("python:3.12-slim-bookworm"),
     inputs=["who"],
     command='outputs[greeting]="hello ${inputs[who]}"',
 )

@@ -29,8 +29,10 @@ def add_numbers(values: list[int]) -> int:
     return sum(values)
 
 
-square = ns.Task(square_number, name="square", image=IMAGE, timeout="10m")
-add = ns.Task(add_numbers, name="add", image=IMAGE, timeout="10m")
+square = ns.Task(
+    square_number, name="square", image=ns.Image(IMAGE), timeout="10m"
+)
+add = ns.Task(add_numbers, name="add", image=ns.Image(IMAGE), timeout="10m")
 
 
 def pipeline(n: int = 3) -> int:

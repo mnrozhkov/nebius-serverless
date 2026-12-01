@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.profile import resolve_location
-from ..core.recipe import INJECT_FILE_MAX_BYTES, validate_image
+from ..core.recipe import INJECT_FILE_MAX_BYTES
 from ..errors import ValidationError
 from ..images.image import Image, plain_image
 from ..jobs.job import Job
@@ -89,8 +89,9 @@ class Task:
         function: The function to run.
         command: A bash script to run instead of a function.
         inputs: The names of a script's inputs.
-        image: An ``ns.Image``, built on the first run, or an image
-            reference.
+        image: An ``ns.Image``: of an existing image, such as
+            ``ns.Image("python:3.12-slim")``, or of a Dockerfile, built
+            on the first run. A plain string is refused.
         local_libs: Import names of local packages or modules to send
             with the task, such as ``"tasks"`` or ``"tasks.training"``.
         name: The task's name. Defaults to the function's name. Required
@@ -106,12 +107,14 @@ class Task:
         def double(x):
             return 2 * x
 
-        task = ns.Task(double, image="python:3.12-slim", timeout="10m")
+        task = ns.Task(
+            double, image=ns.Image("python:3.12-slim"), timeout="10m"
+        )
         task(x=21)  # 42
 
         hello = ns.Task(
             name="hello",
-            image="python:3.12-slim",
+            image=ns.Image("python:3.12-slim"),
             inputs=["who"],
             command='outputs[greeting]="hello ${inputs[who]}"',
         )
@@ -126,7 +129,7 @@ class Task:
         *,
         command: str | None = None,
         inputs: Sequence[str] | None = None,
-        image: Image | str,
+        image: Image,
         local_libs: Sequence[str] = (),
         name: str | None = None,
         **job_options: Any,
@@ -136,12 +139,20 @@ class Task:
                 "Pass exactly one of a function or command.",
                 operation=_OP,
             )
+        if not isinstance(image, Image):
+            raise ValidationError(
+                "A task's image is an ns.Image, not "
+                f"{type(image).__name__} {image!r}.",
+                operation=_OP,
+                recovery=(
+                    "Wrap an existing image's reference: "
+                    f"image=ns.Image({str(image)!r}); or build one: "
+                    "image=ns.Image(dockerfile=...)."
+                ),
+            )
         # An existing image is kept as its reference: nothing to build.
-        self.image: Image | str = (
-            plain_image(image)
-            if isinstance(image, Image)
-            else validate_image(image)
-        )
+        # A task made from a record holds the built image's reference.
+        self.image: Image | str = plain_image(image)
         self.local_libs = validate_libs(local_libs)
         self._options = validate_options(job_options)
         self.function = function

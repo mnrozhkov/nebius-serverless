@@ -135,6 +135,6 @@ def aggregate_results(
 aggregate = ns.Task(
     aggregate_results,
     name="aggregate-results",
-    image="python:3.12-slim-bookworm",
+    image=ns.Image("python:3.12-slim-bookworm"),
     timeout="10m",
 )

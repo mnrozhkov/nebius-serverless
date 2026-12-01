@@ -7,6 +7,7 @@
 - **Prefect `nebius-job` artifact.** What every attempt asks for (machine, job type, max price, timeout, deadline), then one row per attempt, rewritten in place as attempts are made. See [Task runs in Prefect](integrations/prefect.md#task-runs-in-prefect).
 - **Service-account flows.** A flow submitted with a service-account key gives its job the key, so a run may last its whole `timeout`. See [Server and login](integrations/prefect.md#server-and-login).
 - **Existing images.** `ns.Image("python:3.12-slim-bookworm")` names an existing image: nothing is built. A Dockerfile goes in `dockerfile=`. See [Images](reference/images.md).
+- **A task's image is an `ns.Image`.** `ns.Task(..., image="python:3.12-slim")` raises `ValidationError`; write `image=ns.Image("python:3.12-slim")`. Jobs and endpoints still take a string.
 
 ## 0.2.1
 

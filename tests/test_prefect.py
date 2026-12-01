@@ -49,10 +49,10 @@ CHECK_PREFECT = login_module.check_server
 RATES = [0.1, 0.01]
 NAME = "experiment"
 
-double_task = ns.Task(double, image=IMAGE, timeout="10m")
+double_task = ns.Task(double, image=ns.Image(IMAGE), timeout="10m")
 hello = ns.Task(
     name="hello",
-    image=IMAGE,
+    image=ns.Image(IMAGE),
     inputs=["who"],
     command='outputs[greeting]="hello ${inputs[who]}"',
 )
@@ -283,7 +283,7 @@ def test_a_task_from_its_record_runs_without_its_code(
     package: Path, backend: FakeBackend, transport: RunningTransport
 ) -> None:
     progress = task_module.Progress(quiet=True, logger_name="test")
-    original = ns.Task(unpacks, image=IMAGE, local_libs=["demo_pkg"])
+    original = ns.Task(unpacks, image=ns.Image(IMAGE), local_libs=["demo_pkg"])
     record = json.loads(
         json.dumps(task_record(original, progress, backend, BUCKET))
     )
@@ -296,7 +296,7 @@ def test_a_task_from_its_record_runs_without_its_code(
     assert len([key for key in backend.puts if key.startswith("libs/")]) == 1
 
     triple = importlib.import_module("demo_pkg.mathx").triple
-    by_name = ns.Task(triple, image=IMAGE, local_libs=["demo_pkg"])
+    by_name = ns.Task(triple, image=ns.Image(IMAGE), local_libs=["demo_pkg"])
     again = task_from_record(task_record(by_name, progress, backend, BUCKET))
     assert again(4) == 12
 
@@ -325,7 +325,7 @@ def test_a_changed_payload_is_refused(
 
     monkeypatch.setattr(backend, "put", tampering)
     with pytest.raises(ns.TaskFailed, match="not what was submitted"):
-        ns.Task(double, image=IMAGE)(21)
+        ns.Task(double, image=ns.Image(IMAGE))(21)
 
 
 def test_the_login_is_found_in_the_environment_or_the_file(
@@ -651,7 +651,7 @@ def test_a_prefect_task_keeps_the_name_signature_and_result(
 ) -> None:
     pytest.importorskip("prefect")
     wrapped = prefect_task(
-        ns.Task(double, name="Double It", image=IMAGE), retries=2
+        ns.Task(double, name="Double It", image=ns.Image(IMAGE)), retries=2
     )
     assert wrapped.name == "double-it"
     assert wrapped.retries == 2
@@ -683,7 +683,7 @@ def test_the_job_settings_show_the_job_type_and_max_price(
     assert driver_module.max_price("pricingpolicy-b") == "pricingpolicy-b"
     run = ns.Task(
         double,
-        image=IMAGE,
+        image=ns.Image(IMAGE),
         gpu="h100",
         pricing="spot",
         spot_policy="pricingpolicy-a",
@@ -696,7 +696,7 @@ def test_the_job_settings_show_the_job_type_and_max_price(
         "(no retry count)"
     )
     assert asked == ["pricingpolicy-a", "pricingpolicy-b"]  # looked up once
-    market = ns.Task(double, image=IMAGE, gpu="h100", pricing="spot")
+    market = ns.Task(double, image=ns.Image(IMAGE), gpu="h100", pricing="spot")
     settings = driver_module.job_settings(market.submit(1))
     assert settings["Max price"] == "market price"
 
@@ -708,7 +708,7 @@ def named(name, x):
 def test_submit_name_names_the_run_and_its_jobs(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    task = ns.Task(double, image=IMAGE)
+    task = ns.Task(double, image=ns.Image(IMAGE))
     run = task.submit(4, name="Shard 0")
     assert run.name == f"shard-0-{STAMP}"
     assert transport.bodies[0]["metadata"]["name"] == f"shard-0-{STAMP}"
@@ -718,7 +718,7 @@ def test_submit_name_names_the_run_and_its_jobs(
     assert task(2, name="shard-1") == 4
     assert transport.bodies[2]["metadata"]["name"] == f"shard-1-{STAMP}"
     # A function with its own name parameter gets name= as its argument.
-    assert ns.Task(named, image=IMAGE)(name="a", x=1) == "a: 1"
+    assert ns.Task(named, image=ns.Image(IMAGE))(name="a", x=1) == "a: 1"
     assert transport.bodies[-1]["metadata"]["name"] == f"named-{STAMP}"
 
 
@@ -730,7 +730,7 @@ def test_a_prefect_task_run_is_named_after_its_run_name(
     from prefect.client.orchestration import get_client
     from prefect.testing.utilities import prefect_test_harness
 
-    doubled = prefect_task(ns.Task(double, image=IMAGE))
+    doubled = prefect_task(ns.Task(double, image=ns.Image(IMAGE)))
 
     @flow
     def pipeline() -> list[int]:
@@ -761,7 +761,7 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     transport: RunningTransport,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run = ns.Task(double, image=IMAGE).submit(4, times=5)
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(4, times=5)
     monkeypatch.delenv(run_module.CONSOLE_ENV, raising=False)
     monkeypatch.delenv(run_module.LOGS_ENV, raising=False)
     shown = artifacts_module.job_markdown(run)
@@ -825,4 +825,4 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
 def test_prefect_tasks_need_prefect(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "prefect", None)
     with pytest.raises(ns.ValidationError, match="needs the prefect"):
-        prefect_task(ns.Task(double, image=IMAGE))
+        prefect_task(ns.Task(double, image=ns.Image(IMAGE)))
