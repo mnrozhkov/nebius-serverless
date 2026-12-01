@@ -450,9 +450,10 @@ def _policy_price(policy: str, profile: str | None) -> str | None:
 
         from ..core.session import get_sdk
 
-        client = PricingPolicyServiceClient(get_sdk(profile))
+        client = PricingPolicyServiceClient(get_sdk(profile))  # type: ignore[arg-type]
         found = client.get(GetPricingPolicyRequest(id=policy)).wait()
-        return str(found.spec.pricing.max_price_v1.max_price) or None
+        capped = found.spec.pricing.max_price_v1
+        return str(capped.max_price) if capped and capped.max_price else None
     except Exception:
         return None
 

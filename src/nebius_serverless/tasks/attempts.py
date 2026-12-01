@@ -12,6 +12,7 @@ reattached to a run with ``ns.tasks.get`` creates the next attempt the
 same way as the process that started it, without the caller's code.
 """
 
+import math
 import tempfile
 import threading
 import uuid
@@ -238,8 +239,10 @@ class Attempts:
 
     def _attempt_timeout(self) -> int:
         """The next attempt's job timeout: the run's time left, at most
-        the task's timeout, and never under the shortest Nebius takes."""
-        left = int(self.time_left())
+        the task's timeout, and never under the shortest Nebius takes.
+        Rounded up: the deadline is kept to the second, so the first
+        attempt gets the whole timeout."""
+        left = math.ceil(self.time_left())
         return max(MIN_ATTEMPT_SECONDS, min(self.timeout, left))
 
     def _region_id(self) -> str:

@@ -574,7 +574,7 @@ class Job:
                 return _send(chosen, body, attempt_name, attempt_key, handle)
 
             job_id, state = submit(name, key, progress)
-            budget = resubmit_budget(
+            budget: int | None = resubmit_budget(
                 resolved_pricing(
                     spec.pricing, spec.gpu, spec.cpu, spec.platform
                 ),
