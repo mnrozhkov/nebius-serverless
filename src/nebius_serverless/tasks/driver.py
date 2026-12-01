@@ -37,7 +37,6 @@ from typing import Any
 
 from ..core.cli_flags import duration
 from ..core.machines import resolve_machine
-from ..core.poll import duration_seconds
 from ..core.profile import resolve_location
 from ..core.recipe import resolved_pricing, validate_image
 from ..errors import AccessError, TransportError, ValidationError
@@ -223,36 +222,11 @@ class Driver:
             region=None,
         )
 
-    def chosen_bucket(self) -> str | None:
-        """The bucket the pipeline's tasks use. One for all of them:
-        their jobs pass files through one ``/ns`` mount."""
-        choices = {
-            task_storage.chosen_bucket(item.bucket)
-            for item in self.tasks.values()
-        }
-        if len(choices) > 1:
-            names = ", ".join(
-                sorted(name or "the project's default" for name in choices)
-            )
-            raise ValidationError(
-                f"The tasks of {self.name} use different buckets: {names}. "
-                "Tasks in one pipeline share one bucket, because their "
-                "jobs pass files through one /ns mount.",
-                operation=self.operation,
-                recovery=(
-                    "Give every task the same bucket=, or set it once "
-                    "with ns.configure(bucket=...)."
-                ),
-            )
-        return choices.pop() if choices else task_storage.chosen_bucket()
-
     def bucket(self, progress: Progress) -> tuple[Bucket, Any]:
         """The task bucket, and the storage that reads it."""
         project, _ = self.location()
         storage = task_storage.backend(self.options.get("profile"))
-        bucket, created = storage.ensure_bucket(
-            project, self.chosen_bucket()
-        )
+        bucket, created = storage.ensure_bucket(project)
         if created:
             say(progress, f"Created bucket {bucket.name} ({bucket.id}).")
         return bucket, storage
@@ -330,7 +304,6 @@ class Driver:
                 "inputs": [],
                 "parameters": None,
                 "options": {**options, "env": job_env, "secrets": job_secrets},
-                "bucket": self.chosen_bucket(),
             }
         )
         full = {
@@ -346,7 +319,7 @@ class Driver:
             progress,
             run_name=launch.stamp,
             job_name=launch.job_name,
-            run_id=f"{launch.folder}/{DRIVER_FOLDER}",
+            key=f"{launch.folder}/{DRIVER_FOLDER}",
         )
         run.inputs = launch.parameters
         return run
@@ -377,9 +350,8 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     (``spot`` or ``on-demand``), ``Max price`` for spot (see
     ``max_price``), ``Timeout`` (all attempts together), ``Retries``
     (until the timeout, without retry counts), ``Deadline`` (when the
-    run's time is up, in UTC) once the run has started, then
-    ``Disk`` and ``Shared memory`` when set. Empty for a run without a
-    record.
+    run's time is up, in UTC), then ``Disk`` and ``Shared memory`` when
+    set. Empty for a run without attempts.
     """
     definition = run._definition()
     if not definition:
@@ -404,16 +376,14 @@ def job_settings(run: TaskRun) -> dict[str, str]:
         settings["Max price"] = max_price(
             options.get("spot_policy"), options.get("profile")
         )
-    timeout = options.get("timeout")
-    seconds = duration_seconds(timeout)
+    timeout = run._timeout()
     if timeout is not None:
-        shown = duration(seconds) if seconds is not None else str(timeout)
-        settings["Timeout"] = f"{shown} for all attempts together"
+        settings["Timeout"] = f"{duration(timeout)} for all attempts together"
     settings["Retries"] = (
         "after every preemption or lack of capacity, until the timeout "
         "(no retry count)"
     )
-    deadline = run._deadline()
+    deadline = run._deadline_at()
     if deadline is not None:
         settings["Deadline"] = deadline.strftime("%Y-%m-%d %H:%M UTC")
     if options.get("disk"):
@@ -460,10 +430,9 @@ def _policy_price(policy: str, profile: str | None) -> str | None:
 
 def run_paths(launch_folder: str, bucket: Bucket) -> tuple[str, str]:
     """A run's folder in the bucket: as jobs see it, and as ``s3://``."""
-    folder = bucket.key(launch_folder)
     return (
-        f"{runtime.MOUNT}/{folder}",
-        f"s3://{bucket.name}/{folder}/",
+        f"{runtime.MOUNT}/{launch_folder}",
+        f"s3://{bucket.name}/{launch_folder}/",
     )
 
 

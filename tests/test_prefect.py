@@ -717,9 +717,6 @@ def test_submit_name_names_the_run_and_its_jobs(
     assert task.submit(1, name="shard-0").name == f"shard-0-{STAMP}-2"
     assert task(2, name="shard-1") == 4
     assert transport.bodies[2]["metadata"]["name"] == f"shard-1-{STAMP}"
-    assert task.dry_run(3, name="shard-2")["task"]["run_id"].endswith(
-        f"shard-2-{STAMP}"
-    )
     # A function with its own name parameter gets name= as its argument.
     assert ns.Task(named, image=IMAGE)(name="a", x=1) == "a: 1"
     assert transport.bodies[-1]["metadata"]["name"] == f"named-{STAMP}"

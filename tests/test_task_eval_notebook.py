@@ -1,8 +1,7 @@
 """E3, task_eval.ipynb: every cell runs offline in IPython, sync calls only.
 
 The jobs are simulated: a create writes the result the function would
-return, so the image needs no PyTorch here. The kernel restart is a new
-IPython shell.
+return, so the image needs no PyTorch here.
 """
 
 import json
@@ -12,8 +11,7 @@ from pathlib import Path
 
 import pytest
 from fakes import FakeClock
-from test_reattach import Nebius
-from test_task import FakeBackend
+from test_task import FakeBackend, RunningTransport
 
 import nebius_serverless as ns
 from nebius_serverless.images.image import Image
@@ -35,7 +33,7 @@ def _code_cells() -> list[str]:
     ]
 
 
-class SimulatedJobs(Nebius):
+class SimulatedJobs(RunningTransport):
     """A create writes what evaluate() would return, without running it."""
 
     def _execute(self, spec: object) -> None:
@@ -66,7 +64,6 @@ class SimulatedJobs(Nebius):
                 },
             }
             self.states = ["FAILED"]
-        result["attempt"] = pointer["attempt"]
         (folder / "result.json").write_text(json.dumps(result))
 
 
@@ -106,41 +103,28 @@ def test_the_notebook_uses_sync_calls_only() -> None:
         compile(source, "<cell>", "exec")
 
 
-def test_every_cell_runs_and_a_kernel_restart_reattaches(
+def test_every_cell_runs(
     jobs: SimulatedJobs, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pytest.importorskip("IPython")
     from IPython.core.interactiveshell import InteractiveShell
 
-    *before, after = _code_cells()
     shell = InteractiveShell.instance()
     try:
-        for source in before:
+        for source in _code_cells():
             outcome = shell.run_cell(source)
             if outcome.error_in_exec is not None:
                 raise outcome.error_in_exec
             assert outcome.success, source
         names = shell.user_ns
-        assert names["plan"]["job"]["gpu"] == "h100"
         assert names["metrics"] == {"device": "H100", "threshold": 0.5}
-        assert names["keyed"].id.startswith("tasks/evaluate/k-")
-        run_id = names["run"].id
+        run = names["run"]
+        assert run.output_uri.startswith("s3://")
+        assert "/tasks/evaluate/" in run.output_uri
+        assert run.result() == {"device": "H100", "threshold": 0.7}
     finally:
         InteractiveShell.clear_instance()
     out = capsys.readouterr().out
     assert "ValueError: threshold must be between 0 and 1" in out
-    assert "attempt 1 (first)" in out
-    # The call, the submit, the failure and one keyed run: the second
-    # keyed cell made no job.
-    assert len(jobs.bodies) == 4
-
-    restarted = InteractiveShell.instance()
-    try:
-        outcome = restarted.run_cell(after)
-        if outcome.error_in_exec is not None:
-            raise outcome.error_in_exec
-        assert restarted.user_ns["run_id"] == run_id
-        assert outcome.result == {"device": "H100", "threshold": 0.7}
-    finally:
-        InteractiveShell.clear_instance()
-    assert len(jobs.bodies) == 4
+    # The call, the submit and the failure.
+    assert len(jobs.bodies) == 3

@@ -5,7 +5,7 @@ each other through the task bucket, which every task's job mounts at
 ``/ns``:
 
 1. ``prepare``: writes the training and held-out lines, on a CPU job.
-2. ``finetune``: QLoRA on ``Qwen/Qwen2.5-0.5B`` with Axolotl, on a spot
+2. ``finetune``: QLoRA on ``Qwen/Qwen2.5-0.5B`` with Axolotl, on an
    H100 job. It reads the training file ``prepare`` wrote.
 3. ``evaluate``: perplexity on the held-out lines, before and after
    fine-tuning, on a GPU job.
@@ -81,16 +81,14 @@ prepare = ns.Task(
     timeout="30m",
 )
 
-# A bash script on a spot H100. The config arrives as JSON text, which
+# A bash script on an H100. The config arrives as JSON text, which
 # Axolotl reads as YAML. Training writes to the job's disk, then the
 # script copies the adapter to the run's folder in the bucket.
 finetune = ns.Task(
     name="finetune",
     image=IMAGE,
-    gpu="h100",  # spot: the default on a GPU machine
+    gpu="h100",
     disk="500Gi",
-    # A preempted job is created again once. Training is short, so the
-    # new attempt starts over.
     timeout="2h",
     inputs=["config"],
     command="""
@@ -99,12 +97,10 @@ finetune = ns.Task(
     mkdir -p "$NS_OUTPUT_DIR/model"
     cp -r /workspace/output/. "$NS_OUTPUT_DIR/model"
     outputs[model]="$NS_OUTPUT_DIR/model"
-    outputs[run]="$NS_TASK_RUN"
     """,
 )
 
-# A function from ``lib`` on a spot H100. A preempted evaluation runs
-# again from the start.
+# A function from ``lib`` on an H100.
 evaluate = ns.Task(
     evaluate_adapter,
     name="evaluate",
@@ -128,7 +124,6 @@ def summarize(
         print(f"- {sample['text']!r}")
     return {
         "model": scores["model"],
-        "run": scores["run"],
         "perplexity": {"base": base, "tuned": tuned},
         "train_rows": data["train_rows"],
         "heldout_rows": data["heldout_rows"],
@@ -205,10 +200,10 @@ def main() -> None:
             print(f"Prefect: {run.flow_run_url}")
         result = run.result()
 
-    # The run id leads to the run's folder in the bucket; reading it
-    # creates nothing.
-    folder = ns.tasks.get(result["run"]).output_uri
-    print(f"model: {folder}model/")
+    # The jobs see the task bucket at /ns. Without that prefix, the path
+    # is the model's folder in the bucket, ns-workspace-<project id>.
+    folder = str(result["model"]).removeprefix("/ns/")
+    print(f"model: {folder}/ in the task bucket")
 
 
 if __name__ == "__main__":

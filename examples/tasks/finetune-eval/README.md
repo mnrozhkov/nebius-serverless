@@ -1,7 +1,7 @@
 <!-- --8<-- [start:intro] -->
 # Fine-tune and evaluate with tasks
 
-Prepares data on a CPU, fine-tunes `Qwen/Qwen2.5-0.5B` on a spot H100, evaluates on a GPU, and reports on a CPU. The steps pass files to each other through the task bucket, and project code goes to the jobs with `local_libs`. Runs as plain Python or as a Prefect flow.
+Prepares data on a CPU, fine-tunes `Qwen/Qwen2.5-0.5B` on an H100, evaluates on a GPU, and reports on a CPU. The steps pass files to each other through the task bucket, and project code goes to the jobs with `local_libs`. Runs as plain Python or as a Prefect flow.
 <!-- --8<-- [end:intro] -->
 
 <!-- --8<-- [start:body] -->
@@ -16,8 +16,8 @@ Prepares data on a CPU, fine-tunes `Qwen/Qwen2.5-0.5B` on a spot H100, evaluates
 | Step | Kind | Machine | What it does |
 | --- | --- | --- | --- |
 | `prepare` | function from `lib` | the smallest CPU machine | Writes `train.jsonl` (2,000 lines of wikitext-2's train split) and `heldout.jsonl` (200 lines of its validation split) to `$NS_OUTPUT_DIR`, and returns their paths. |
-| `finetune` | bash script | spot H100 | Runs `axolotl train` on `train.jsonl`, read from the bucket mount, then copies the adapter to the run's folder. |
-| `evaluate` | function from `lib` | spot H100 | Perplexity on `heldout.jsonl` with the adapter turned off and on, and three continuations from the fine-tuned model. |
+| `finetune` | bash script | H100 | Runs `axolotl train` on `train.jsonl`, read from the bucket mount, then copies the adapter to the run's folder. |
+| `evaluate` | function from `lib` | H100 | Perplexity on `heldout.jsonl` with the adapter turned off and on, and three continuations from the fine-tuned model. |
 | `report` | function | the smallest CPU machine | Prints the metrics and returns them with the model's path. |
 
 **Files through `/ns`.** Every task's job mounts the task bucket at `/ns`, so a path one task returns is opened by the next as it is. `prepare` returns `/ns/…/train.jsonl`, and the fine-tune's Axolotl config points at that path.
@@ -27,7 +27,7 @@ Prepares data on a CPU, fine-tunes `Qwen/Qwen2.5-0.5B` on a spot H100, evaluates
 ## Requirements
 
 - A Nebius profile that can create jobs: see [Install and authenticate](https://mnrozhkov.github.io/nebius-serverless/quickstarts/install/).
-- Spot H100 quota in the project's region.
+- H100 quota in the project's region.
 - Object Storage credentials to read the results: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or a profile in `~/.aws/credentials`.
 - For `--mode prefect-local`: `pip install "nebius-serverless[prefect]"`, and `PREFECT_API_URL` set to the Prefect server's API address.
 
@@ -35,7 +35,7 @@ Prepares data on a CPU, fine-tunes `Qwen/Qwen2.5-0.5B` on a spot H100, evaluates
 
 | | |
 | --- | --- |
-| Jobs | 4: `prepare` and `report` on CPU, `finetune` and `evaluate` on a spot H100, created again after a preemption until their `timeout` |
+| Jobs | 4: `prepare` and `report` on CPU, `finetune` and `evaluate` on an H100, on-demand: the task default |
 | Image | `docker.io/axolotlai/axolotl:main-20260309-py3.11-cu128-2.9.1` for the first three; `python:3.12-slim-bookworm` for `report` |
 | Disk | `500Gi` for the GPU jobs |
 | Timeout | `30m` prepare, `2h` fine-tune, `1h` evaluate, `10m` report |
@@ -57,13 +57,15 @@ Each task prints its job id and states as it runs. At the end:
 rows: 2000 train, 200 held out
 perplexity: … before, … after
 - '…'
-model: s3://ns-workspace-<project id>/tasks/finetune/<time>/files/model/
+model: tasks/finetune/<time>/files/model/ in the task bucket
 ```
+
+The task bucket is `ns-workspace-<project id>`, so the model's S3 address is `s3://ns-workspace-<project id>/` followed by that path.
 
 ## How to adapt it
 
 - Use your own data: change `prepare_wikitext` in `lib/data.py` to write your lines. The fine-tune and the evaluation read whatever files it returns.
-- Train longer: raise `max_steps` in `CONFIG`, and `timeout` on `finetune` with it: it bounds all attempts together.
+- Train longer: raise `max_steps` in `CONFIG`.
 - Add a step: write a function in `lib`, wrap it in an `ns.Task` with `local_libs=["lib"]`, and pass it a path an earlier step returned.
 
 ## Troubleshooting

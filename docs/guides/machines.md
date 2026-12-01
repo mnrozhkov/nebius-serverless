@@ -18,9 +18,9 @@ The client checks only the shape (`h100:0`, `:8` and `gpu="cpu"` raise `Validati
 
 ## On-demand or spot
 
-On a GPU machine, jobs, endpoints and tasks run on spot unless you pass `pricing="on-demand"`. A CPU machine runs on-demand: spot is not available on CPU, and `pricing="spot"` there raises `UnsupportedFeature`.
+On a GPU machine, jobs and endpoints run on spot unless you pass `pricing="on-demand"`. Tasks run on-demand unless you pass `pricing="spot"`. A CPU machine runs on-demand: spot is not available on CPU, and `pricing="spot"` there raises `UnsupportedFeature`.
 
-Spot is preemptible and follows the current spot price: cheaper, but Nebius can stop the machine. A preempted job ends in `ERROR`, and `preemption_retries=N` creates it again while `wait()` runs. A preempted endpoint goes to `STOPPED`, and `start()` runs it again. The default needs spot GPU quota in the project's region. Pass `pricing="on-demand"` for a machine that must not be preempted, or when the project has on-demand quota only.
+Spot is preemptible and follows the current spot price: cheaper, but Nebius can stop the machine. A preempted job ends in `ERROR`, and nothing creates it again: `ns.Job(job.spec).create()` starts a new one. A preempted endpoint goes to `STOPPED`, and `start()` runs it again. The default needs spot GPU quota in the project's region. Pass `pricing="on-demand"` for a machine that must not be preempted, or when the project has on-demand quota only.
 
 ```python
 job = ns.Job(
@@ -39,9 +39,6 @@ job = ns.Job(
 
 `restart_attempts` restarts the container on the same machine after the command fails: `N` allows up to `N` restarts after the first run, and `-1` restarts without limit. A successful exit is never restarted.
 
-Nebius never restarts after preemption, lack of capacity, an unexpected machine stop, a startup failure, or a timeout: the job ends in `ERROR`. For a spot job, this client creates the job again when `wait()` sees it preempted, up to `preemption_retries` times. Without `preemption_retries`, the number comes from `restart_attempts` (10 for `-1`). See [Spot preemption](../reference/jobs.md#spot-preemption). For a job Nebius could not schedule (`NotEnoughResources`), spot or on-demand, `capacity_retries=N` creates it again, up to `N` times. See [No capacity](../reference/jobs.md#no-capacity).
-
-!!! warning "Resubmission happens only while `wait()` runs"
-    If the script or notebook stops, nothing is resubmitted. Each attempt starts over with the full `timeout`, so save checkpoints to a mounted volume and resume from them.
+Nebius never restarts after preemption, lack of capacity, an unexpected machine stop, a startup failure, or a timeout: the job ends in `ERROR`, and this client does not create it again. A preempted job has `state_details.code` `Preempted`. Create a new job from the same spec to run it again; it starts over with the full `timeout`, so save checkpoints to a mounted volume and resume from them. See [Spot preemption](../reference/jobs.md#spot-preemption).
 
 A preempted spot endpoint goes to `STOPPED` with the code `Preempted`; `start()` resumes it.

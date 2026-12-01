@@ -279,3 +279,50 @@ def test_job_first_calls_and_yaml_pass(tmp_path: Path) -> None:
     )
     assert find_pattern(SPEC_FIRST, [path], tmp_path) == []
     assert find_pattern(UNNAMED_COMMAND, [path], tmp_path) == []
+
+
+# Task and job calls that 0.2.1 removes. The examples use none of them.
+REMOVED_CALLS = re.compile(
+    r"\bns\.tasks\.|\bclone\(\s*key=|\bNS_TASK_ATTEMPT\b|\bNS_TASK_RUN\b"
+    r"|\bpreemption_retries\b"
+)
+# The examples whose tasks used a dry run.
+NO_TASK_DRY_RUN = (
+    Path("examples/quickstarts/notebooks/task_eval.ipynb"),
+    Path("examples/agents/tasks-image-agent/tools.py"),
+)
+
+
+def example_files(root: Path) -> list[Path]:
+    return [
+        path
+        for path in tracked_files(root)
+        if path.relative_to(root).parts[0] == "examples"
+    ]
+
+
+def test_examples_use_no_removed_calls() -> None:
+    files = example_files(ROOT)
+    assert any(path.suffix == ".ipynb" for path in files)
+    assert find_pattern(REMOVED_CALLS, files, ROOT) == []
+
+
+def test_task_examples_make_no_dry_run() -> None:
+    for name in NO_TASK_DRY_RUN:
+        assert "dry_run" not in (ROOT / name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "run = ns.tasks.get(run_id)",
+        "task.clone(key='k').submit()",
+        'outputs[run]="$NS_TASK_RUN"',
+        "attempt = os.environ['NS_TASK_ATTEMPT']",
+        "ns.Task(f, image='i', gpu='h100', preemption_retries=1)",
+    ],
+)
+def test_a_removed_call_is_caught(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "page.md"
+    path.write_text(text + "\n", encoding="utf-8")
+    assert find_pattern(REMOVED_CALLS, [path], tmp_path) != []

@@ -4,7 +4,7 @@ The Axolotl fine-tune of ``examples/training/axolotl-sweep``, as tasks
 instead of jobs, with an evaluation step and a pick at the end:
 
 1. ``train``: a bash script that runs ``axolotl train`` with one config.
-   One spot H100 job per config, all at the same time.
+   One H100 job per config, all at the same time.
 2. ``evaluate``: the perplexity of one trained adapter on wikitext-2's
    validation split, on a GPU job. Each one starts as soon as its
    training run has ended.
@@ -15,8 +15,8 @@ Run it from this folder::
     python sweep.py                        # plain Python on this machine
     python sweep.py --mode prefect-local   # a Prefect flow on this machine
 
-It prints the best config and the S3 address of its adapter. Reading
-results needs Object Storage credentials: ``AWS_ACCESS_KEY_ID`` and
+It prints the best config and its adapter's folder in the task bucket.
+Reading results needs Object Storage credentials: ``AWS_ACCESS_KEY_ID`` and
 ``AWS_SECRET_ACCESS_KEY``, or a profile in ``~/.aws/credentials``.
 ``prefect-local`` also needs ``pip install "nebius-serverless[prefect]"``
 and ``PREFECT_API_URL``.
@@ -73,7 +73,7 @@ BASE_CONFIG = {
     ],
 }
 
-# What each run changes. One spot H100 job per entry; ``lora_alpha`` is
+# What each run changes. One H100 job per entry; ``lora_alpha`` is
 # twice ``lora_r`` in each.
 SWEEP = [
     {"name": "lr-2e-4-r8", "learning_rate": 2e-4, "lora_r": 8},
@@ -87,10 +87,8 @@ SWEEP = [
 train = ns.Task(
     name="axolotl-train",
     image=IMAGE,
-    gpu="h100",  # spot: the default on a GPU machine
+    gpu="h100",
     disk="500Gi",
-    # A preempted job is created again once. Training is short, so the
-    # new attempt starts over.
     timeout="2h",
     inputs=["name", "config"],
     command="""
@@ -101,7 +99,6 @@ train = ns.Task(
     cp /workspace/config.yaml "$NS_OUTPUT_DIR/config.yaml"
     outputs[name]="${inputs[name]}"
     outputs[model]="$NS_OUTPUT_DIR/model"
-    outputs[run]="$NS_TASK_RUN"
     """,
 )
 
@@ -149,7 +146,7 @@ def perplexity(
     }
 
 
-# On a spot H100. A preempted evaluation runs again from the start.
+# On an H100.
 evaluate = ns.Task(
     perplexity,
     name="evaluate",
@@ -186,7 +183,7 @@ def pipeline() -> dict[str, object]:
     With Prefect, this function's source is what runs as the flow. From
     outside its body it uses only tasks and constants with JSON values.
     """
-    # One spot H100 job per config, all at the same time.
+    # One H100 job per config, all at the same time.
     training = [
         train.submit(
             name=run["name"],
@@ -238,12 +235,12 @@ def main() -> None:
             print(f"Prefect: {run.flow_run_url}")
         best = run.result()
 
-    # The run id leads to the run's folder in the bucket; reading it
-    # creates nothing.
-    folder = ns.tasks.get(best["run"]).output_uri
+    # The jobs see the task bucket at /ns. Without that prefix, the path
+    # is the adapter's folder in the bucket, ns-workspace-<project id>.
+    folder = str(best["model"]).removeprefix("/ns/")
     print(f"best: {best['name']}, perplexity {best['perplexity']}")
     print(f"config: {best['config']}")
-    print(f"adapter: {folder}model/")
+    print(f"adapter: {folder}/ in the task bucket")
 
 
 if __name__ == "__main__":

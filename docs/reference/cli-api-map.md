@@ -34,8 +34,6 @@ Each spec argument, the `nebius ai job create` / `nebius ai endpoint create` fla
 | `working_dir=` | `--working-dir` | `working_dir` | Same, at most 128 characters. |
 | `registry_secret=` | `--registry-secret SELECTOR` | `registry_credentials.mysterybox_secret_version` | The SDK takes a version id only, because the API pins registry credentials to one version; the CLI resolves a name or secret id to a version. |
 | `restart_attempts=` (job) | `--restart-policy never\|on-failure` | `restart_attempts` | `0` is `never` and `-1` is `on-failure`; the SDK also takes a count. Not the CLI's global `--retries`, which counts API request retries. |
-| `preemption_retries=` (job) | n/a | n/a | Intended: `wait()` creates a preempted spot job again, up to this many times. The CLI has no such retry. |
-| `capacity_retries=` (job) | n/a | n/a | Intended: `wait()` creates a job Nebius could not schedule (`NotEnoughResources`) again, up to this many times. The CLI has no such retry. |
 | `timeout=` (job) | `--timeout` | `timeout` | Same range, 5 minutes to 168 hours. Intended: required in the SDK, an explicit cost ceiling; the CLI defaults to 24 hours. |
 | n/a | `--public` | `public_ip` | Not exposed. The managed `https://` URL does not need it. |
 | n/a | `--ssh-key` | `ssh_authorized_keys` | Not exposed. |
@@ -48,5 +46,5 @@ Each spec argument, the `nebius ai job create` / `nebius ai endpoint create` fla
 
 | Resource | In the SDK | CLI only |
 | --- | --- | --- |
-| job | `create`, `get`, `wait` (with spot resubmit), `cancel`, `to_cli` | `delete`, `list`, `get-by-name`, `restart`, `logs`, `ssh`, `run` (beta) |
+| job | `create`, `get`, `wait`, `cancel`, `to_cli` | `delete`, `list`, `get-by-name`, `restart`, `logs`, `ssh`, `run` (beta) |
 | endpoint | `create`, `get`, `wait` (with `probe=`), `stop`, `start`, `delete`, `reveal_token`, `to_cli` | `restart`, `list`, `get-by-name`, `logs`, `ssh` |

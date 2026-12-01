@@ -15,7 +15,7 @@ These notebooks walk through a lifecycle one cell at a time. Synchronous calls s
 
 ## Evaluate a model in a notebook
 
-[`task_eval.ipynb`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/notebooks/task_eval.ipynb) runs an evaluation function defined in a cell as a task on a spot H100: a dry run, a blocking call, `submit`, a failure with the job's traceback, a caller key that makes a repeated cell start no second job, the attempts and their cost, and reattaching after a kernel restart.
+[`task_eval.ipynb`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/quickstarts/notebooks/task_eval.ipynb) runs an evaluation function defined in a cell as a task on an H100: a blocking call, `submit` and the run's folder in the bucket, a failure with the job's traceback, and what happens to the job after a kernel restart.
 
 ## Build an image
 
@@ -34,4 +34,4 @@ uv run --with jupyter jupyter lab examples/quickstarts/notebooks
 
 The image notebook is in `examples/images/`, next to its `Dockerfile`.
 
-You need a Nebius CLI profile and quota for one on-demand H100, or spot H100s for the task notebook. The task notebook also needs Object Storage credentials to read results. The endpoint notebook bills from create until its last cell deletes the endpoint: interrupting a cell does not delete it. Task jobs stop by themselves.
+You need a Nebius CLI profile and quota for one on-demand H100. The task notebook also needs Object Storage credentials to read results. The endpoint notebook bills from create until its last cell deletes the endpoint: interrupting a cell does not delete it. Task jobs stop by themselves.

@@ -11,8 +11,8 @@ Fine-tunes `Qwen/Qwen2.5-0.5B` with three Axolotl configs at once, measures each
 
 | Step | Kind | Machine | What it does |
 | --- | --- | --- | --- |
-| `train` | bash script | spot H100, one per config | Runs `axolotl train` with one config, then copies the adapter to the run's folder. Returns its name, the adapter's path and the run id. |
-| `evaluate` | function | spot H100, one per adapter | The adapter's perplexity on 200 lines of wikitext-2's validation split. Starts as soon as its training has ended. |
+| `train` | bash script | H100, one per config | Runs `axolotl train` with one config, then copies the adapter to the run's folder. Returns its name and the adapter's path. |
+| `evaluate` | function | H100, one per adapter | The adapter's perplexity on 200 lines of wikitext-2's validation split. Starts as soon as its training has ended. |
 | `pick` | function | the smallest CPU machine | Prints every run's perplexity and returns the best run with its config. |
 
 The configs are data in the script: `BASE_CONFIG`, and the learning rate and LoRA rank of each run in `SWEEP`. Each one reaches its job as an argument, so nothing is uploaded by hand. A path one task returns is opened by the next as it is: every task's job mounts the task bucket at `/ns`.
@@ -29,7 +29,7 @@ The configs are data in the script: `BASE_CONFIG`, and the learning rate and LoR
 | | |
 | --- | --- |
 | Jobs | 3 training, 3 evaluation, 1 pick |
-| Machine | `gpu="h100"` for training and evaluation, spot (the default on a GPU). The pick runs on CPU |
+| Machine | `gpu="h100"` for training and evaluation, on-demand: the task default. The pick runs on CPU |
 | Image | `docker.io/axolotlai/axolotl:main-20260309-py3.11-cu128-2.9.1`; the pick uses `python:3.12-slim-bookworm` |
 | Disk | `500Gi` for the GPU jobs |
 | Timeout | `2h` per training job, `1h` per evaluation |
@@ -50,10 +50,10 @@ Each task prints its job id and states as it runs. At the end, the perplexity of
 ```text
 best: lr-1e-4-r16, perplexity …
 config: {'name': 'lr-1e-4-r16', 'learning_rate': 0.0001, 'lora_r': 16}
-adapter: s3://ns-workspace-<project id>/tasks/axolotl-train/<time>/files/model/
+adapter: tasks/axolotl-train/<time>/files/model/ in the task bucket
 ```
 
-In Prefect mode the link to the flow run comes first, and the runs' folders are under `flows/axolotl-sweep/`.
+The task bucket is `ns-workspace-<project id>`, so the adapter's S3 address is `s3://ns-workspace-<project id>/` followed by that path. In Prefect mode the link to the flow run comes first, and the runs' folders are under `flows/axolotl-sweep/`.
 
 ## How to adapt it
 
@@ -64,6 +64,5 @@ In Prefect mode the link to the flow run comes first, and the runs' folders are 
 ## Troubleshooting
 
 - **Axolotl fails writing `debug.log`.** Keep `output_dir: /workspace/output` on the job's disk: Axolotl appends to its log, which the bucket mount doesn't support. `train` copies the output to the bucket when training ends.
-- **A training job ends in `ERROR` with `Preempted` or `NotEnoughResources`.** It is created again as the next attempt, until the task's `timeout` (all attempts together) runs out, and training starts over. Raise `timeout` for longer runs.
-- **A run waits in `PROVISIONING`.** The project may not have spot capacity or quota for three H100s at once.
+- **A run waits in `PROVISIONING`.** The project may not have capacity or quota for three H100s at once.
 <!-- --8<-- [end:body] -->

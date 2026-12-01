@@ -11,7 +11,6 @@ from pydantic import Field, model_validator
 from ..core.cli_flags import duration
 from ..core.recipe import (
     ImageLike,
-    resolved_pricing,
     timeout_seconds,
     validate_command,
     validate_restart_attempts,
@@ -22,7 +21,6 @@ from ..core.spec_model import (
     check_combinations,
     shared_checks,
 )
-from ..errors import ValidationError
 from .yaml import ALLOWED, load_yaml_fields
 
 _OP = "JobSpec"
@@ -75,13 +73,6 @@ class JobSpec(SpecModel):
             successful exit is never restarted. Preemption, capacity
             loss, an unexpected VM stop, startup failures, and timeouts
             are never restarted either: those end in ``ERROR``.
-        preemption_retries: How many times ``Job.wait()`` creates a
-            preempted spot job again. Spot only. ``None`` (default)
-            takes the number from ``restart_attempts``.
-        capacity_retries: How many times ``Job.wait()`` creates the job
-            again after Nebius could not schedule it: it ended in
-            ``ERROR`` with ``NotEnoughResources`` before it started.
-            Spot and on-demand. ``None`` (default) never does.
         volumes: Mount strings ``source:/container/path[:ro|rw]`` or
             ``s3://bucket:/container/path[:ro|rw]`` (no ``:profile``
             suffix), e.g. ``["s3://my-data:/workspace/data:ro"]``. Mode
@@ -149,8 +140,6 @@ class JobSpec(SpecModel):
     timeout: int
     pricing: Literal["on-demand", "spot"] | None = None
     restart_attempts: int = 0
-    preemption_retries: int | None = None
-    capacity_retries: int | None = None
     volumes: tuple[str, ...] = ()
     inject_files: tuple[str, ...] = ()
     env: dict[str, str] = Field(default_factory=dict, repr=False)
@@ -177,8 +166,6 @@ class JobSpec(SpecModel):
         preset: str | None = None,
         pricing: str | None = None,
         restart_attempts: int = 0,
-        preemption_retries: int | None = None,
-        capacity_retries: int | None = None,
         volumes: Sequence[str] | None = None,
         inject_files: Sequence[str] | None = None,
         env: Mapping[str, str] | None = None,
@@ -204,8 +191,6 @@ class JobSpec(SpecModel):
                 "timeout": timeout,
                 "pricing": pricing,
                 "restart_attempts": restart_attempts,
-                "preemption_retries": preemption_retries,
-                "capacity_retries": capacity_retries,
                 "volumes": volumes,
                 "inject_files": inject_files,
                 "env": env,
@@ -239,15 +224,6 @@ class JobSpec(SpecModel):
             secrets=self.secrets,
             operation=_OP,
         )
-        pricing = resolved_pricing(
-            self.pricing, self.gpu, self.cpu, self.platform
-        )
-        if self.preemption_retries and pricing != "spot":
-            raise ValidationError(
-                "preemption_retries needs spot pricing: only a spot "
-                "job is preempted.",
-                operation=_OP,
-            )
         return self
 
     @classmethod
@@ -272,27 +248,6 @@ class JobSpec(SpecModel):
         return yaml.safe_dump(document, sort_keys=False)
 
 
-def validate_preemption_retries(value: object) -> int | None:
-    """``None``, or a count of 0 or more."""
-    return _retry_count(value, "preemption_retries")
-
-
-def validate_capacity_retries(value: object) -> int | None:
-    """``None``, or a count of 0 or more."""
-    return _retry_count(value, "capacity_retries")
-
-
-def _retry_count(value: object, field: str) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValidationError(
-            f"{field} must be a whole number, 0 or more.",
-            operation=_OP,
-        )
-    return value
-
-
 def whole_seconds(value: object) -> int:
     """A job timeout in whole seconds, between 5 minutes and 168 hours."""
     return int(round(timeout_seconds(value)))
@@ -303,6 +258,4 @@ _CHECKS: dict[str, Check] = {
     "command": lambda value: validate_command(value, operation=_OP),
     "timeout": whole_seconds,
     "restart_attempts": validate_restart_attempts,
-    "preemption_retries": validate_preemption_retries,
-    "capacity_retries": validate_capacity_retries,
 }

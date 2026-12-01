@@ -268,11 +268,6 @@ def _resolved_run(value: object) -> object:
     return value
 
 
-class _Reattached:
-    def __init__(self, run_id: str) -> None:
-        self.output_uri = f"s3://ns-workspace-project-1/{run_id}/files/"
-
-
 def _run_modes(
     monkeypatch: pytest.MonkeyPatch,
     module: ModuleType,
@@ -299,7 +294,6 @@ def _run_modes(
     monkeypatch.setattr(
         module, "PREFECT_API_URL", "https://prefect.example.com/api"
     )
-    monkeypatch.setattr(module.ns.tasks, "get", _Reattached)
     monkeypatch.setattr(sys, "argv", [script, "--mode", mode])
     module.main()
     return flows
@@ -323,7 +317,6 @@ def test_axolotl_sweep_tasks_trains_evaluates_and_picks(
             canned = {
                 "name": name,
                 "model": f"/ns/tasks/axolotl-train/{name}/files/model",
-                "run": f"tasks/axolotl-train/{name}",
             }
         elif self.name == "evaluate":
             trained = _resolved_run(kwargs["trained"])
@@ -344,21 +337,22 @@ def test_axolotl_sweep_tasks_trains_evaluates_and_picks(
         assert config["base_model"] == "Qwen/Qwen2.5-0.5B"
         assert config["output_dir"] == "/workspace/output"
         assert "name" not in config
-    # Spot (the GPU default), retried until its timeout; the pick on a CPU.
-    assert module.train._options["gpu"] == "h100"
-    assert "pricing" not in module.train._options
-    assert "preemption_retries" not in module.train._options
-    assert module.evaluate._options["gpu"] == "h100"
+    # A GPU with the task's pricing default; the pick on a CPU.
+    for task in (module.train, module.evaluate):
+        assert task._options["gpu"] == "h100"
+        assert "pricing" not in task._options
+        assert "preemption_retries" not in task._options
     assert "gpu" not in module.pick._options
     assert module.train.inputs == ("name", "config")
     assert "axolotl train" in str(module.train.command)
+    assert "NS_TASK_RUN" not in str(module.train.command)
 
     out = capsys.readouterr().out
     assert "best: lr-1e-4-r16, perplexity 11.25" in out
     assert "'learning_rate': 0.0001" in out
     assert (
-        "adapter: s3://ns-workspace-project-1/"
-        "tasks/axolotl-train/lr-1e-4-r16/files/model/"
+        "adapter: tasks/axolotl-train/lr-1e-4-r16/files/model/"
+        " in the task bucket"
     ) in out
     if mode == "prefect-local":
         assert len(flows) == 1 and flows[0].remote_job is False
@@ -395,7 +389,6 @@ def test_finetune_eval_mixes_cpu_and_gpu_and_hands_off_files(
         elif self.name == "finetune":
             canned = {
                 "model": "/ns/tasks/finetune/20261129-100500/files/model",
-                "run": "tasks/finetune/20261129-100500",
             }
         elif self.name == "evaluate":
             trained = _resolved_run(kwargs["trained"])
@@ -425,8 +418,11 @@ def test_finetune_eval_mixes_cpu_and_gpu_and_hands_off_files(
     assert calls[2][1]["heldout"] == f"{data_dir}/heldout.jsonl"
     # Different machines per step, and project code sent with local_libs.
     assert "gpu" not in module.prepare._options
-    assert module.finetune._options["gpu"] == "h100"
-    assert module.evaluate._options["gpu"] == "h100"
+    for task in (module.finetune, module.evaluate):
+        assert task._options["gpu"] == "h100"
+        assert "pricing" not in task._options
+        assert "preemption_retries" not in task._options
+    assert "NS_TASK_RUN" not in str(module.finetune.command)
     assert "gpu" not in module.report._options
     assert module.prepare.local_libs == ("lib",)
     assert module.evaluate.local_libs == ("lib",)
@@ -435,8 +431,7 @@ def test_finetune_eval_mixes_cpu_and_gpu_and_hands_off_files(
     assert "perplexity: 31.2 before, 24.8 after" in out
     assert "rows: 2000 train, 200 held out" in out
     assert (
-        "model: s3://ns-workspace-project-1/"
-        "tasks/finetune/20261129-100500/files/model/"
+        "model: tasks/finetune/20261129-100500/files/model/ in the task bucket"
     ) in out
     if mode == "prefect-local":
         assert len(flows) == 1 and flows[0].flow_name == "finetune-eval"
