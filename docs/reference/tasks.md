@@ -130,15 +130,16 @@ print(best.result())
 
 ## TaskRun
 
-One run of a task, returned by `submit`. One call of a task is one run, with one Nebius job.
+One run of a task, returned by `submit`. One call of a task is one run: one Nebius job, its first attempt, and one more job for each preemption or lack of capacity, until the task's `timeout` runs out (see [Pricing, restarts and preemption](#pricing-restarts-and-preemption)).
 
 | Member | Meaning |
 | --- | --- |
-| `result()` | Wait for the job and return the result. Raises `TaskFailed` when the function raised, the script exited non-zero, the job ended without a result, or the run was not started because an input failed. Later calls return or raise the same outcome without waiting. |
-| `cancel()` | Request cancellation of the run's job. A run still waiting for its inputs is dropped and never starts. Never raises. |
-| `job` | The run's [`Job`](jobs.md#job): `job.id`, and the rest. |
+| `result()` | Wait for the job, making new attempts after a preemption or a lack of capacity, and return the result. Raises `TaskFailed` when the function raised, the script exited non-zero, the job ended without a result, or the run was not started because an input failed. Later calls return or raise the same outcome without waiting. |
+| `cancel()` | Request cancellation of the run's latest job. A run still waiting for its inputs is dropped and never starts. Never raises. |
+| `job` | The [`Job`](jobs.md#job) of the run's latest attempt: `job.id`, and the rest. |
+| `attempts` | The run's attempts, oldest first, one dict per job: `n` (from 1), `job_id`, `name`, `reason` (`"first"`, `"preempted"` or `"no-capacity"`), `created_at`, `timeout` (seconds), `state`, and once the job has ended `code` and `message` (why it failed) and `platform` and `preset` (the machine it got). |
 | `project` | The project the run's job is in. |
-| `name` | The UTC time the run started, such as `20261124-153922`. |
+| `name` | The run's name: the UTC time it started, such as `20261124-153922`, or `<name>-<UTC time>` for `submit(..., name=...)`. Its first job is `<task>-<UTC time>`, or the run's name with `name=`; later attempts add `-r2`, `-r3`, ... |
 | `task` | The task's name. |
 | `inputs` | The inputs by name, with other runs replaced by their results. |
 | `output_path` | The run's files folder as jobs see it, under `/ns`. |

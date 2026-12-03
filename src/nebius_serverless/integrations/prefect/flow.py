@@ -88,8 +88,9 @@ class PrefectFlow:
     A flow job starts jobs as the account in use, with its credentials
     written as a new version of the ``generated-tasks-credentials``
     secret in MysteryBox, together with the Prefect server's login when
-    there is one; they reach the job as environment variables. Versions
-    are not deleted. With ``ns.configure(credentials_file=...)`` the
+    there is one; they reach the job as environment variables. The job
+    deletes its version when the flow ends, unless it was stopped from
+    outside. With ``ns.configure(credentials_file=...)`` the
     service-account key is sent, and the job renews its own tokens, so
     a run may last as long as its timeout. Otherwise it is an access
     token of your CLI profile, which the job cannot renew: a run must

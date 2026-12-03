@@ -210,6 +210,8 @@ def test_submit_sends_the_function_the_tasks_and_the_credentials(
     folder = f"flows/my-flow/{STAMP}-lr-sweep"
     key = f"{folder}/flow"
     assert variables["NS_TASK_FOLDER"]["value"] == folder
+    # The job deletes its own credentials version when it ends.
+    assert variables["NS_CREDENTIALS_VERSION"]["value"] == "mbsecver-e00test1"
     assert run.output_uri == f"s3://{BUCKET.name}/{folder}/"
     assert pointer["run"] == key
     raw = backend.get(BUCKET, f"{key}/payload.json")
@@ -668,19 +670,6 @@ def test_the_job_settings_show_the_job_type_and_max_price(
     transport: RunningTransport,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    driver_module._MAX_PRICES.clear()
-    asked: list[str] = []
-
-    def price(policy: str, profile: object) -> str | None:
-        asked.append(policy)
-        return "2.500" if policy == "pricingpolicy-a" else None
-
-    monkeypatch.setattr(driver_module, "_policy_price", price)
-    assert driver_module.max_price(None) == "market price"
-    capped = "$2.500 per GPU-hour (pricingpolicy-a)"
-    assert driver_module.max_price("pricingpolicy-a") == capped
-    # A price that cannot be read shows the policy id alone.
-    assert driver_module.max_price("pricingpolicy-b") == "pricingpolicy-b"
     run = ns.Task(
         double,
         image=ns.Image(IMAGE),
@@ -690,12 +679,12 @@ def test_the_job_settings_show_the_job_type_and_max_price(
     ).submit(1)
     settings = driver_module.job_settings(run)
     assert settings["Job type"] == "spot"
-    assert settings["Max price"] == capped
+    # The pricing policy that caps the price, with no billing lookup.
+    assert settings["Max price"] == "set by pricing policy pricingpolicy-a"
     assert settings["Retries"] == (
         "after every preemption or lack of capacity, until the timeout "
         "(no retry count)"
     )
-    assert asked == ["pricingpolicy-a", "pricingpolicy-b"]  # looked up once
     market = ns.Task(double, image=ns.Image(IMAGE), gpu="h100", pricing="spot")
     settings = driver_module.job_settings(market.submit(1))
     assert settings["Max price"] == "market price"
@@ -763,7 +752,6 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
 ) -> None:
     run = ns.Task(double, image=ns.Image(IMAGE)).submit(4, times=5)
     monkeypatch.delenv(run_module.CONSOLE_ENV, raising=False)
-    monkeypatch.delenv(run_module.LOGS_ENV, raising=False)
     shown = artifacts_module.job_markdown(run)
     assert shown.startswith("### Nebius job of `double`\n")
     assert "- Machine: cpu-d3 / 2vcpu-8gb" in shown
@@ -781,7 +769,11 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     ]
     inputs = artifacts_module.values_markdown("Inputs of `double`", run.inputs)
     assert inputs == "### Inputs of `double`\n\n- x: `4`\n- times: `5`"
-    assert run_module.console_url("project-1", "job-1") is None
+    # Without NS_CONSOLE_JOB_URL, the job's page in the Nebius console.
+    assert run_module.console_url("project-1", "job-1") == (
+        "https://console.nebius.com/project-1/serverless/job/job-1"
+    )
+    assert run_module.console_url("project-1", None) is None
 
     monkeypatch.setenv(
         run_module.CONSOLE_ENV, "https://console.test/{project}/jobs/{job}"

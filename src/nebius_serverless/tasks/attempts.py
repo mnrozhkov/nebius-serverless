@@ -42,21 +42,28 @@ MESSAGE_MAX = 500
 MakeJob = Callable[[int, str, int, Progress], Job]
 
 
-def retry_reason(record: dict[str, object]) -> str | None:
-    """``"preempted"`` or ``"no-capacity"`` when a job ended in a way
-    that another attempt can fix, else ``None``.
+def end_reason(state: object, code: object) -> str | None:
+    """``"preempted"`` or ``"no-capacity"`` when a job that ended in
+    ``state`` with ``state_details.code`` ``code`` can be fixed by
+    another attempt, else ``None``. The one place that decides it.
 
-    A preempted job ends in ``ERROR`` or ``FAILED`` with code
-    ``Preempted``; one Nebius could not schedule ends in ``ERROR`` with
-    ``NotEnoughResources``.
+    Nebius ends such a job in ``ERROR`` or ``FAILED``, with code
+    ``Preempted`` (the machine was taken back) or ``NotEnoughResources``
+    (no machine was found).
     """
-    state = state_of(record)
-    code = str(_details(record).get("code") or "").lower()
-    if state in ("ERROR", "FAILED") and code == PREEMPTED_CODE.lower():
+    if state not in ("ERROR", "FAILED"):
+        return None
+    code = str(code or "").lower()
+    if code == PREEMPTED_CODE.lower():
         return "preempted"
-    if state == "ERROR" and code == NOT_ENOUGH_RESOURCES_CODE.lower():
+    if code == NOT_ENOUGH_RESOURCES_CODE.lower():
         return "no-capacity"
     return None
+
+
+def retry_reason(record: dict[str, object]) -> str | None:
+    """``end_reason`` of a job record."""
+    return end_reason(state_of(record), _details(record).get("code"))
 
 
 class Attempts:

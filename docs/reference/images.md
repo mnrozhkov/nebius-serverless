@@ -27,7 +27,7 @@ torch = ns.Image(dockerfile_string=DOCKERFILE)       # built once, reused
 custom = ns.Image(dockerfile="images/x/Dockerfile")  # built once, reused
 ```
 
-Every form goes in `Task(image=...)` and the flows; a task takes only an `ns.Image`, not a string. `JobSpec(image=...)`, `ns.Job(image=...)` and `EndpointSpec(image=...)` take an existing image as its reference; give them a Dockerfile `Image` as `image.build()`.
+Every form goes in `Task(image=...)` and the flows; a task takes only an `ns.Image`, not a string. `JobSpec(image=...)`, `ns.Job(image=...)` and `EndpointSpec(image=...)` take an image string: pass `image.build()`, which for an existing image returns its reference unchanged.
 
 After construction these attributes are readable: `ref` (the reference, or `None` for a Dockerfile), `dockerfile` (a resolved `Path`, or `None`), `dockerfile_string`, `name`, and `tag`.
 

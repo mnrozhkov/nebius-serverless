@@ -9,7 +9,14 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from ...errors import ValidationError
-from ...tasks.driver import Task, bind, job_tasks, plain_name, start_run
+from ...tasks.driver import (
+    Task,
+    bind,
+    forget_credentials,
+    job_tasks,
+    plain_name,
+    start_run,
+)
 from .artifacts import show_finished, show_started
 
 _OP = "PrefectFlow"
@@ -145,5 +152,12 @@ def run_flow(program: Mapping[str, Any], tasks: Mapping[str, Task]) -> Any:
 
 
 def run_in_job(program: dict[str, Any]) -> Any:
-    """The flow job's entrypoint: the tasks come back from their records."""
-    return run_flow(program, job_tasks(program))
+    """The flow job's entrypoint: the tasks come back from their records.
+
+    When the flow ends, however it ends, the job's credentials are
+    removed (``forget_credentials``).
+    """
+    try:
+        return run_flow(program, job_tasks(program))
+    finally:
+        forget_credentials()

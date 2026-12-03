@@ -65,8 +65,9 @@ class Image:
 
     ``ns.Image("python:3.12-slim-bookworm")`` is an image that already
     exists. Nothing is built: ``build()`` returns the reference as is.
-    It goes wherever an image does: ``ns.Job``, ``ns.Task`` and flows
-    take it, as they take a Dockerfile ``Image``.
+    ``ns.Task`` and flows take it, as they take a Dockerfile ``Image``.
+    ``ns.Job``, ``JobSpec`` and endpoints take an image string: pass
+    ``image.build()``, or the reference itself.
 
     ``build()`` runs kaniko on a CPU serverless job and pushes to the
     project's ``generated-images`` Container Registry, which the first
@@ -411,24 +412,6 @@ class Image:
             )
         _say(progress, f"Pushed {ref}.")
         return ref
-
-    def _image_reference(self) -> str:
-        """The reference a job's ``image=`` takes this ``Image`` as.
-
-        Only an existing image has one before it is built. A Dockerfile
-        ``Image`` is built with ``build()``, which returns it.
-        """
-        if self.ref is not None:
-            return self.ref
-        raise ValidationError(
-            "This Image is a Dockerfile that is not built yet.",
-            operation=_OP,
-            recovery=(
-                "Pass image=image.build(), which builds it once and "
-                "returns its reference. ns.Task and flows build it "
-                "themselves."
-            ),
-        )
 
     def _ref(self, registry: "Registry", tag: str) -> str:
         return f"{registry.path}/{self.name}:{tag}"

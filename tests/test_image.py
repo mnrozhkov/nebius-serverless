@@ -387,18 +387,26 @@ def test_a_positional_dockerfile_still_works_with_a_warning(
         assert ns.Image("Dockerfile").dockerfile == path.resolve()
 
 
-def test_a_job_takes_a_reference_image() -> None:
-    spec = ns.JobSpec(command=["true"], image=ns.Image(PUBLIC), timeout="1h")
+def test_a_job_takes_an_image_string_from_build() -> None:
+    # Jobs take a string; build() gives an existing image's reference.
+    spec = ns.JobSpec(
+        command=["true"], image=ns.Image(PUBLIC).build(), timeout="1h"
+    )
     assert spec.image == PUBLIC
-    job = ns.Job(command=["true"], image=ns.Image(DIGEST), timeout="1h")
+    job = ns.Job(
+        command=["true"], image=ns.Image(DIGEST).build(), timeout="1h"
+    )
     assert job._spec is not None and job._spec.image == DIGEST
 
 
-def test_a_job_refuses_a_dockerfile_image_that_is_not_built() -> None:
-    image = ns.Image(dockerfile_string=DOCKERFILE)
-    with pytest.raises(ns.ValidationError, match="not built yet") as e:
-        ns.JobSpec(command=["true"], image=image, timeout="1h")
-    assert "image.build()" in str(e.value.recovery)
+@pytest.mark.parametrize(
+    "image",
+    [ns.Image(PUBLIC), ns.Image(dockerfile_string=DOCKERFILE)],
+    ids=["reference", "dockerfile"],
+)
+def test_a_job_refuses_an_image_object(image: ns.Image) -> None:
+    with pytest.raises(ns.ValidationError, match="image must be"):
+        ns.JobSpec(command=["true"], image=image, timeout="1h")  # type: ignore[arg-type]
 
 
 def test_a_task_and_a_flow_keep_a_reference_as_a_string() -> None:

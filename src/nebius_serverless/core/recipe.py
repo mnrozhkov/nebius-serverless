@@ -4,7 +4,6 @@ import re
 import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Protocol
 
 from ..errors import UnsupportedFeature, ValidationError
 from .machines import check_machine, known_cpu, validate_cpu, validate_gpu
@@ -80,22 +79,8 @@ def quoted_args(command: Sequence[str]) -> str | None:
     return " ".join(shlex.quote(part) for part in command[1:])
 
 
-class ImageLike(Protocol):
-    """What ``image=`` takes besides a string: an ``ns.Image``."""
-
-    def _image_reference(self) -> str: ...
-
-
 def validate_image(image: object, *, operation: str = "JobSpec") -> str:
-    """Accept a tag or a sha256 digest and return it unchanged.
-
-    An ``ns.Image`` of an existing image is accepted as its reference.
-    It is recognized by ``_image_reference``, so this module does not
-    import ``images``. A Dockerfile ``Image`` that is not built raises.
-    """
-    reference = getattr(image, "_image_reference", None)
-    if callable(reference) and not isinstance(image, str):
-        image = reference()
+    """Accept a tag or a sha256 digest and return it unchanged."""
     if not isinstance(image, str) or _IMAGE.fullmatch(image) is None:
         raise ValidationError(
             "image must be registry/path:tag or "

@@ -22,10 +22,10 @@ _LOG = "nebius_serverless.task"
 
 
 # The console address of a job, with {project} and {job} in it. When
-# set, ``console_url`` links to a run's job.
+# set, ``console_url`` links there instead of to the Nebius console.
 CONSOLE_ENV = "NS_CONSOLE_JOB_URL"
-# The console address of a job's logs, with {project} and {job} in it.
-LOGS_ENV = "NS_CONSOLE_LOGS_URL"
+# A job's page in the Nebius console, when NS_CONSOLE_JOB_URL is not set.
+CONSOLE_JOB_URL = "https://console.nebius.com/{project}/serverless/job/{job}"
 
 
 # A result can appear in the bucket a moment after the job ends.
@@ -40,7 +40,8 @@ class TaskRun:
 
     ``result()`` waits for the job and returns the task's result.
     ``name`` is the UTC time the task was called, such as
-    ``20261124-153922``. ``output_path`` is the run's file folder as jobs
+    ``20261124-153922``, or ``<name>-<UTC time>`` for
+    ``submit(..., name=...)``. ``output_path`` is the run's file folder as jobs
     see it, and ``output_uri`` is the same folder as an ``s3://``
     address.
 
@@ -245,7 +246,9 @@ class TaskRun:
 
     @property
     def name(self) -> str:
-        """The UTC time the job was started, such as ``20261124-153922``."""
+        """The run's name: the UTC time it started, such as
+        ``20261124-153922``, or ``<name>-<UTC time>`` for
+        ``submit(..., name=...)``."""
         return self._settled()._name
 
     @property
@@ -446,28 +449,15 @@ def _done(state: str) -> bool:
 
 
 def console_url(project: str, job_id: str | None) -> str | None:
-    """The web console address of a job, when a template is set.
+    """The web console address of a job.
 
-    The template is read from ``NS_CONSOLE_JOB_URL``. It may contain
-    ``{project}`` and ``{job}``. ``None`` without a template or a job.
+    ``NS_CONSOLE_JOB_URL`` when it is set, with ``{project}`` and
+    ``{job}`` in it, else the job's page in the Nebius console
+    (``CONSOLE_JOB_URL``). ``None`` without a job.
     """
-    return _filled(os.environ.get(CONSOLE_ENV), project, job_id)
-
-
-def logs_url(project: str, job_id: str | None) -> str | None:
-    """The web console address of a job's logs, when a template is set.
-
-    The template is read from ``NS_CONSOLE_LOGS_URL``, with
-    ``{project}`` and ``{job}`` as in ``console_url``.
-    """
-    return _filled(os.environ.get(LOGS_ENV), project, job_id)
-
-
-def _filled(
-    template: str | None, project: str, job_id: str | None
-) -> str | None:
-    if not template or not job_id:
+    if not job_id:
         return None
+    template = os.environ.get(CONSOLE_ENV) or CONSOLE_JOB_URL
     return template.replace("{project}", project).replace("{job}", job_id)
 
 

@@ -109,13 +109,13 @@ The same goes to the task run's log. `nebius-job` is rewritten in place, not ver
 ### Nebius job of `train`
 
 - Image: `cr.eu-north1.nebius.cloud/.../image:sha-cffee0204e6f`
-- Machine: gpu l40s (Nebius picks the platform and preset)
+- Machine: gpu h100 (Nebius picks the platform and preset)
 - Job type: spot
-- Max price: $2.500 per GPU-hour (pricingpolicy-...)
+- Max price: market price
 - Timeout: 6h for all attempts together
 - Retries: after every preemption or lack of capacity, until the timeout (no retry count)
 - Deadline: 2026-11-30 21:09 UTC
-- Machine given: gpu-l40s-d / 1gpu-16vcpu-96gb
+- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb
 - Files: `s3://.../files/`
 
 #### Attempts
@@ -133,10 +133,9 @@ The same goes to the task run's log. `nebius-job` is rewritten in place, not ver
 | `PREFECT_API_URL` | The server's API address, when `api_url` is not passed. |
 | `PREFECT_API_AUTH_STRING` | The server's login, `user:password`. Also read from your local Prefect settings, or from one line in `~/.config/prefect/auth`. |
 | `PREFECT_UI_URL` | The Prefect UI's address, for links. Defaults to the API address without `/api`. |
-| `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. The `nebius-job` artifact links each attempt's job there; without it, to `https://console.nebius.com/{project}/serverless/job/{job}`. |
-| `NS_CONSOLE_LOGS_URL` | The console address of a job's logs, with `{project}` and `{job}` in it. Read by `logs_url`; the `nebius-job` artifact does not show logs. |
+| `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. Job links (the `nebius-job` artifact, the log, `console_url`) go there; without it, to the Nebius console, `https://console.nebius.com/{project}/serverless/job/{job}`. |
 
-The flow job starts jobs as the account you submit with. Each run stores its credentials, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables. Versions are not deleted.
+The flow job starts jobs as the account you submit with. Each run stores its credentials, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables, and deletes that version (and the key file it wrote) when the flow ends, however it ends. A version stays when the job was stopped from outside (cancelled, timed out) or never started.
 
 What is stored depends on how you authenticate:
 

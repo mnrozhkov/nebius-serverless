@@ -68,6 +68,7 @@ class Nebius(RunningTransport):
             "late-preempt": "ERROR:Preempted",
             "failed-preempt": "FAILED:Preempted",
             "refuse": "ERROR:NotEnoughResources",
+            "failed-refuse": "FAILED:NotEnoughResources",
             "fail": "FAILED",
         }.get(kind or "")
         if ended is not None:
@@ -340,3 +341,39 @@ def test_a_prefect_task_run_rewrites_its_job_artifact_per_attempt(
     data = str(found[0].data)
     assert "| 1 | 2026-11-24 15:39:22 | no capacity |" in data
     assert "| 2 | 2026-11-24 15:39:22 | completed |" in data
+
+
+def test_a_failed_job_with_not_enough_resources_is_retried(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "failed-refuse"}
+    run = ns.Task(double, image=ns.Image(IMAGE), gpu="h100").submit(4)
+    assert run.result() == 8
+    assert [a["reason"] for a in run.attempts] == ["first", "no-capacity"]
+
+
+@pytest.mark.parametrize(
+    ("state", "code", "reason"),
+    [
+        ("ERROR", "Preempted", "preempted"),
+        ("FAILED", "Preempted", "preempted"),
+        ("ERROR", "NotEnoughResources", "no-capacity"),
+        ("FAILED", "notenoughresources", "no-capacity"),
+        ("ERROR", "ContainerFailed", None),
+        ("FAILED", None, None),
+        ("COMPLETED", "Preempted", None),
+        ("CANCELLED", "NotEnoughResources", None),
+        (None, None, None),
+    ],
+)
+def test_one_rule_decides_a_new_attempt_and_the_artifact_label(
+    state: str | None, code: str | None, reason: str | None
+) -> None:
+    assert attempts_module.end_reason(state, code) == reason
+    record = {"status": {"state": state, "state_details": {"code": code}}}
+    assert attempts_module.retry_reason(record) == reason  # type: ignore[arg-type]
+    label = artifacts.state({"state": state, "code": code})
+    if reason is not None:
+        assert label == reason.replace("-", " ")
+    else:
+        assert label not in ("preempted", "no capacity")

@@ -28,6 +28,7 @@ import importlib
 import inspect
 import json
 import os
+import shutil
 import tempfile
 import threading
 from collections.abc import Callable, Mapping
@@ -44,6 +45,7 @@ from ..images.image import Image, plain_image
 from ..ui.output import Progress, call_progress
 from . import runtime, submit
 from . import storage as task_storage
+from .attempts import end_reason
 from .code import (
     Libs,
     function_source,
@@ -52,7 +54,7 @@ from .code import (
     sendable,
     upload_libs,
 )
-from .run import CONSOLE_ENV, LOGS_ENV, TaskRun, console_url, logs_url
+from .run import CONSOLE_ENV, TaskRun, console_url
 from .storage import Bucket, code_of
 from .submit import (
     plain_options,
@@ -76,9 +78,10 @@ __all__ = [
     "bind",
     "call_progress",
     "console_url",
+    "forget_credentials",
+    "end_reason",
     "job_settings",
     "job_tasks",
-    "logs_url",
     "plain_name",
     "run_paths",
     "say",
@@ -106,6 +109,9 @@ TOKEN_ENV = "NEBIUS_IAM_TOKEN"
 # A service-account key file's text, sent instead of a token when one is
 # configured: the job's SDK then renews its own tokens.
 KEY_ENV = "NS_SERVICE_ACCOUNT_KEY"
+# The id of the driver job's version of the credentials secret, so the
+# job can delete it when it ends (``forget_credentials``). Not secret.
+VERSION_ENV = "NS_CREDENTIALS_VERSION"
 _TOKEN_TIMEOUT = 30.0
 
 
@@ -287,10 +293,10 @@ class Driver:
         job_env.update(env or {})
         # The driver job tells its tasks where the run's folder is.
         job_env[runtime.FOLDER_ENV] = launch.folder
-        for name in (CONSOLE_ENV, LOGS_ENV):
-            template = os.environ.get(name)
-            if template:
-                job_env.setdefault(name, template)
+        job_env[VERSION_ENV] = version_id
+        template = os.environ.get(CONSOLE_ENV)
+        if template:
+            job_env.setdefault(CONSOLE_ENV, template)
         runner = task_from_record(
             {
                 "name": self.name,
@@ -347,8 +353,9 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     """What every attempt of a run asks Nebius for, as display text.
 
     Keys, in order: ``Image``, ``Machine`` (as requested), ``Job type``
-    (``spot`` or ``on-demand``), ``Max price`` for spot (see
-    ``max_price``), ``Timeout`` (all attempts together), ``Retries``
+    (``spot`` or ``on-demand``), ``Max price`` for spot (``market
+    price``, or the pricing policy that caps it), ``Timeout`` (all
+    attempts together), ``Retries``
     (until the timeout, without retry counts), ``Deadline`` (when the
     run's time is up, in UTC), then ``Disk`` and ``Shared memory`` when
     set. Empty for a run without attempts.
@@ -373,8 +380,9 @@ def job_settings(run: TaskRun) -> dict[str, str]:
         "Job type": pricing,
     }
     if pricing == "spot":
-        settings["Max price"] = max_price(
-            options.get("spot_policy"), options.get("profile")
+        policy = options.get("spot_policy")
+        settings["Max price"] = (
+            f"set by pricing policy {policy}" if policy else "market price"
         )
     timeout = run._timeout()
     if timeout is not None:
@@ -391,41 +399,6 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     if options.get("shm"):
         settings["Shared memory"] = str(options["shm"])
     return settings
-
-
-# Pricing policy id -> its max price, or None when it could not be read.
-_MAX_PRICES: dict[str, str | None] = {}
-
-
-def max_price(policy: str | None, profile: str | None = None) -> str:
-    """A spot job's price cap, as display text: ``market price`` without
-    a pricing policy (the job follows the spot price), else the policy's
-    per-GPU hourly max price and its id, or the id alone when the price
-    cannot be read. Each policy is looked up once."""
-    if not policy:
-        return "market price"
-    if policy not in _MAX_PRICES:
-        _MAX_PRICES[policy] = _policy_price(policy, profile)
-    price = _MAX_PRICES[policy]
-    return f"${price} per GPU-hour ({policy})" if price else policy
-
-
-def _policy_price(policy: str, profile: str | None) -> str | None:
-    """The max price of a pricing policy, from the billing API."""
-    try:
-        from nebius.api.nebius.billing.v1 import (
-            GetPricingPolicyRequest,
-            PricingPolicyServiceClient,
-        )
-
-        from ..core.session import get_sdk
-
-        client = PricingPolicyServiceClient(get_sdk(profile))  # type: ignore[arg-type]
-        found = client.get(GetPricingPolicyRequest(id=policy)).wait()
-        capped = found.spec.pricing.max_price_v1
-        return str(capped.max_price) if capped and capped.max_price else None
-    except Exception:
-        return None
 
 
 def run_paths(launch_folder: str, bucket: Bucket) -> tuple[str, str]:
@@ -449,6 +422,7 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
     key = os.environ.pop(KEY_ENV, None)
     if key:
         folder = Path(tempfile.mkdtemp(prefix="ns-key-"))  # only this user
+        _key_folders.append(folder)
         path = folder / "service-account.json"
         path.touch(mode=0o600)
         path.write_text(key)
@@ -459,6 +433,38 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
         alias: task_from_record(record)
         for alias, record in program["tasks"].items()
     }
+
+
+# Folders job_tasks wrote a service-account key to.
+_key_folders: list[Path] = []
+
+
+def forget_credentials() -> None:
+    """Remove what the driver job's credentials left behind, when its
+    flow ends: the key file ``job_tasks`` wrote, and the job's own
+    version of the credentials secret (``NS_CREDENTIALS_VERSION``),
+    scheduled for deletion. Best effort: never raises.
+
+    A job stopped from outside (cancelled, timed out) cannot do this,
+    and its version stays.
+    """
+    version = os.environ.pop(VERSION_ENV, None)
+    if version:
+        # First, while the key file is still there to sign in with.
+        try:
+            from nebius.api.nebius.mysterybox.v1 import (
+                DeleteSecretVersionRequest,
+                SecretVersionServiceClient,
+            )
+
+            from ..core.session import get_sdk
+
+            client = SecretVersionServiceClient(get_sdk(None))  # type: ignore[arg-type]
+            client.delete(DeleteSecretVersionRequest(id=version)).wait()
+        except Exception:
+            pass
+    while _key_folders:
+        shutil.rmtree(_key_folders.pop(), ignore_errors=True)
 
 
 def bind(

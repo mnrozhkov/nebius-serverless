@@ -87,3 +87,81 @@ def test_a_flow_job_sent_a_token_only_sets_the_location(
         {"project": "project-1", "region": "eu-north1", "tasks": {}}
     )
     assert seen == {"project": "project-1", "region": "eu-north1"}
+
+
+class _Versions:
+    """Records SecretVersionServiceClient.delete. Nothing is deleted."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.deleted: list[str] = []
+        self.key_there: list[bool] = []
+        self.fail = fail
+        self.key: Path | None = None
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from nebius.api.nebius.mysterybox import v1 as mysterybox
+
+        outer = self
+
+        class Client:
+            def __init__(self, sdk: object) -> None:
+                pass
+
+            def delete(self, request: Any) -> Any:
+                outer.key_there.append(
+                    outer.key is not None and outer.key.exists()
+                )
+                if outer.fail:
+                    raise RuntimeError("no rights")
+                outer.deleted.append(request.id)
+                return type("Op", (), {"wait": lambda op: None})()
+
+        monkeypatch.setattr(mysterybox, "SecretVersionServiceClient", Client)
+        monkeypatch.setattr(
+            session_module, "get_sdk", lambda profile: object()
+        )
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_the_flow_job_forgets_its_credentials_when_it_ends(
+    monkeypatch: pytest.MonkeyPatch, fail: bool
+) -> None:
+    seen = _configured(monkeypatch)
+    versions = _Versions(fail=fail)
+    versions.install(monkeypatch)
+    monkeypatch.setenv(driver_module.KEY_ENV, KEY)
+    monkeypatch.setenv(driver_module.VERSION_ENV, "mbsecver-e00test1")
+    driver_module.job_tasks(
+        {"project": "project-1", "region": "eu-north1", "tasks": {}}
+    )
+    key = seen["credentials_file"]
+    versions.key = key
+    driver_module.forget_credentials()  # never raises
+    # The version goes first, while the key is there to sign in with.
+    assert versions.key_there == [True]
+    assert versions.deleted == ([] if fail else ["mbsecver-e00test1"])
+    assert not key.exists() and not key.parent.exists()
+    assert driver_module.VERSION_ENV not in os.environ
+    # A second call has nothing left to do.
+    driver_module.forget_credentials()
+    assert versions.key_there == [True]
+
+
+def test_the_flow_entrypoint_forgets_credentials_when_the_flow_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nebius_serverless.integrations.prefect import adapter
+
+    calls: list[str] = []
+
+    def failing_flow(program: object, tasks: object) -> object:
+        raise RuntimeError("flow failed")
+
+    monkeypatch.setattr(adapter, "run_flow", failing_flow)
+    monkeypatch.setattr(adapter, "job_tasks", lambda program: {})
+    monkeypatch.setattr(
+        adapter, "forget_credentials", lambda: calls.append("forget")
+    )
+    with pytest.raises(RuntimeError, match="flow failed"):
+        adapter.run_in_job({})
+    assert calls == ["forget"]

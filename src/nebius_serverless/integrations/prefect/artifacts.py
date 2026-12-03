@@ -20,7 +20,13 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
-from ...tasks.driver import TaskRun, console_url, job_settings, watch_attempts
+from ...tasks.driver import (
+    TaskRun,
+    console_url,
+    end_reason,
+    job_settings,
+    watch_attempts,
+)
 
 # The names of the artifacts a Prefect task run gets.
 JOB_ARTIFACT = "nebius-job"
@@ -35,8 +41,6 @@ OUTPUTS_ARTIFACT = "outputs"
 # How much of one input or output value is shown in Prefect.
 _SHOWN_MAX = 500
 
-# A job's page in the console, when NS_CONSOLE_JOB_URL is not set.
-CONSOLE_JOB_URL = "https://console.nebius.com/{project}/serverless/job/{job}"
 
 # How much of a failure cause the log shows.
 _CAUSE_MAX = 300
@@ -123,11 +127,9 @@ def state(attempt: Mapping[str, Any]) -> str:
     raw = attempt.get("state")
     if not raw:
         return "running"
-    code = str(attempt.get("code") or "").lower()
-    if raw in ("ERROR", "FAILED") and code == "preempted":
-        return "preempted"
-    if raw in ("ERROR", "FAILED") and code == "notenoughresources":
-        return "no capacity"
+    reason = end_reason(raw, attempt.get("code"))
+    if reason is not None:
+        return reason.replace("-", " ")
     return str(raw).lower().replace("_", " ")
 
 
@@ -143,12 +145,6 @@ def _created(attempt: Mapping[str, Any]) -> str:
     if when.tzinfo is not None:
         when = when.astimezone(timezone.utc)
     return when.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _job_url(project: str, job_id: str) -> str:
-    return console_url(project, job_id) or CONSOLE_JOB_URL.replace(
-        "{project}", project
-    ).replace("{job}", job_id)
 
 
 def job_markdown(run: TaskRun) -> str:
@@ -178,7 +174,7 @@ def job_markdown(run: TaskRun) -> str:
     for item in attempts:
         job_id = item.get("job_id")
         text = item.get("name") or job_id
-        job = f"[{text}]({_job_url(run.project, job_id)})" if job_id else ""
+        job = f"[{text}]({console_url(run.project, job_id)})" if job_id else ""
         created = _created(item)
         lines.append(
             f"| {item.get('n')} | {created} | {state(item)} | {job} |"
