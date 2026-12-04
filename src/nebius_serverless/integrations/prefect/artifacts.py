@@ -1,8 +1,8 @@
 """What a Prefect task run shows about its Nebius job.
 
-Each task run gets three Markdown artifacts: ``nebius-job`` and
+Each task run gets three Markdown artifacts: ``details`` and
 ``inputs`` when the job has started, and ``outputs`` when it has ended.
-``nebius-job`` first lists what every attempt asks for
+``details`` first lists what every attempt asks for
 (``driver.job_settings``: image, machine, job type, max price for spot,
 timeout, retries, deadline, and disk and shared memory when set), then
 the machine Nebius gave and where the files are, then a table with one
@@ -31,7 +31,7 @@ from ...tasks.driver import (
 )
 
 # The names of the artifacts a Prefect task run gets.
-JOB_ARTIFACT = "nebius-job"
+JOB_ARTIFACT = "details"
 
 
 INPUTS_ARTIFACT = "inputs"
@@ -150,7 +150,7 @@ def _created(attempt: Mapping[str, Any]) -> str:
 
 
 def job_markdown(run: TaskRun) -> str:
-    """A run's Nebius job, for the Prefect artifact ``nebius-job``.
+    """A run's Nebius job, for the Prefect artifact ``details``.
 
     What every attempt asks for, then a table with one row per attempt:
     its number, state and job name, linked to the job in the console.
@@ -196,9 +196,9 @@ def _description(run: TaskRun) -> str:
 def show_started(run: TaskRun) -> None:
     """Show a run's job and inputs in the Prefect task run.
 
-    Writes the Markdown artifacts ``nebius-job`` and ``inputs``, and
+    Writes the Markdown artifacts ``details`` and ``inputs``, and
     the same to the log. Each later attempt, and each attempt's end,
-    rewrites ``nebius-job`` and is logged. Does nothing outside a
+    rewrites ``details`` and is logged. Does nothing outside a
     Prefect run, and never fails the task.
     """
     try:
@@ -230,7 +230,7 @@ def show_started(run: TaskRun) -> None:
 
 
 class _Follower:
-    """Rewrites ``nebius-job`` and logs each change to the attempts."""
+    """Rewrites ``details`` and logs each change to the attempts."""
 
     def __init__(self, run: TaskRun, artifact_id: Any, logger: Any) -> None:
         self.run = run

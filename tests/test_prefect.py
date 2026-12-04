@@ -782,7 +782,7 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     assert run_module.console_url("project-1", "job-1") == link
     assert f"[double-{STAMP}]({link})" in artifacts_module.job_markdown(run)
 
-    assert artifacts_module.JOB_ARTIFACT == "nebius-job"
+    assert artifacts_module.JOB_ARTIFACT == "details"
     assert artifacts_module.INPUTS_ARTIFACT == "inputs"
     assert artifacts_module.OUTPUTS_ARTIFACT == "outputs"
 

@@ -99,11 +99,11 @@ One run of a flow, returned by `submit`.
 
 Each task call is a Prefect task run. A failure raises `TaskFailed`, so Prefect marks the task run failed. A call with `name=` (as `Task.submit` takes it), such as `generate.submit(seeds=..., name="shard0")`, names the task run `<name>` and its jobs `<name>-<UTC time>`, so runs of the same task, and their attempts (`-r2`, ...), can be told apart. Each task run gets three Markdown artifacts:
 
-- `nebius-job`: first what every attempt asks for (the image, the machine as requested, the job type, the max price for spot, the timeout for all attempts together, how it retries, the deadline, the disk and shared memory when set), then the machine Nebius gave once known and where the files are, then a table with one row per attempt: its number, when it was made (UTC), its state (`provisioning`, `running`, `completed`, `preempted`, `no capacity`, `failed`, ...) and its job's name, linked to the job's page in the Nebius console.
+- `details`: first what every attempt asks for (the image, the machine as requested, the job type, the max price for spot, the timeout for all attempts together, how it retries, the deadline, the disk and shared memory when set), then the machine Nebius gave once known and where the files are, then a table with one row per attempt: its number, when it was made (UTC), its state (`provisioning`, `running`, `completed`, `preempted`, `no capacity`, `failed`, ...) and its job's name, linked to the job's page in the Nebius console.
 - `inputs`, when the job has started.
 - `outputs`, when it has ended.
 
-The same goes to the task run's log. `nebius-job` is rewritten in place, not versioned, each time an attempt is created or ends: after a preemption or a lack of capacity, the new attempt gets a row, and the old one shows how it ended. Each new attempt and each failure, with Nebius's code and message, is also logged.
+The same goes to the task run's log. `details` is rewritten in place, not versioned, each time an attempt is created or ends: after a preemption or a lack of capacity, the new attempt gets a row, and the old one shows how it ended. Each new attempt and each failure, with Nebius's code and message, is also logged.
 
 ```text
 ### Nebius job of `train`
@@ -133,7 +133,7 @@ The same goes to the task run's log. `nebius-job` is rewritten in place, not ver
 | `PREFECT_API_URL` | The server's API address, when `api_url` is not passed. |
 | `PREFECT_API_AUTH_STRING` | The server's login, `user:password`. Also read from your local Prefect settings, or from one line in `~/.config/prefect/auth`. |
 | `PREFECT_UI_URL` | The Prefect UI's address, for links. Defaults to the API address without `/api`. |
-| `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. Job links (the `nebius-job` artifact, the log, `console_url`) go there; without it, to the Nebius console, `https://console.nebius.com/{project}/serverless/job/{job}`. |
+| `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. Job links (the `details` artifact, the log, `console_url`) go there; without it, to the Nebius console, `https://console.nebius.com/{project}/serverless/job/{job}`. |
 
 The flow job starts jobs as the account you submit with. Each run stores its credentials, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables, and deletes that version (and the key file it wrote) when the flow ends, however it ends. A version stays when the job was stopped from outside (cancelled, timed out) or never started.
 
