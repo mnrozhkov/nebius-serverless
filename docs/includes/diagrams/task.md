@@ -8,5 +8,5 @@ sequenceDiagram
     You->>Job: create the job
     Job->>Bucket: result.json, files/
     You->>Bucket: result() reads it
-    Note over Bucket,Job: preempted: ERROR, TaskFailed
+    Note over You,Job: preempted or no capacity: a new job, the next attempt, until the timeout
 ```

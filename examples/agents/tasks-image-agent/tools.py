@@ -83,7 +83,7 @@ def generate_images(prompts: list[str], preview_px: int = 512) -> dict:
 # itself, or at 1 hour.
 GENERATE = ns.Task(
     generate_images,
-    image=WORKER_IMAGE,
+    image=ns.Image(WORKER_IMAGE),
     gpu="h100",
     timeout="1h",
     disk="500Gi",

@@ -9,7 +9,7 @@ Uses the active Nebius profile.
 
 import nebius_serverless as ns
 
-IMAGE = "python:3.12-slim-bookworm"
+image_python = ns.Image("python:3.12-slim-bookworm")  # an existing image
 TEXT = "to be or not to be that is the question"
 
 
@@ -25,14 +25,14 @@ def most_common(counts: dict[str, int]) -> str:
     return max(counts, key=lambda word: counts[word])
 
 
-count = ns.Task(count_words, image=IMAGE, timeout="10m")
-top = ns.Task(most_common, image=IMAGE, timeout="10m")
+count = ns.Task(count_words, image=image_python, timeout="10m")
+top = ns.Task(most_common, image=image_python, timeout="10m")
 
 # A bash script. Its inputs arrive in the bash array ``inputs``; what it
 # sets in ``outputs`` comes back as a dict of strings.
 hello = ns.Task(
     name="hello",
-    image=IMAGE,
+    image=image_python,
     inputs=["who"],
     command="""
     echo "hello ${inputs[who]}"

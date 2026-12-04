@@ -25,13 +25,14 @@ from pathlib import Path
 from typing import Any
 
 from ..core.profile import resolve_location
-from ..core.recipe import INJECT_FILE_MAX_BYTES, validate_image
+from ..core.recipe import INJECT_FILE_MAX_BYTES
 from ..errors import ValidationError
-from ..images.image import Image
+from ..images.image import Image, plain_image
 from ..jobs.job import Job
-from ..jobs.spec import JobSpec
+from ..jobs.spec import JobSpec, whole_seconds
 from ..ui.output import Progress, call_progress
 from . import runtime, storage, submit
+from .attempts import Attempts
 from .code import (
     covered,
     function_source,
@@ -88,8 +89,9 @@ class Task:
         function: The function to run.
         command: A bash script to run instead of a function.
         inputs: The names of a script's inputs.
-        image: An ``ns.Image``, built on the first run, or an image
-            reference.
+        image: An ``ns.Image``: of an existing image, such as
+            ``ns.Image("python:3.12-slim")``, or of a Dockerfile, built
+            on the first run. A plain string is refused.
         local_libs: Import names of local packages or modules to send
             with the task, such as ``"tasks"`` or ``"tasks.training"``.
         name: The task's name. Defaults to the function's name. Required
@@ -105,12 +107,14 @@ class Task:
         def double(x):
             return 2 * x
 
-        task = ns.Task(double, image="python:3.12-slim", timeout="10m")
+        task = ns.Task(
+            double, image=ns.Image("python:3.12-slim"), timeout="10m"
+        )
         task(x=21)  # 42
 
         hello = ns.Task(
             name="hello",
-            image="python:3.12-slim",
+            image=ns.Image("python:3.12-slim"),
             inputs=["who"],
             command='outputs[greeting]="hello ${inputs[who]}"',
         )
@@ -125,7 +129,7 @@ class Task:
         *,
         command: str | None = None,
         inputs: Sequence[str] | None = None,
-        image: Image | str,
+        image: Image,
         local_libs: Sequence[str] = (),
         name: str | None = None,
         **job_options: Any,
@@ -135,9 +139,20 @@ class Task:
                 "Pass exactly one of a function or command.",
                 operation=_OP,
             )
-        self.image: Image | str = (
-            image if isinstance(image, Image) else validate_image(image)
-        )
+        if not isinstance(image, Image):
+            raise ValidationError(
+                "A task's image is an ns.Image, not "
+                f"{type(image).__name__} {image!r}.",
+                operation=_OP,
+                recovery=(
+                    "Wrap an existing image's reference: "
+                    f"image=ns.Image({str(image)!r}); or build one: "
+                    "image=ns.Image(dockerfile=...)."
+                ),
+            )
+        # An existing image is kept as its reference: nothing to build.
+        # A task made from a record holds the built image's reference.
+        self.image: Image | str = plain_image(image)
         self.local_libs = validate_libs(local_libs)
         self._options = validate_options(job_options)
         self.function = function
@@ -208,6 +223,14 @@ class Task:
         their place. If one of them fails, this run is not started and
         its ``result()`` raises ``TaskFailed``. A run that is still
         waiting for its inputs when the script ends is not started.
+
+        ``name="shard-0"`` names the run, to tell it from other runs of
+        the task: the run and its jobs are ``<name>-<UTC time>``
+        (``-r2`` and on for later attempts), in place of
+        ``<task>-<UTC time>``; an orchestrator integration may name its
+        own run ``<name>`` too.
+        ``name`` is this method's own option unless the function has a
+        parameter named ``name``: then it goes to the function.
         """
         return self._start(args, kwargs, folder=None)
 
@@ -219,11 +242,26 @@ class Task:
         folder: str | None,
     ) -> "TaskRun":
         """``submit``, with the pipeline run's folder when there is one."""
+        kwargs = dict(kwargs)
+        run_name = self._take_name(kwargs)
         if _has_runs((args, kwargs)):
-            return self._submit_later(args, kwargs, folder=folder)
+            return self._submit_later(
+                args,
+                kwargs,
+                folder=folder,
+                run_name=run_name,
+                job_name=run_name,
+            )
 
         def work(progress: Progress) -> "TaskRun":
-            return self._submit(args, kwargs, progress, folder=folder)
+            return self._submit(
+                args,
+                kwargs,
+                progress,
+                folder=folder,
+                run_name=run_name,
+                job_name=run_name,
+            )
 
         return call_progress(quiet=False, logger_name=_LOG, work=work)
 
@@ -233,6 +271,8 @@ class Task:
         kwargs: dict[str, Any],
         *,
         folder: str | None = None,
+        run_name: str | None = None,
+        job_name: str | None = None,
     ) -> "TaskRun":
         """Return a run now, and start its job when its inputs are done."""
         self._check_names(args, kwargs)
@@ -247,7 +287,12 @@ class Task:
 
                 def work(progress: Progress) -> "TaskRun":
                     return self._submit(
-                        ready_args, ready_kwargs, progress, folder=folder
+                        ready_args,
+                        ready_kwargs,
+                        progress,
+                        folder=folder,
+                        run_name=run_name,
+                        job_name=job_name,
                     )
 
                 run._started(
@@ -315,6 +360,19 @@ class Task:
             )
         self.inputs = tuple(inputs)
 
+    def _take_name(self, kwargs: dict[str, Any]) -> str | None:
+        """The run's name, and its jobs' name, from ``name=`` in
+        ``kwargs``, which it takes out: ``<name>-<UTC time>``. ``None``
+        without it, or when the function has a parameter named ``name``
+        (then ``name`` stays its argument)."""
+        if "name" in self.__signature__.parameters:
+            return None
+        given = kwargs.pop("name", None)
+        if given is None:
+            return None
+        label = plain_name(given)
+        return f"{label}-{submit.run_name(f'{self.name}/{label}')}"
+
     def _submit(
         self,
         args: tuple[Any, ...],
@@ -347,32 +405,57 @@ class Task:
         job_name = job_name or f"{self.name}-{run_name}"
         if key is None:
             key = submit.run_key(self.name, run_name, job_name, folder)
-        command, files, payload = self._job_files(bound, key, libs_key)
+        payload = self._payload(bound, libs_key)
         if payload is not None:
             backend.put(bucket, f"{key}/payload.json", payload)
         volumes = [
             f"{bucket.id}:{runtime.MOUNT}:rw",
             *options.pop("volumes", ()),
         ]
-        with _staged(files) as staged:
-            spec = JobSpec(
-                command=command,
-                image=image,
-                name=job_name,
-                volumes=volumes,
-                inject_files=[
-                    f"{staged / item}:{runtime.JOB_DIR}/{item}"
-                    for item in files
-                ],
-                **options,
+        env = dict(options.pop("env", None) or {})
+        timeout = whole_seconds(
+            options.pop("timeout", None) or submit.DEFAULT_TIMEOUT
+        )
+
+        def make_job(
+            attempt: int, name: str, seconds: int, handle: Progress
+        ) -> Job:
+            """Create one attempt's job: the same request, with its own
+            name, timeout, and file for its outcome."""
+            command, files = self._job_files(
+                bound, key, libs_key, payload, attempt
             )
-            job = Job(spec)._create(
-                region=region,
-                project=project,
-                transport=submit.job_transport(),
-                progress=progress,
-                idempotency_key=None,
-            )
+            with _staged(files) as staged:
+                spec = JobSpec(
+                    command=command,
+                    image=image,
+                    name=name,
+                    volumes=volumes,
+                    env={**env, runtime.ATTEMPT_ENV: str(attempt)},
+                    timeout=seconds,
+                    inject_files=[
+                        f"{staged / item}:{runtime.JOB_DIR}/{item}"
+                        for item in files
+                    ],
+                    **options,
+                )
+                return Job(spec)._create(
+                    region=region,
+                    project=project,
+                    transport=submit.job_transport(),
+                    progress=handle,
+                    idempotency_key=None,
+                )
+
+        attempts = Attempts(
+            make_job,
+            name=job_name,
+            timeout=timeout,
+            image=image,
+            options=submit.job_options(self._options),
+            now=lambda: submit._now(),
+        )
+        job = attempts.first(progress)
         return TaskRun(
             task=self.name,
             name=run_name,
@@ -383,6 +466,7 @@ class Task:
             scripted=self.command is not None,
             backend=backend,
             project=project,
+            attempts=attempts,
         )
 
     def _prepare(
@@ -506,31 +590,13 @@ class Task:
             self._built = (tag, ref)
             return ref
 
-    def _job_files(
-        self, bound: "_Bound", key: str, libs_key: str | None
-    ) -> tuple[list[str], dict[str, bytes], bytes | None]:
-        """The job's command, its injected files, and its payload.
-
-        A function's payload goes to the bucket, so its size is not
-        limited. The job is given a pointer to it with its checksum,
-        and refuses a payload that does not match.
-        """
+    def _payload(self, bound: "_Bound", libs_key: str | None) -> bytes | None:
+        """A function's payload: its code pointer, arguments and
+        libraries. It goes to the bucket, so its size is not limited.
+        ``None`` for a script, whose inputs are in its script."""
         if self.command is not None:
-            script = runtime.bash_script(
-                self.command, bound.inputs, key, libs_key
-            )
-            if len(script.encode()) > INJECT_FILE_MAX_BYTES:
-                raise ValidationError(
-                    f"{self.name}'s script and inputs are too large to "
-                    "send (over 64 KiB). Pass large data as files.",
-                    operation=_OP,
-                )
-            return (
-                ["bash", f"{runtime.JOB_DIR}/run.sh"],
-                {"run.sh": script.encode()},
-                None,
-            )
-        payload = json.dumps(
+            return None
+        return json.dumps(
             {
                 "libs": libs_key,
                 "libs_dir": runtime.LIBS_DIR,
@@ -541,16 +607,48 @@ class Task:
                 "kwargs": bound.kwargs,
             }
         ).encode()
+
+    def _job_files(
+        self,
+        bound: "_Bound",
+        key: str,
+        libs_key: str | None,
+        payload: bytes | None,
+        attempt: int,
+    ) -> tuple[list[str], dict[str, bytes]]:
+        """One attempt's command and injected files.
+
+        A function's job is given a pointer to its payload with its
+        checksum, and refuses a payload that does not match. Each
+        attempt writes its outcome to its own file.
+        """
+        result = runtime.result_item(self.command is not None, attempt)
+        if self.command is not None:
+            script = runtime.bash_script(
+                self.command, bound.inputs, key, libs_key, result
+            )
+            if len(script.encode()) > INJECT_FILE_MAX_BYTES:
+                raise ValidationError(
+                    f"{self.name}'s script and inputs are too large to "
+                    "send (over 64 KiB). Pass large data as files.",
+                    operation=_OP,
+                )
+            return (
+                ["bash", f"{runtime.JOB_DIR}/run.sh"],
+                {"run.sh": script.encode()},
+            )
+        assert payload is not None
         pointer = {
             "root": runtime.MOUNT,
             "run": key,
             "sha256": hashlib.sha256(payload).hexdigest(),
+            "result": result,
         }
         files = {
             "runner.py": runtime.RUNNER.encode(),
             "pointer.json": json.dumps(pointer).encode(),
         }
-        return ["python3", f"{runtime.JOB_DIR}/runner.py"], files, payload
+        return ["python3", f"{runtime.JOB_DIR}/runner.py"], files
 
 
 @dataclass(frozen=True)

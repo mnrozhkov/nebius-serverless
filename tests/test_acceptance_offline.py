@@ -58,15 +58,21 @@ def test_readme_points_at_the_contract() -> None:
 
 
 def _task_parts(tree: ast.Module) -> tuple[str, dict[str, object]]:
-    """The ``count_words`` function and the options of its ``ns.Task``."""
-    constants = {
-        target.id: ast.literal_eval(node.value)
-        for node in tree.body
-        if isinstance(node, ast.Assign)
-        and isinstance(node.value, ast.Constant)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
+    """The ``count_words`` function and the options of its ``ns.Task``.
+
+    ``ns.Image(ref)`` reads as ``("ns.Image", ref)``, whether it is
+    written in the call or assigned to a name first.
+    """
+    constants: dict[str, object] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                try:
+                    constants[target.id] = _value(node.value, constants)
+                except (ValueError, KeyError):
+                    pass
     function = next(
         node
         for node in tree.body
@@ -80,14 +86,19 @@ def _task_parts(tree: ast.Module) -> tuple[str, dict[str, object]]:
         and [ast.unparse(arg) for arg in node.args] == ["count_words"]
     )
     options = {
-        str(keyword.arg): (
-            constants[keyword.value.id]
-            if isinstance(keyword.value, ast.Name)
-            else ast.literal_eval(keyword.value)
-        )
+        str(keyword.arg): _value(keyword.value, constants)
         for keyword in call.keywords
     }
     return ast.dump(function), options
+
+
+def _value(node: ast.expr, names: dict[str, object]) -> object:
+    """A literal, a known name, or ``ns.Image(...)`` of those."""
+    if isinstance(node, ast.Name):
+        return names[node.id]
+    if isinstance(node, ast.Call) and ast.unparse(node.func) == "ns.Image":
+        return ("ns.Image", *(_value(arg, names) for arg in node.args))
+    return ast.literal_eval(node)
 
 
 def test_the_readme_task_is_the_task_quickstart() -> None:

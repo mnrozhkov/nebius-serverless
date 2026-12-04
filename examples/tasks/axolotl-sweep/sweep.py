@@ -86,7 +86,7 @@ SWEEP = [
 # ``outputs`` comes back as a dict of strings.
 train = ns.Task(
     name="axolotl-train",
-    image=IMAGE,
+    image=ns.Image(IMAGE),
     gpu="h100",
     disk="500Gi",
     timeout="2h",
@@ -150,7 +150,7 @@ def perplexity(
 evaluate = ns.Task(
     perplexity,
     name="evaluate",
-    image=IMAGE,
+    image=ns.Image(IMAGE),
     gpu="h100",
     disk="500Gi",
     timeout="1h",
@@ -172,7 +172,7 @@ def pick_best(
 pick = ns.Task(
     pick_best,
     name="pick-best",
-    image="python:3.12-slim-bookworm",
+    image=ns.Image("python:3.12-slim-bookworm"),
     timeout="10m",
 )
 
