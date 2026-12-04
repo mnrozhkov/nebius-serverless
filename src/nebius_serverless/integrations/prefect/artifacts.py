@@ -156,7 +156,7 @@ def job_markdown(run: TaskRun) -> str:
     its number, state and job name, linked to the job in the console.
     """
     attempts = _attempts(run)
-    lines = [f"### Nebius job of `{run.task}`", ""]
+    lines = [f"### Details of `{run.task}`", ""]
     for label, value in job_settings(run).items():
         shown = f"`{value}`" if label == "Image" else value
         lines.append(f"- {label}: {shown}")

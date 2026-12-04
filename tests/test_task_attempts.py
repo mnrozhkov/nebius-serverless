@@ -262,7 +262,7 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
     ).submit(2)
     before = artifacts.job_markdown(run)
     assert before.splitlines()[:3] == [
-        "### Nebius job of `double`",
+        "### Details of `double`",
         "",
         f"- Image: `{IMAGE}`",
     ]

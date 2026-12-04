@@ -106,7 +106,7 @@ Each task call is a Prefect task run. A failure raises `TaskFailed`, so Prefect 
 The same goes to the task run's log. `details` is rewritten in place, not versioned, each time an attempt is created or ends: after a preemption or a lack of capacity, the new attempt gets a row, and the old one shows how it ended. Each new attempt and each failure, with Nebius's code and message, is also logged.
 
 ```text
-### Nebius job of `train`
+### Details of `train`
 
 - Image: `cr.eu-north1.nebius.cloud/.../image:sha-cffee0204e6f`
 - Machine: gpu h100 (Nebius picks the platform and preset)
