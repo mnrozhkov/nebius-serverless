@@ -5,7 +5,6 @@ Nebius."""
 import hashlib
 import re
 import tempfile
-import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -88,9 +87,9 @@ class Image:
     Args:
         ref: An existing image: ``name:tag`` or
             ``registry/path@sha256:<digest>``, such as
-            ``python:3.12-slim-bookworm``. A path to a Dockerfile that
-            exists is still read as ``dockerfile``, with a
-            ``DeprecationWarning``.
+            ``python:3.12-slim-bookworm``. A ``Path``, or a path to a
+            file that exists, raises ``ValidationError``: pass a
+            Dockerfile as ``dockerfile=``.
         dockerfile: Path to a local Dockerfile, at most 64 KiB. The
             repository name is the Dockerfile's folder name.
         dockerfile_string: The Dockerfile text, at most 64 KiB. The
@@ -118,7 +117,7 @@ class Image:
 
     def __init__(
         self,
-        ref: str | Path | None = None,
+        ref: str | None = None,
         *,
         dockerfile: str | Path | None = None,
         dockerfile_string: str | None = None,
@@ -135,19 +134,16 @@ class Image:
         self.dockerfile_string: str | None = None
         if ref is not None:
             if _is_dockerfile(ref):
-                warnings.warn(
-                    "ns.Image(<path>) for a Dockerfile is deprecated: pass "
-                    "ns.Image(dockerfile=<path>). A positional argument is "
-                    "an image reference, such as "
-                    "ns.Image('python:3.12-slim-bookworm').",
-                    DeprecationWarning,
-                    stacklevel=2,
+                raise ValidationError(
+                    "A positional argument to ns.Image is an image "
+                    "reference, such as python:3.12-slim-bookworm, not a "
+                    "Dockerfile path.",
+                    operation=_OP,
+                    recovery="Pass ns.Image(dockerfile=<path>).",
                 )
-                dockerfile = ref
-            else:
-                self.ref = _reference(ref)
-                self.name = _repository(self.ref)
-                return
+            self.ref = _reference(ref)
+            self.name = _repository(self.ref)
+            return
         if dockerfile_string is not None:
             if not isinstance(dockerfile_string, str) or (
                 dockerfile_string.strip() == ""
@@ -484,7 +480,8 @@ def plain_image(image: "Image | str") -> "Image | str":
 
 
 def _is_dockerfile(value: object) -> bool:
-    """Whether a positional argument is a Dockerfile path, the old way."""
+    """Whether a positional argument is a Dockerfile path, as 0.2 took
+    it. It is refused, so a file there does not change its meaning."""
     if isinstance(value, Path):
         return True
     if not isinstance(value, str) or not value.strip():
@@ -502,7 +499,7 @@ def _reference(value: object) -> str:
     except ValidationError:
         raise ValidationError(
             f"{value!r} is not an image reference, such as "
-            "python:3.12-slim-bookworm, and no Dockerfile is there.",
+            "python:3.12-slim-bookworm.",
             operation=_OP,
             recovery=(
                 "Pass name:tag or registry/path@sha256:<digest>. To build "

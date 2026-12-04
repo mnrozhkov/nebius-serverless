@@ -33,7 +33,7 @@ After construction these attributes are readable: `ref` (the reference, or `None
 
 For a Dockerfile, `tag` is `sha-` plus the first 12 hex characters of its SHA-256. A path is read again each time, so an edited Dockerfile gets a new tag. For an existing image, `tag` is the reference's tag or `sha256:` digest, and `name` the last part of its repository, such as `python`.
 
-A Dockerfile path given as the first argument, `ns.Image("./Dockerfile")`, still works when the file is there, with a `DeprecationWarning`. Write `ns.Image(dockerfile="./Dockerfile")`.
+The first argument is always an image reference. A Dockerfile path there, `ns.Image("./Dockerfile")`, raises `ValidationError`. Write `ns.Image(dockerfile="./Dockerfile")`.
 
 ### `Image.build`
 

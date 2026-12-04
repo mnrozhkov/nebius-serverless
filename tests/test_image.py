@@ -370,21 +370,19 @@ def test_a_bad_reference_says_what_is_expected(tmp_path: Path) -> None:
         ns.Image(PUBLIC, dockerfile=_dockerfile(tmp_path))
 
 
-def test_a_positional_dockerfile_still_works_with_a_warning(
+def test_a_positional_dockerfile_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # 0.2 took ns.Image(<path>); 0.3 refuses it, with no deprecation.
     path = _dockerfile(tmp_path)
-    with pytest.warns(DeprecationWarning, match="dockerfile=<path>"):
-        image = ns.Image(str(path))
-    assert image.ref is None
-    assert image.dockerfile == path.resolve()
-    assert image.tag == _tag()
-    with pytest.warns(DeprecationWarning):
-        assert ns.Image(path).dockerfile == path.resolve()
-    # A relative path to a file that is there counts too.
     monkeypatch.chdir(path.parent)
-    with pytest.warns(DeprecationWarning):
-        assert ns.Image("Dockerfile").dockerfile == path.resolve()
+    for given in (str(path), path, "Dockerfile"):
+        with pytest.raises(
+            ns.ValidationError, match="not a Dockerfile path"
+        ) as e:
+            ns.Image(given)
+        assert e.value.recovery == "Pass ns.Image(dockerfile=<path>)."
+    assert ns.Image(dockerfile=path).dockerfile == path.resolve()
 
 
 def test_a_job_takes_an_image_string_from_build() -> None:
