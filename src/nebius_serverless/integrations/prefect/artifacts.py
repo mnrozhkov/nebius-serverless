@@ -2,13 +2,15 @@
 
 Each task run gets three Markdown artifacts: ``nebius-job`` and
 ``inputs`` when the job has started, and ``outputs`` when it has ended.
-``nebius-job`` first lists what every attempt asks for (the image, the
-machine, pricing, timeout, disk, where the files are), then a table with
-one row per attempt: its number, when it was made (UTC), its state
-(provisioning, completed,
-preempted, no capacity, failed, ...) and its job's name, linked to the
-job in the console. It is rewritten in place each time an
-attempt is created or ends. The same goes to the task run's log.
+``nebius-job`` first lists what every attempt asks for
+(``driver.job_settings``: image, machine, job type, max price for spot,
+timeout, retries, deadline, and disk and shared memory when set), then
+the machine Nebius gave and where the files are, then a table with one
+row per attempt: its number, when it was made (UTC), its state
+(provisioning, completed, preempted, no capacity, failed, ...) and its
+job's name, linked to the job in the console. It is rewritten in place
+each time an attempt is created or ends. The same goes to the task
+run's log.
 
 The link is ``NS_CONSOLE_JOB_URL`` when it is set (the console address
 of a job, with ``{project}`` and ``{job}`` in it), else the Nebius

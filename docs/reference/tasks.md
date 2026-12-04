@@ -97,7 +97,7 @@ A task runs on-demand unless it sets `pricing`, on a GPU too. Jobs and endpoints
 
 `restart_attempts=N` restarts the container on the same machine after the command fails, as for [any job](jobs.md#jobspec). For a task, that means a function that raises, or a script that exits non-zero, runs again from the start.
 
-A preempted spot job ends in `ERROR` (or `FAILED`) with the reason `Preempted`. A job Nebius could not find a machine for ends in `ERROR` with `NotEnoughResources`, after Nebius has tried for a while (about 30 minutes). In both cases, while `result()` (or a bare call) waits, the task creates the job again as the next attempt of the same run: the same arguments and folder, the job named `<name>-r2`, `-r3`, ..., and `NS_TASK_ATTEMPT` set to its number. After `NotEnoughResources` it waits 60 seconds first. There is no retry count: the task's `timeout` bounds the run, all attempts together. Each attempt's job gets the time left, and no attempt starts with less than 5 minutes left; then `result()` raises `TaskFailed`, saying the timeout is used up. `run.attempts` lists the attempts, and `run.job` is the latest one's job.
+A preempted spot job ends in `ERROR` (or `FAILED`) with the reason `Preempted`. A job Nebius could not find a machine for ends in `ERROR` (or `FAILED`) with `NotEnoughResources`, after Nebius has tried for a while (about 30 minutes). In both cases, while `result()` (or a bare call) waits, the task creates the job again as the next attempt of the same run: the same arguments and folder, the job named `<name>-r2`, `-r3`, ..., and `NS_TASK_ATTEMPT` set to its number. After `NotEnoughResources` it waits 60 seconds first. There is no retry count: the task's `timeout` bounds the run, all attempts together. Each attempt's job gets the time left, and no attempt starts with less than 5 minutes left; then `result()` raises `TaskFailed`, saying the timeout is used up. `run.attempts` lists the attempts, and `run.job` is the latest one's job.
 
 Only a preemption or a lack of capacity starts another attempt. A function that raises, a script that fails, and a job that ends any other way are not retried (beyond `restart_attempts`). Each attempt writes its own result, so a result a preempted attempt left behind is never returned. The process that called the task makes the attempts: if it stops, nothing more is created.
 
@@ -114,10 +114,12 @@ Start a job, wait for it, and return the function's return value or the script's
 ### `Task.submit`
 
 ```python
-task.submit(*args, **kwargs) -> TaskRun
+task.submit(*args, name=None, **kwargs) -> TaskRun
 ```
 
 Start a job and return its run at once. The first run builds the image when it is an `ns.Image`, and uploads `local_libs` when they changed.
+
+`name="shard-0"` names the run, to tell it from other runs of the task: the run and its jobs are `<name>-<UTC time>` (`-r2` and on for later attempts) in place of `<task>-<UTC time>`, and a Prefect task run is named `<name>`. When the function has a parameter called `name`, `name=` goes to the function instead.
 
 An argument may be a `TaskRun`, or a list or dict that holds runs. `submit` still returns at once: the job starts when those runs have finished, with their results in their place. If one of them fails, this run is not started and its `result()` raises `TaskFailed`. A run still waiting for its inputs when the script ends is never started.
 
