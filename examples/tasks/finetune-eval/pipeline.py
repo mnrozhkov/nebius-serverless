@@ -76,7 +76,7 @@ CONFIG = {
 prepare = ns.Task(
     prepare_wikitext,
     name="prepare-data",
-    image=IMAGE,
+    image=ns.Image(IMAGE),
     local_libs=["lib"],
     timeout="30m",
 )
@@ -86,7 +86,7 @@ prepare = ns.Task(
 # script copies the adapter to the run's folder in the bucket.
 finetune = ns.Task(
     name="finetune",
-    image=IMAGE,
+    image=ns.Image(IMAGE),
     gpu="h100",
     disk="500Gi",
     timeout="2h",
@@ -104,7 +104,7 @@ finetune = ns.Task(
 evaluate = ns.Task(
     evaluate_adapter,
     name="evaluate",
-    image=IMAGE,
+    image=ns.Image(IMAGE),
     local_libs=["lib"],
     gpu="h100",
     disk="500Gi",
@@ -135,7 +135,7 @@ def summarize(
 report = ns.Task(
     summarize,
     name="report",
-    image="python:3.12-slim-bookworm",
+    image=ns.Image("python:3.12-slim-bookworm"),
     timeout="10m",
 )
 

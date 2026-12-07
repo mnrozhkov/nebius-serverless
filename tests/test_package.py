@@ -4,7 +4,7 @@ import nebius_serverless as ns
 
 
 def test_version_and_section_10_errors() -> None:
-    assert ns.__version__ == "0.2.1"
+    assert ns.__version__ == "0.3.0"
     from nebius_serverless.core.sdk_transport import _USER_AGENT
 
     assert _USER_AGENT == f"nebius-serverless/{ns.__version__}"

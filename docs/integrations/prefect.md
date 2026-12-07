@@ -97,13 +97,34 @@ One run of a flow, returned by `submit`.
 
 ## Task runs in Prefect
 
-Each task call is a Prefect task run. A failure raises `TaskFailed`, so Prefect marks the task run failed. Each task run gets three Markdown artifacts:
+Each task call is a Prefect task run. A failure raises `TaskFailed`, so Prefect marks the task run failed. A call with `name=` (as `Task.submit` takes it), such as `generate.submit(seeds=..., name="shard0")`, names the task run `<name>` and its jobs `<name>-<UTC time>`, so runs of the same task, and their attempts (`-r2`, ...), can be told apart. Each task run gets three Markdown artifacts:
 
-- `nebius-job`: the job id, its name, the command for its logs, and where its files are.
+- `details`: first what every attempt asks for (the image, the machine as requested, the job type, the max price for spot, the timeout for all attempts together, how it retries, the deadline, the disk and shared memory when set), then the machine Nebius gave once known and where the files are, then a table with one row per attempt: its number, when it was made (UTC), its state (`provisioning`, `running`, `completed`, `preempted`, `no capacity`, `failed`, ...) and its job's name, linked to the job's page in the Nebius console.
 - `inputs`, when the job has started.
 - `outputs`, when it has ended.
 
-The same goes to the task run's log.
+The same goes to the task run's log. `details` is rewritten in place, not versioned, each time an attempt is created or ends: after a preemption or a lack of capacity, the new attempt gets a row, and the old one shows how it ended. Each new attempt and each failure, with Nebius's code and message, is also logged.
+
+```text
+### Details of `train`
+
+- Image: `cr.eu-north1.nebius.cloud/.../image:sha-cffee0204e6f`
+- Machine: gpu h100 (Nebius picks the platform and preset)
+- Job type: spot
+- Max price: market price
+- Timeout: 6h for all attempts together
+- Retries: after every preemption or lack of capacity, until the timeout (no retry count)
+- Deadline: 2026-11-30 21:09 UTC
+- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb
+- Files: `s3://.../files/`
+
+#### Attempts
+
+| # | Created (UTC) | State | Job |
+| --- | --- | --- | --- |
+| 1 | 2026-11-30 15:09:08 | no capacity | [train-20261130-150908](https://console.nebius.com/.../aijob-...) |
+| 2 | 2026-11-30 15:12:41 | running | [train-20261130-150908-r2](https://console.nebius.com/.../aijob-...) |
+```
 
 ## Server and login
 
@@ -112,9 +133,29 @@ The same goes to the task run's log.
 | `PREFECT_API_URL` | The server's API address, when `api_url` is not passed. |
 | `PREFECT_API_AUTH_STRING` | The server's login, `user:password`. Also read from your local Prefect settings, or from one line in `~/.config/prefect/auth`. |
 | `PREFECT_UI_URL` | The Prefect UI's address, for links. Defaults to the API address without `/api`. |
-| `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. When set, each task run's `nebius-job` artifact links to its job. |
+| `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. Job links (the `details` artifact, the log, `console_url`) go there; without it, to the Nebius console, `https://console.nebius.com/{project}/serverless/job/{job}`. |
 
-The flow job starts jobs as you. Each run stores a fresh access token, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables. Versions are not deleted.
+The flow job starts jobs as the account you submit with. Each run stores its credentials, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables, and deletes that version (and the key file it wrote) when the flow ends, however it ends. A version stays when the job was stopped from outside (cancelled, timed out) or never started.
+
+What is stored depends on how you authenticate:
+
+| You submit with | The flow job gets | How long a run may last |
+| --- | --- | --- |
+| `ns.configure(credentials_file="sa.json")`, a service-account key | The key. The job's SDK renews its own tokens. | Its `timeout`: days are fine. |
+| Your CLI profile, or `NEBIUS_IAM_TOKEN` | An access token, which the job cannot renew. | Until that token expires. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+
+For long runs, use a service account:
+
+```python
+import nebius_serverless as ns
+from nebius_serverless.integrations.prefect import PrefectFlow
+
+ns.configure(credentials_file="~/.config/nebius/pipeline-sa.json")
+flow = PrefectFlow(pipeline, flow_name="training", timeout="96h")
+flow.submit()
+```
+
+The service account needs the rights the flow job uses: to create and read jobs, to read the `generated-tasks-credentials` secret, and to use the task bucket.
 
 ## Files
 

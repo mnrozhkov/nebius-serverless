@@ -49,10 +49,10 @@ In both Prefect modes:
   It is the API address without ``/api``; set ``PREFECT_UI_URL`` when
   the UI is elsewhere.
 - Each task call is a Prefect task run and one Nebius job, with the
-  artifacts ``nebius-job``, ``inputs`` and ``outputs``. Set
-  ``NS_CONSOLE_JOB_URL`` to the console address of a job, with
-  ``{project}`` and ``{job}`` in it, to get a link to the job in
-  ``nebius-job``.
+  artifacts ``details``, ``inputs`` and ``outputs``.
+  ``details`` links each attempt's job to the Nebius console; set
+  ``NS_CONSOLE_JOB_URL`` (a job's address, with ``{project}`` and
+  ``{job}`` in it) to link elsewhere.
 
 Every run does every step, including the dataset download.
 """

@@ -49,10 +49,10 @@ CHECK_PREFECT = login_module.check_server
 RATES = [0.1, 0.01]
 NAME = "experiment"
 
-double_task = ns.Task(double, image=IMAGE, timeout="10m")
+double_task = ns.Task(double, image=ns.Image(IMAGE), timeout="10m")
 hello = ns.Task(
     name="hello",
-    image=IMAGE,
+    image=ns.Image(IMAGE),
     inputs=["who"],
     command='outputs[greeting]="hello ${inputs[who]}"',
 )
@@ -210,6 +210,8 @@ def test_submit_sends_the_function_the_tasks_and_the_credentials(
     folder = f"flows/my-flow/{STAMP}-lr-sweep"
     key = f"{folder}/flow"
     assert variables["NS_TASK_FOLDER"]["value"] == folder
+    # The job deletes its own credentials version when it ends.
+    assert variables["NS_CREDENTIALS_VERSION"]["value"] == "mbsecver-e00test1"
     assert run.output_uri == f"s3://{BUCKET.name}/{folder}/"
     assert pointer["run"] == key
     raw = backend.get(BUCKET, f"{key}/payload.json")
@@ -283,7 +285,7 @@ def test_a_task_from_its_record_runs_without_its_code(
     package: Path, backend: FakeBackend, transport: RunningTransport
 ) -> None:
     progress = task_module.Progress(quiet=True, logger_name="test")
-    original = ns.Task(unpacks, image=IMAGE, local_libs=["demo_pkg"])
+    original = ns.Task(unpacks, image=ns.Image(IMAGE), local_libs=["demo_pkg"])
     record = json.loads(
         json.dumps(task_record(original, progress, backend, BUCKET))
     )
@@ -296,7 +298,7 @@ def test_a_task_from_its_record_runs_without_its_code(
     assert len([key for key in backend.puts if key.startswith("libs/")]) == 1
 
     triple = importlib.import_module("demo_pkg.mathx").triple
-    by_name = ns.Task(triple, image=IMAGE, local_libs=["demo_pkg"])
+    by_name = ns.Task(triple, image=ns.Image(IMAGE), local_libs=["demo_pkg"])
     again = task_from_record(task_record(by_name, progress, backend, BUCKET))
     assert again(4) == 12
 
@@ -325,7 +327,7 @@ def test_a_changed_payload_is_refused(
 
     monkeypatch.setattr(backend, "put", tampering)
     with pytest.raises(ns.TaskFailed, match="not what was submitted"):
-        ns.Task(double, image=IMAGE)(21)
+        ns.Task(double, image=ns.Image(IMAGE))(21)
 
 
 def test_the_login_is_found_in_the_environment_or_the_file(
@@ -651,11 +653,11 @@ def test_a_prefect_task_keeps_the_name_signature_and_result(
 ) -> None:
     pytest.importorskip("prefect")
     wrapped = prefect_task(
-        ns.Task(double, name="Double It", image=IMAGE), retries=2
+        ns.Task(double, name="Double It", image=ns.Image(IMAGE)), retries=2
     )
     assert wrapped.name == "double-it"
     assert wrapped.retries == 2
-    assert str(inspect.signature(wrapped.fn)) == "(x, times=2)"
+    assert str(inspect.signature(wrapped.fn)) == "(x, times=2, *, name=None)"
     assert wrapped.fn(21) == 42
     assert transport.bodies[0]["metadata"] == {
         "parent_id": "project-1",
@@ -663,32 +665,124 @@ def test_a_prefect_task_keeps_the_name_signature_and_result(
     }
 
 
+def test_the_job_settings_show_the_job_type_and_max_price(
+    backend: FakeBackend,
+    transport: RunningTransport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = ns.Task(
+        double,
+        image=ns.Image(IMAGE),
+        gpu="h100",
+        pricing="spot",
+        spot_policy="pricingpolicy-a",
+    ).submit(1)
+    settings = driver_module.job_settings(run)
+    assert settings["Job type"] == "spot"
+    # The pricing policy that caps the price, with no billing lookup.
+    assert settings["Max price"] == "set by pricing policy pricingpolicy-a"
+    assert settings["Retries"] == (
+        "after every preemption or lack of capacity, until the timeout "
+        "(no retry count)"
+    )
+    market = ns.Task(double, image=ns.Image(IMAGE), gpu="h100", pricing="spot")
+    settings = driver_module.job_settings(market.submit(1))
+    assert settings["Max price"] == "market price"
+
+
+def named(name, x):
+    return f"{name}: {x}"
+
+
+def test_submit_name_names_the_run_and_its_jobs(
+    backend: FakeBackend, transport: RunningTransport
+) -> None:
+    task = ns.Task(double, image=ns.Image(IMAGE))
+    run = task.submit(4, name="Shard 0")
+    assert run.name == f"shard-0-{STAMP}"
+    assert transport.bodies[0]["metadata"]["name"] == f"shard-0-{STAMP}"
+    assert run.result() == 8
+    # The same name again in the same second gets a counter.
+    assert task.submit(1, name="shard-0").name == f"shard-0-{STAMP}-2"
+    assert task(2, name="shard-1") == 4
+    assert transport.bodies[2]["metadata"]["name"] == f"shard-1-{STAMP}"
+    # A function with its own name parameter gets name= as its argument.
+    assert ns.Task(named, image=ns.Image(IMAGE))(name="a", x=1) == "a: 1"
+    assert transport.bodies[-1]["metadata"]["name"] == f"named-{STAMP}"
+
+
+def test_a_prefect_task_run_is_named_after_its_run_name(
+    backend: FakeBackend, transport: RunningTransport
+) -> None:
+    pytest.importorskip("prefect")
+    from prefect import flow
+    from prefect.client.orchestration import get_client
+    from prefect.testing.utilities import prefect_test_harness
+
+    doubled = prefect_task(ns.Task(double, image=ns.Image(IMAGE)))
+
+    @flow
+    def pipeline() -> list[int]:
+        runs = [doubled.submit(i, name=f"shard{i}") for i in range(2)]
+        return [r.result() for r in runs] + [doubled(5)]
+
+    with prefect_test_harness():
+        assert pipeline() == [0, 2, 10]
+        with get_client(sync_client=True) as client:
+            names = sorted(item.name for item in client.read_task_runs())
+    unnamed = [n for n in names if not n.startswith("shard")]
+    assert sorted(set(names) - set(unnamed)) == [
+        "shard0",
+        "shard1",
+    ]
+    # A call without name= keeps Prefect's name: <task>-<3 characters>.
+    assert len(unnamed) == 1 and len(unnamed[0]) == len("double-") + 3
+    jobs = sorted(body["metadata"]["name"] for body in transport.bodies)
+    assert jobs == [
+        f"double-{STAMP}",
+        f"shard0-{STAMP}",
+        f"shard1-{STAMP}",
+    ]
+
+
 def test_a_prefect_task_run_shows_its_job_and_inputs(
     backend: FakeBackend,
     transport: RunningTransport,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run = ns.Task(double, image=IMAGE).submit(4, times=5)
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(4, times=5)
     monkeypatch.delenv(run_module.CONSOLE_ENV, raising=False)
     shown = artifacts_module.job_markdown(run)
-    assert "- Job: `job-1`\n" in shown
-    assert f"- Name: `double-{STAMP}`" in shown
-    assert "- Logs: `nebius ai job logs job-1`" in shown
+    assert shown.startswith("### Details of `double`\n")
+    assert "- Machine: cpu-d3 / 2vcpu-8gb" in shown
+    assert "- Job type: on-demand" in shown
+    assert "- Max price" not in shown
     assert f"- Files: `{run.output_uri}`" in shown
+    assert shown.splitlines()[-5:] == [
+        "#### Attempts",
+        "",
+        "| # | Created (UTC) | State | Job |",
+        "| --- | --- | --- | --- |",
+        f"| 1 | 2026-11-24 15:39:22 | provisioning | [double-{STAMP}](https://console.nebius.com/"
+        "project-1/serverless/"
+        "job/job-1) |",
+    ]
     inputs = artifacts_module.values_markdown("Inputs of `double`", run.inputs)
     assert inputs == "### Inputs of `double`\n\n- x: `4`\n- times: `5`"
-    assert run_module.console_url("project-1", "job-1") is None
+    # Without NS_CONSOLE_JOB_URL, the job's page in the Nebius console.
+    assert run_module.console_url("project-1", "job-1") == (
+        "https://console.nebius.com/project-1/serverless/job/job-1"
+    )
+    assert run_module.console_url("project-1", None) is None
 
     monkeypatch.setenv(
         run_module.CONSOLE_ENV, "https://console.test/{project}/jobs/{job}"
     )
     link = "https://console.test/project-1/jobs/job-1"
     assert run_module.console_url("project-1", "job-1") == link
-    assert f"([open in the console]({link}))" in artifacts_module.job_markdown(
-        run
-    )
+    assert f"[double-{STAMP}]({link})" in artifacts_module.job_markdown(run)
 
-    assert artifacts_module.JOB_ARTIFACT == "nebius-job"
+    assert artifacts_module.JOB_ARTIFACT == "details"
     assert artifacts_module.INPUTS_ARTIFACT == "inputs"
     assert artifacts_module.OUTPUTS_ARTIFACT == "outputs"
 
@@ -723,4 +817,4 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
 def test_prefect_tasks_need_prefect(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "prefect", None)
     with pytest.raises(ns.ValidationError, match="needs the prefect"):
-        prefect_task(ns.Task(double, image=IMAGE))
+        prefect_task(ns.Task(double, image=ns.Image(IMAGE)))

@@ -28,19 +28,24 @@ import importlib
 import inspect
 import json
 import os
+import shutil
+import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..core.cli_flags import duration
+from ..core.machines import resolve_machine
 from ..core.profile import resolve_location
-from ..core.recipe import validate_image
+from ..core.recipe import resolved_pricing, validate_image
 from ..errors import AccessError, TransportError, ValidationError
-from ..images.image import Image
+from ..images.image import Image, plain_image
 from ..ui.output import Progress, call_progress
 from . import runtime, submit
 from . import storage as task_storage
+from .attempts import end_reason
 from .code import (
     Libs,
     function_source,
@@ -73,11 +78,16 @@ __all__ = [
     "bind",
     "call_progress",
     "console_url",
+    "forget_credentials",
+    "end_reason",
+    "job_settings",
     "job_tasks",
+    "plain_name",
     "run_paths",
     "say",
     "start_run",
     "validate_image",
+    "watch_attempts",
 ]
 
 _OP = "Task"
@@ -96,6 +106,12 @@ DRIVER_FOLDER = "flow"
 # version; the job reads its own version as environment variables.
 SECRET_NAME = "generated-tasks-credentials"
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
+# A service-account key file's text, sent instead of a token when one is
+# configured: the job's SDK then renews its own tokens.
+KEY_ENV = "NS_SERVICE_ACCOUNT_KEY"
+# The id of the driver job's version of the credentials secret, so the
+# job can delete it when it ends (``forget_credentials``). Not secret.
+VERSION_ENV = "NS_CREDENTIALS_VERSION"
 _TOKEN_TIMEOUT = 30.0
 
 
@@ -141,7 +157,8 @@ class Driver:
         self.name = plain_name(name)
         self.run_name = run_name
         plain_name(run_name)
-        self.image = image
+        # An existing image is kept as its reference: nothing to build.
+        self.image = plain_image(image)
         self.options = validate_options(dict(job_options))
         self.tasks, self.constants = used_names(function, operation)
         self.source = function_source(
@@ -246,7 +263,8 @@ class Driver:
         The job runs ``entrypoint(program)``, a module-level function of
         this package, with the task records, the project and the region
         added to ``program``. ``env`` is added to the job's environment.
-        ``secrets`` are stored with the access token in the credentials
+        ``secrets`` are stored with the job's own credentials
+        (``driver_credentials``) in a new version of the credentials
         secret, and reach the job as environment variables.
         """
         module = getattr(entrypoint, "__module__", "") or ""
@@ -267,7 +285,7 @@ class Driver:
         package = upload_libs(
             own_package(), storage, bucket, progress, "this package"
         )
-        values = {TOKEN_ENV: access_token(profile), **dict(secrets or {})}
+        values = {**driver_credentials(profile), **dict(secrets or {})}
         version_id = store_credentials(project, profile, values)
         job_secrets = dict(options.pop("secrets", None) or {})
         job_secrets.update({item: version_id for item in values})
@@ -275,6 +293,7 @@ class Driver:
         job_env.update(env or {})
         # The driver job tells its tasks where the run's folder is.
         job_env[runtime.FOLDER_ENV] = launch.folder
+        job_env[VERSION_ENV] = version_id
         template = os.environ.get(CONSOLE_ENV)
         if template:
             job_env.setdefault(CONSOLE_ENV, template)
@@ -323,6 +342,65 @@ class Driver:
             return ref
 
 
+def watch_attempts(run: TaskRun, listener: Callable[[], None]) -> None:
+    """Call ``listener`` each time one of the run's attempts is created
+    or ends, in the thread that waits on the run. ``run.attempts`` then
+    holds the change. What it raises is ignored."""
+    run._watch(listener)
+
+
+def job_settings(run: TaskRun) -> dict[str, str]:
+    """What every attempt of a run asks Nebius for, as display text.
+
+    Keys, in order: ``Image``, ``Machine`` (as requested), ``Job type``
+    (``spot`` or ``on-demand``), ``Max price`` for spot (``market
+    price``, or the pricing policy that caps it), ``Timeout`` (all
+    attempts together), ``Retries``
+    (until the timeout, without retry counts), ``Deadline`` (when the
+    run's time is up, in UTC), then ``Disk`` and ``Shared memory`` when
+    set. Empty for a run without attempts.
+    """
+    definition = run._definition()
+    if not definition:
+        return {}
+    options = definition.get("options") or {}
+    gpu, cpu = options.get("gpu"), options.get("cpu")
+    platform, preset = options.get("platform"), options.get("preset")
+    machine = resolve_machine(gpu, cpu, platform, preset)
+    if machine.platform is not None:
+        asked = f"{machine.platform} / {machine.preset}"
+    elif gpu is not None:
+        asked = f"gpu {gpu} (Nebius picks the platform and preset)"
+    else:
+        asked = f"cpu {cpu} (Nebius picks the platform and preset)"
+    pricing = resolved_pricing(options.get("pricing"), gpu, cpu, platform)
+    settings = {
+        "Image": str(definition.get("image")),
+        "Machine": asked,
+        "Job type": pricing,
+    }
+    if pricing == "spot":
+        policy = options.get("spot_policy")
+        settings["Max price"] = (
+            f"set by pricing policy {policy}" if policy else "market price"
+        )
+    timeout = run._timeout()
+    if timeout is not None:
+        settings["Timeout"] = f"{duration(timeout)} for all attempts together"
+    settings["Retries"] = (
+        "after every preemption or lack of capacity, until the timeout "
+        "(no retry count)"
+    )
+    deadline = run._deadline_at()
+    if deadline is not None:
+        settings["Deadline"] = deadline.strftime("%Y-%m-%d %H:%M UTC")
+    if options.get("disk"):
+        settings["Disk"] = str(options["disk"])
+    if options.get("shm"):
+        settings["Shared memory"] = str(options["shm"])
+    return settings
+
+
 def run_paths(launch_folder: str, bucket: Bucket) -> tuple[str, str]:
     """A run's folder in the bucket: as jobs see it, and as ``s3://``."""
     return (
@@ -335,15 +413,58 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
     """The tasks of a submitted program, made from their records.
 
     Runs in the driver job. A job has no CLI profile, so the project
-    and region that were sent along are configured first.
+    and region that were sent along are configured first, with the
+    service-account key when one was sent (``driver_credentials``).
     """
     from ..core.session import configure
 
-    configure(project=program["project"], region=program["region"])
+    location = {"project": program["project"], "region": program["region"]}
+    key = os.environ.pop(KEY_ENV, None)
+    if key:
+        folder = Path(tempfile.mkdtemp(prefix="ns-key-"))  # only this user
+        _key_folders.append(folder)
+        path = folder / "service-account.json"
+        path.touch(mode=0o600)
+        path.write_text(key)
+        configure(credentials_file=path, **location)
+    else:
+        configure(**location)
     return {
         alias: task_from_record(record)
         for alias, record in program["tasks"].items()
     }
+
+
+# Folders job_tasks wrote a service-account key to.
+_key_folders: list[Path] = []
+
+
+def forget_credentials() -> None:
+    """Remove what the driver job's credentials left behind, when its
+    flow ends: the key file ``job_tasks`` wrote, and the job's own
+    version of the credentials secret (``NS_CREDENTIALS_VERSION``),
+    scheduled for deletion. Best effort: never raises.
+
+    A job stopped from outside (cancelled, timed out) cannot do this,
+    and its version stays.
+    """
+    version = os.environ.pop(VERSION_ENV, None)
+    if version:
+        # First, while the key file is still there to sign in with.
+        try:
+            from nebius.api.nebius.mysterybox.v1 import (
+                DeleteSecretVersionRequest,
+                SecretVersionServiceClient,
+            )
+
+            from ..core.session import get_sdk
+
+            client = SecretVersionServiceClient(get_sdk(None))  # type: ignore[arg-type]
+            client.delete(DeleteSecretVersionRequest(id=version)).wait()
+        except Exception:
+            pass
+    while _key_folders:
+        shutil.rmtree(_key_folders.pop(), ignore_errors=True)
 
 
 def bind(
@@ -417,6 +538,22 @@ def own_package() -> Libs:
         if path.is_file() and sendable(path.relative_to(root))
     }
     return pack_files(files)
+
+
+def driver_credentials(profile: str | None) -> dict[str, str]:
+    """What the driver job authenticates with, as secret values.
+
+    With ``ns.configure(credentials_file=...)``, the service-account
+    key itself: the job's SDK renews its tokens, so a run may last as
+    long as its timeout. Otherwise an access token of the account in
+    use, which the job cannot renew: a run must end before it expires.
+    """
+    from ..core.session import settings
+
+    path = settings().credentials_file
+    if path is not None:
+        return {KEY_ENV: path.read_text()}
+    return {TOKEN_ENV: access_token(profile)}
 
 
 def access_token(profile: str | None) -> str:

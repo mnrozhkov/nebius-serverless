@@ -29,11 +29,16 @@ DRIVER_INTERFACE = [
     "bind",
     "call_progress",
     "console_url",
+    "end_reason",
+    "forget_credentials",
+    "job_settings",
     "job_tasks",
+    "plain_name",
     "run_paths",
     "say",
     "start_run",
     "validate_image",
+    "watch_attempts",
 ]
 
 

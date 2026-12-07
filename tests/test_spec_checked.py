@@ -108,7 +108,7 @@ def test_a_task_run_still_creates_its_job(
     monkeypatch.setattr(storage_module, "backend", lambda profile: backend)
     transport = RunningTransport(tmp_path / "containers")
     monkeypatch.setattr(submit_module, "job_transport", lambda: transport)
-    task = ns.Task(double, image="python:3.12-slim", gpu="h100")
+    task = ns.Task(double, image=ns.Image("python:3.12-slim"), gpu="h100")
     assert task(4) == 8
 
 

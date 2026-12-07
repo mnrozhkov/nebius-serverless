@@ -52,8 +52,7 @@ def validate_command(
     """Return a nonempty command list. A shell string is rejected."""
     if isinstance(command, str) or not isinstance(command, Sequence):
         raise ValidationError(
-            "command must be a nonempty list of strings, "
-            "not a shell string.",
+            "command must be a nonempty list of strings, not a shell string.",
             operation=operation,
         )
     if len(command) == 0:
@@ -559,9 +558,7 @@ def validate_inject_files(
     """Pass inject-file strings through. Files are read on create."""
     if inject_files is None:
         return ()
-    if isinstance(inject_files, str) or not isinstance(
-        inject_files, Sequence
-    ):
+    if isinstance(inject_files, str) or not isinstance(inject_files, Sequence):
         raise ValidationError(
             "inject_files must be a list of "
             "local_path:container_path strings.",
@@ -617,4 +614,3 @@ def load_inject_files(
             }
         )
     return loaded
-

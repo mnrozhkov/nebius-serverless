@@ -222,59 +222,66 @@ def total(items, named):
 
 def test_exactly_one_of_function_or_command() -> None:
     with pytest.raises(ns.ValidationError, match="exactly one"):
-        ns.Task(image=IMAGE)
+        ns.Task(image=ns.Image(IMAGE))
     with pytest.raises(ns.ValidationError, match="exactly one"):
-        ns.Task(double, command="true", image=IMAGE)
+        ns.Task(double, command="true", image=ns.Image(IMAGE))
 
 
 def test_a_command_needs_a_name_and_valid_inputs() -> None:
     with pytest.raises(ns.ValidationError, match="needs a name"):
-        ns.Task(command="true", image=IMAGE)
+        ns.Task(command="true", image=ns.Image(IMAGE))
     with pytest.raises(ns.ValidationError, match="input name"):
-        ns.Task(command="true", name="x", inputs=["a-b"], image=IMAGE)
+        ns.Task(
+            command="true", name="x", inputs=["a-b"], image=ns.Image(IMAGE)
+        )
     with pytest.raises(ns.ValidationError, match="repeat"):
-        ns.Task(command="true", name="x", inputs=["a", "a"], image=IMAGE)
+        ns.Task(
+            command="true", name="x", inputs=["a", "a"], image=ns.Image(IMAGE)
+        )
     with pytest.raises(ns.ValidationError, match="for a command"):
-        ns.Task(double, inputs=["x"], image=IMAGE)
+        ns.Task(double, inputs=["x"], image=ns.Image(IMAGE))
 
 
 def test_job_options_are_checked_at_construction() -> None:
     with pytest.raises(ns.ValidationError, match="Unknown job option"):
-        ns.Task(double, image=IMAGE, gpus="h100")
+        ns.Task(double, image=ns.Image(IMAGE), gpus="h100")
     with pytest.raises(ns.ValidationError, match="inject_files"):
-        ns.Task(double, image=IMAGE, inject_files=["a:/b"])
+        ns.Task(double, image=ns.Image(IMAGE), inject_files=["a:/b"])
     with pytest.raises(ns.ValidationError):
-        ns.Task(double, image=IMAGE, cpu="2")
+        ns.Task(double, image=ns.Image(IMAGE), cpu="2")
 
 
 def test_a_function_sent_as_source_must_stand_alone() -> None:
     with pytest.raises(ns.ValidationError) as caught:
-        ns.Task(uses_helper, image=IMAGE)
+        ns.Task(uses_helper, image=ns.Image(IMAGE))
     assert "FACTOR, double" in str(caught.value)
     with pytest.raises(ns.ValidationError, match="plain Python function"):
-        ns.Task(len, image=IMAGE)
+        ns.Task(len, image=ns.Image(IMAGE))
     with pytest.raises(ns.ValidationError, match="def"):
-        ns.Task(lambda x: x, image=IMAGE)
+        ns.Task(lambda x: x, image=ns.Image(IMAGE))
 
 
 def test_names_and_signatures() -> None:
-    task = ns.Task(double, image=IMAGE)
+    task = ns.Task(double, image=ns.Image(IMAGE))
     assert task.name == "double"
     assert str(inspect.signature(task)) == "(x, times=2)"
-    named = ns.Task(double, name="Train_Baseline v2", image=IMAGE)
+    named = ns.Task(double, name="Train_Baseline v2", image=ns.Image(IMAGE))
     assert named.name == "train-baseline-v2"
     script = ns.Task(
-        command="true", name="gpu-check", inputs=["a", "b"], image=IMAGE
+        command="true",
+        name="gpu-check",
+        inputs=["a", "b"],
+        image=ns.Image(IMAGE),
     )
     assert str(inspect.signature(script)) == "(*, a, b)"
     with pytest.raises(ns.ValidationError, match="no letters or digits"):
-        ns.Task(double, name="---", image=IMAGE)
+        ns.Task(double, name="---", image=ns.Image(IMAGE))
 
 
 def test_a_function_runs_and_returns_its_value(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    task = ns.Task(double, image=IMAGE, timeout="10m")
+    task = ns.Task(double, image=ns.Image(IMAGE), timeout="10m")
     assert task(21) == 42
     assert task(x=5, times=3) == 15
     body = transport.bodies[0]
@@ -304,7 +311,7 @@ def test_a_task_call_submit_and_result_work_inside_a_running_loop(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
     """As in a Jupyter cell: the loop is running in this thread."""
-    task = ns.Task(double, image=IMAGE, timeout="10m")
+    task = ns.Task(double, image=ns.Image(IMAGE), timeout="10m")
 
     async def cell() -> tuple[object, object]:
         called = task(21)
@@ -318,7 +325,7 @@ def test_a_task_call_submit_and_result_work_inside_a_running_loop(
 def test_submit_returns_a_run_with_its_inputs_and_folder(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    run = ns.Task(double, image=IMAGE).submit(4, times=5)
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(4, times=5)
     assert run.name == STAMP
     assert run.job.id == "job-1"
     assert run.inputs == {"x": 4, "times": 5}
@@ -334,7 +341,7 @@ def test_a_raising_function_fails_with_the_job_traceback(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
     with pytest.raises(ns.TaskFailed) as caught:
-        ns.Task(boom, image=IMAGE)(7)
+        ns.Task(boom, image=ns.Image(IMAGE))(7)
     error = caught.value
     assert "raised ValueError: bad 7" in str(error)
     assert error.remote_traceback is not None
@@ -346,7 +353,7 @@ def test_a_raising_function_fails_with_the_job_traceback(
 def test_bad_arguments_fail_before_a_job_is_created(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    task = ns.Task(double, image=IMAGE)
+    task = ns.Task(double, image=ns.Image(IMAGE))
     with pytest.raises(ns.ValidationError, match="missing"):
         task()
     with pytest.raises(ns.ValidationError, match="JSON"):
@@ -357,7 +364,7 @@ def test_bad_arguments_fail_before_a_job_is_created(
 def test_annotations_are_not_sent(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    assert ns.Task(annotated, image=IMAGE)(3) == 3
+    assert ns.Task(annotated, image=ns.Image(IMAGE))(3) == 3
 
 
 def test_a_job_without_a_result_fails(
@@ -366,7 +373,7 @@ def test_a_job_without_a_result_fails(
     transport.run = False
     transport.states = ["FAILED"]
     with pytest.raises(ns.TaskFailed, match="ended FAILED without a result"):
-        ns.Task(double, image=IMAGE)(1)
+        ns.Task(double, image=ns.Image(IMAGE))(1)
 
 
 def test_a_result_counts_only_from_a_completed_job(
@@ -382,7 +389,7 @@ def test_a_result_counts_only_from_a_completed_job(
 
     monkeypatch.setattr(transport, "_execute", then_error)
     with pytest.raises(ns.TaskFailed, match="job ended ERROR") as caught:
-        ns.Task(double, image=IMAGE)(1)
+        ns.Task(double, image=ns.Image(IMAGE))(1)
     assert caught.value.state == "ERROR"
 
 
@@ -390,7 +397,7 @@ def test_an_imported_function_is_run_by_name(
     package: Path, backend: FakeBackend, transport: RunningTransport
 ) -> None:
     triple = importlib.import_module("demo_pkg.mathx").triple
-    task = ns.Task(triple, image=IMAGE, local_libs=["demo_pkg"])
+    task = ns.Task(triple, image=ns.Image(IMAGE), local_libs=["demo_pkg"])
     assert task(5) == 15
     assert task(6) == 18
     # The archive is uploaded once and has no cache files.
@@ -403,7 +410,7 @@ def test_an_imported_function_is_run_by_name(
 def test_an_edit_uploads_a_new_archive(
     package: Path, backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    task = ns.Task(unpacks, image=IMAGE, local_libs=["demo_pkg"])
+    task = ns.Task(unpacks, image=ns.Image(IMAGE), local_libs=["demo_pkg"])
     assert task(1) == 2
     (package / "sub" / "deep.py").write_text("def one():\n    return 10\n")
     assert task(1) == 11
@@ -413,7 +420,7 @@ def test_an_edit_uploads_a_new_archive(
 def test_a_part_of_a_package_keeps_its_import_name(
     package: Path, backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    task = ns.Task(unpacks, image=IMAGE, local_libs=["demo_pkg.sub"])
+    task = ns.Task(unpacks, image=ns.Image(IMAGE), local_libs=["demo_pkg.sub"])
     assert task(1) == 2
     unpacked = Path(runner_module.LIBS_DIR) / "demo_pkg"
     assert (unpacked / "__init__.py").is_file()
@@ -423,17 +430,17 @@ def test_a_part_of_a_package_keeps_its_import_name(
 
 def test_local_libs_takes_local_import_names(package: Path) -> None:
     with pytest.raises(ns.ValidationError, match="import names"):
-        ns.Task(double, image=IMAGE, local_libs=["./demo_pkg"])
+        ns.Task(double, image=ns.Image(IMAGE), local_libs=["./demo_pkg"])
     with pytest.raises(ns.ValidationError, match="import names"):
-        ns.Task(double, image=IMAGE, local_libs="demo_pkg")
+        ns.Task(double, image=ns.Image(IMAGE), local_libs="demo_pkg")
     with pytest.raises(ns.ValidationError, match="cannot be imported"):
-        ns.Task(double, image=IMAGE, local_libs=["no_such_pkg_xyz"])
+        ns.Task(double, image=ns.Image(IMAGE), local_libs=["no_such_pkg_xyz"])
     with pytest.raises(ns.ValidationError, match="was not found"):
-        ns.Task(double, image=IMAGE, local_libs=["demo_pkg.missing"])
+        ns.Task(double, image=ns.Image(IMAGE), local_libs=["demo_pkg.missing"])
     with pytest.raises(ns.ValidationError, match="installed package"):
-        ns.Task(double, image=IMAGE, local_libs=["yaml"])
+        ns.Task(double, image=ns.Image(IMAGE), local_libs=["yaml"])
     with pytest.raises(ns.ValidationError, match="installed package|not a"):
-        ns.Task(double, image=IMAGE, local_libs=["json"])
+        ns.Task(double, image=ns.Image(IMAGE), local_libs=["json"])
 
 
 def test_the_script_declares_inputs_and_collects_outputs(
@@ -442,7 +449,7 @@ def test_the_script_declares_inputs_and_collects_outputs(
     transport.run = False
     task = ns.Task(
         name="hello",
-        image=IMAGE,
+        image=ns.Image(IMAGE),
         inputs=["who", "count"],
         command="""
         outputs[greeting]="hello ${inputs[who]}"
@@ -465,7 +472,9 @@ def test_the_script_declares_inputs_and_collects_outputs(
 def test_a_script_takes_exactly_its_inputs(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    task = ns.Task(command="true", name="s", inputs=["a"], image=IMAGE)
+    task = ns.Task(
+        command="true", name="s", inputs=["a"], image=ns.Image(IMAGE)
+    )
     with pytest.raises(ns.ValidationError, match="Missing: a"):
         task()
     with pytest.raises(ns.ValidationError, match="Unknown: b"):
@@ -484,7 +493,7 @@ def test_a_failing_script_keeps_its_exit_code_and_outputs(
     folder.mkdir(parents=True)
     (folder / "outputs.bin").write_bytes(b"3\0partial\0x\0")
     with pytest.raises(ns.TaskFailed, match="exited with code 3") as caught:
-        ns.Task(command="exit 3", name="s", image=IMAGE)()
+        ns.Task(command="exit 3", name="s", image=ns.Image(IMAGE))()
     assert caught.value.exit_code == 3
     assert caught.value.outputs == {"partial": "x"}
 
@@ -495,7 +504,7 @@ def test_a_script_runs_in_bash(
 ) -> None:
     task = ns.Task(
         name="hello",
-        image=IMAGE,
+        image=ns.Image(IMAGE),
         inputs=["who"],
         local_libs=["demo_pkg"],
         command="""
@@ -508,7 +517,9 @@ def test_a_script_runs_in_bash(
     assert run.result() == {"greeting": "hello a b", "libs": "demo_pkg"}
     assert (Path(run.output_path) / "a.txt").read_text() == "data\n"
     failing = ns.Task(
-        name="bad", image=IMAGE, command="outputs[a]=1\nfalse\noutputs[b]=2"
+        name="bad",
+        image=ns.Image(IMAGE),
+        command="outputs[a]=1\nfalse\noutputs[b]=2",
     )
     with pytest.raises(ns.TaskFailed) as caught:
         failing()
@@ -548,7 +559,7 @@ def test_ctrl_c_cancels_the_job(
 
     monkeypatch.setattr(task_module.TaskRun, "result", interrupted)
     with pytest.raises(KeyboardInterrupt):
-        ns.Task(double, image=IMAGE)(1)
+        ns.Task(double, image=ns.Image(IMAGE))(1)
     assert transport.cancels == ["job-1"]
 
 
@@ -561,7 +572,7 @@ def mount_seen() -> str:
 def test_a_job_knows_where_the_bucket_is_mounted(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    assert ns.Task(mount_seen, image=IMAGE)() == runner_module.MOUNT
+    assert ns.Task(mount_seen, image=ns.Image(IMAGE))() == runner_module.MOUNT
 
 
 def test_in_a_pipeline_a_run_is_kept_under_pipeline_run_task(
@@ -569,7 +580,7 @@ def test_in_a_pipeline_a_run_is_kept_under_pipeline_run_task(
     transport: RunningTransport,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    task = ns.Task(double, image=IMAGE)
+    task = ns.Task(double, image=ns.Image(IMAGE))
     monkeypatch.delenv(runner_module.FOLDER_ENV, raising=False)
     alone = task.submit(1)
     assert alone.output_uri == (
@@ -606,23 +617,23 @@ def test_inside_a_job_the_bucket_is_read_as_files(
 def test_a_task_given_a_run_gets_its_result(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    first = ns.Task(wrap, image=IMAGE).submit(3)
-    second = ns.Task(unwrap, image=IMAGE).submit(item=first, extra=1)
+    first = ns.Task(wrap, image=ns.Image(IMAGE)).submit(3)
+    second = ns.Task(unwrap, image=ns.Image(IMAGE)).submit(item=first, extra=1)
     assert second.result() == 4
     assert second.started
     assert second.inputs == {"item": {"value": 3}, "extra": 1}
     assert second.job.id == "job-2"
     assert second.name == STAMP
     # The plain call takes a run too.
-    assert ns.Task(unwrap, image=IMAGE)(item=first) == 3
+    assert ns.Task(unwrap, image=ns.Image(IMAGE))(item=first) == 3
 
 
 def test_runs_inside_lists_and_dicts_are_replaced(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    wrapping = ns.Task(wrap, image=IMAGE)
+    wrapping = ns.Task(wrap, image=ns.Image(IMAGE))
     runs = [wrapping.submit(number) for number in (1, 2, 3)]
-    summed = ns.Task(total, image=IMAGE).submit(
+    summed = ns.Task(total, image=ns.Image(IMAGE)).submit(
         items=runs, named={"a": runs[0]}
     )
     assert summed.result() == 7
@@ -636,8 +647,8 @@ def test_runs_inside_lists_and_dicts_are_replaced(
 def test_a_chain_of_runs(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    wrapping = ns.Task(wrap, image=IMAGE)
-    unwrapping = ns.Task(unwrap, image=IMAGE)
+    wrapping = ns.Task(wrap, image=ns.Image(IMAGE))
+    unwrapping = ns.Task(unwrap, image=ns.Image(IMAGE))
     first = unwrapping.submit(item=wrapping.submit(1), extra=1)
     last = unwrapping.submit(item=wrapping.submit(first))
     assert last.result() == 2
@@ -647,13 +658,13 @@ def test_a_job_starts_only_when_its_input_has_finished(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
     gate = task_module.TaskRun._waiting("gate")
-    later = ns.Task(unwrap, image=IMAGE).submit(item=gate)
+    later = ns.Task(unwrap, image=ns.Image(IMAGE)).submit(item=gate)
     # submit returned at once, and nothing was started.
     assert not later.started
     assert repr(later) == "TaskRun('unwrap', waiting for its inputs)"
     assert transport.bodies == []
 
-    gate._started(ns.Task(wrap, image=IMAGE).submit(5))
+    gate._started(ns.Task(wrap, image=ns.Image(IMAGE)).submit(5))
     assert later.result() == 5
     assert later.started
     assert len(transport.bodies) == 2
@@ -662,12 +673,14 @@ def test_a_job_starts_only_when_its_input_has_finished(
 def test_names_are_checked_at_once_even_with_a_run(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    first = ns.Task(wrap, image=IMAGE).submit(1)
+    first = ns.Task(wrap, image=ns.Image(IMAGE)).submit(1)
     with pytest.raises(ns.ValidationError, match="missing a required"):
-        ns.Task(unwrap, image=IMAGE).submit(wrong=first)
+        ns.Task(unwrap, image=ns.Image(IMAGE)).submit(wrong=first)
     with pytest.raises(ns.ValidationError, match="unexpected keyword"):
-        ns.Task(unwrap, image=IMAGE).submit(item=first, wrong=first)
-    script = ns.Task(command="true", name="s", inputs=["a"], image=IMAGE)
+        ns.Task(unwrap, image=ns.Image(IMAGE)).submit(item=first, wrong=first)
+    script = ns.Task(
+        command="true", name="s", inputs=["a"], image=ns.Image(IMAGE)
+    )
     with pytest.raises(ns.ValidationError, match="Unknown: b"):
         script.submit(a=first, b=first)
     assert len(transport.bodies) == 1
@@ -676,8 +689,8 @@ def test_names_are_checked_at_once_even_with_a_run(
 def test_a_failed_input_keeps_the_task_from_starting(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    failed = ns.Task(boom, image=IMAGE).submit(1)
-    after = ns.Task(unwrap, image=IMAGE).submit(item=failed)
+    failed = ns.Task(boom, image=ns.Image(IMAGE)).submit(1)
+    after = ns.Task(unwrap, image=ns.Image(IMAGE)).submit(item=failed)
     with pytest.raises(ns.TaskFailed) as caught:
         after.result()
     message = str(caught.value)
@@ -691,7 +704,7 @@ def test_a_failed_input_keeps_the_task_from_starting(
     # Only the failed input's job was created.
     assert len(transport.bodies) == 1
     # A task that depends on the one that was not started fails too.
-    third = ns.Task(wrap, image=IMAGE).submit(after)
+    third = ns.Task(wrap, image=ns.Image(IMAGE)).submit(after)
     with pytest.raises(ns.TaskFailed, match="was not started"):
         third.result()
     assert len(transport.bodies) == 1
@@ -700,8 +713,8 @@ def test_a_failed_input_keeps_the_task_from_starting(
 def test_an_input_shared_by_two_tasks_is_waited_for_once(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    first = ns.Task(wrap, image=IMAGE).submit(2)
-    unwrapping = ns.Task(unwrap, image=IMAGE)
+    first = ns.Task(wrap, image=ns.Image(IMAGE)).submit(2)
+    unwrapping = ns.Task(unwrap, image=ns.Image(IMAGE))
     one = unwrapping.submit(item=first)
     two = unwrapping.submit(item=first, extra=10)
     assert sorted([one.result(), two.result()]) == [2, 12]
@@ -712,11 +725,11 @@ def test_a_dropped_run_never_starts(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
     gate = task_module.TaskRun._waiting("gate")
-    later = ns.Task(unwrap, image=IMAGE).submit(item=gate)
+    later = ns.Task(unwrap, image=ns.Image(IMAGE)).submit(item=gate)
     later.cancel()
     with pytest.raises(ns.TaskFailed, match="dropped before it started"):
         later.result()
-    gate._started(ns.Task(wrap, image=IMAGE).submit(5))
+    gate._started(ns.Task(wrap, image=ns.Image(IMAGE)).submit(5))
     for thread in threading.enumerate():
         if thread.name == "ns-task-unwrap":
             thread.join(timeout=10)
@@ -806,9 +819,13 @@ def test_the_first_run_creates_the_ns_workspace_bucket(
 def test_a_gpu_task_runs_on_demand_unless_it_asks_for_spot(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    plain = ns.Task(double, image=IMAGE, gpu="h100", timeout="10m")
+    plain = ns.Task(double, image=ns.Image(IMAGE), gpu="h100", timeout="10m")
     spot = ns.Task(
-        double, image=IMAGE, gpu="h100", pricing="spot", timeout="10m"
+        double,
+        image=ns.Image(IMAGE),
+        gpu="h100",
+        pricing="spot",
+        timeout="10m",
     )
     assert plain(2) == 4
     assert spot(3) == 6
@@ -824,49 +841,12 @@ def test_a_gpu_task_runs_on_demand_unless_it_asks_for_spot(
 def test_restart_attempts_is_accepted(
     backend: FakeBackend, transport: RunningTransport
 ) -> None:
-    task = ns.Task(double, image=IMAGE, restart_attempts=1, timeout="10m")
+    task = ns.Task(
+        double, image=ns.Image(IMAGE), restart_attempts=1, timeout="10m"
+    )
     assert task(5) == 10
     (body,) = transport.bodies
     assert "restart" in json.dumps(body["spec"], default=str).lower()
 
 
-class PreemptedJobs(RunningTransport):
-    """Every job is preempted before it runs."""
-
-    def create(
-        self,
-        body: Mapping[str, object],
-        idempotency_key: str = "",
-    ) -> CreateResult:
-        self.run = False
-        result = super().create(body, idempotency_key)
-        self.ended[str(result.resource_id)] = "ERROR"
-        return result
-
-    def get(self, job_id: str) -> dict[str, object]:
-        record = super().get(job_id)
-        record["status"] = {
-            "state": "ERROR",
-            "state_details": {"code": "Preempted"},
-        }
-        return record
-
-
-def test_a_preempted_task_fails_and_is_not_created_again(
-    backend: FakeBackend, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    transport = PreemptedJobs(tmp_path / "containers")
-    monkeypatch.setattr(submit_module, "job_transport", lambda: transport)
-    task = ns.Task(
-        double,
-        image=IMAGE,
-        gpu="h100",
-        pricing="spot",
-        restart_attempts=2,
-        timeout="10m",
-    )
-    with pytest.raises(ns.TaskFailed) as caught:
-        task(21)
-    assert caught.value.state == "ERROR"
-    assert "Preempted" in str(caught.value)
-    assert len(transport.bodies) == 1
+# A preempted task's next attempts: see test_task_attempts.py.

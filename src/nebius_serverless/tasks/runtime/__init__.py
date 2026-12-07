@@ -7,7 +7,11 @@ A run's folder in the task bucket, as every job sees it under ``MOUNT``::
         result.json    a function's outcome: {"ok": true, "value": ...}
                        or {"ok": false, "error": {...}}
         outputs.bin    a script's exit code and outputs, NUL-separated
-        files/         the run's own files: $NS_OUTPUT_DIR in the job
+        result.r2.json, outputs.r2.bin, ...
+                       the same from attempt 2 and on, after a
+                       preemption or a lack of capacity
+        files/         the run's own files: $NS_OUTPUT_DIR in the job,
+                       shared by all attempts
 
 The run key (``submit.run_key``) is ``tasks/<task>/<UTC time>`` for a
 task called on its own, and ``<folder>/<job name>`` for a task started
@@ -52,20 +56,37 @@ MOUNT_ENV = "NS_TASK_MOUNT"
 # <pipeline>/<run>. A task started there keeps its files under it.
 FOLDER_ENV = "NS_TASK_FOLDER"
 
+# Set in a task's job to its attempt number: 1, then 2 and on after a
+# preemption or a lack of capacity.
+ATTEMPT_ENV = "NS_TASK_ATTEMPT"
+
 # Runs a function in the job: ``runner.py`` next to this file, sent as
 # text. Standard library only, so the image needs nothing but python3.
 RUNNER = (Path(__file__).parent / "runner.py").read_text()
+
+
+def result_item(scripted: bool, attempt: int) -> str:
+    """Where one attempt writes its outcome in the run's folder.
+
+    Each attempt has its own, so an outcome a preempted attempt left
+    behind is never read as a later attempt's.
+    """
+    stem, ext = ("outputs", "bin") if scripted else ("result", "json")
+    return f"{stem}.{ext}" if attempt == 1 else f"{stem}.r{attempt}.{ext}"
+
 
 def bash_script(
     command: str,
     inputs: Mapping[str, Any],
     key: str,
     libs_key: str | None,
+    outputs: str = "outputs.bin",
 ) -> str:
     """The bash script the job runs: the arrays, a trap, then ``command``.
 
     The trap writes the exit code and ``outputs`` as NUL-separated text
-    when the script ends, however it ends.
+    to ``outputs`` in the run's folder when the script ends, however it
+    ends.
     """
     pairs = " ".join(
         f"[{name}]={shlex.quote(_shell_text(value))}"
@@ -87,7 +108,7 @@ def bash_script(
         '        for key in "${!outputs[@]}"; do',
         '            printf \'%s\\0%s\\0\' "$key" "${outputs[$key]}"',
         "        done",
-        '    } > "$__ns_run/outputs.bin"',
+        f'    }} > "$__ns_run/"{shlex.quote(outputs)}',
         '    exit "$code"',
         "}",
         "trap __ns_finish EXIT",

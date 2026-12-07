@@ -15,7 +15,7 @@ uv run python examples/quickstarts/image_quickstart.py
 
 ## What happens
 
-1. `ns.Image(dockerfile_string=...)` holds the Dockerfile. Pass a path instead with `ns.Image("./Dockerfile")`. Nothing contacts Nebius yet.
+1. `ns.Image(dockerfile_string=...)` holds the Dockerfile. Pass a path instead with `ns.Image(dockerfile="./Dockerfile")`, or use an image that already exists with `ns.Image("python:3.12-slim-bookworm")`, which is never built. Nothing contacts Nebius yet.
 2. `build()` looks for the project's `generated-images` Container Registry and creates it on the first build.
 3. The tag is `sha-` plus a hash of the Dockerfile. If the registry already has that tag, `build()` prints `Reusing ...` and returns at once. A Dockerfile is built once, and an edited one gets a new tag.
 4. Otherwise `build()` runs [kaniko](https://github.com/GoogleContainerTools/kaniko) on a CPU job, waits for it, and prints `Pushed ...`. A first build takes about two minutes.

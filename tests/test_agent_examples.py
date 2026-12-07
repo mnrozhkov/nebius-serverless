@@ -198,7 +198,7 @@ def task_tools(
     # The example's task options, with a function that needs no GPU.
     task = ns.Task(
         fake_generate,
-        image="python:3.12",
+        image=ns.Image("python:3.12"),
         name=tools.GENERATE.name,
         **tools.GENERATE._options,
     )

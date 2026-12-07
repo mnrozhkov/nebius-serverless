@@ -68,7 +68,8 @@ def main():
             "traceback": traceback.format_exc(),
         }
         body = json.dumps({"ok": False, "error": error})
-    with open(os.path.join(run, "result.json"), "w") as handle:
+    result = pointer.get("result", "result.json")
+    with open(os.path.join(run, result), "w") as handle:
         handle.write(body)
     sys.exit(code)
 

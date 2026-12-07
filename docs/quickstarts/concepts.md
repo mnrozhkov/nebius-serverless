@@ -43,5 +43,5 @@ A task runs a Python function or a bash script as a job. The run's arguments and
 
 - `submit()` writes the arguments (`payload.json`), then creates one job. The job writes `result.json`, or `outputs.bin` for a script, and `result()` reads it.
 - A task runs on-demand unless it sets `pricing`, on a GPU too.
-- A preempted spot task ends in `TaskFailed`. Submit it again for a new run.
+- A preempted task, or one Nebius had no machine for, gets a new job as the next attempt of the same run, until the task's `timeout` (all attempts together) runs out. A function that raises is not retried.
 - Start with [First task](first-task.md). Every call is in the [Tasks reference](../reference/tasks.md).

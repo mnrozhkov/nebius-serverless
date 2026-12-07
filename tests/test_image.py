@@ -89,7 +89,7 @@ def test_a_path_names_the_repository_after_its_folder(
     tmp_path: Path,
 ) -> None:
     path = _dockerfile(tmp_path)
-    image = ns.Image(path)
+    image = ns.Image(dockerfile=path)
     assert image.name == "torch_images"
     assert image.tag == _tag()
     path.write_text(EDITED)
@@ -125,18 +125,20 @@ def test_exactly_one_source(tmp_path: Path) -> None:
     with pytest.raises(ns.ValidationError, match="exactly one"):
         ns.Image()
     with pytest.raises(ns.ValidationError, match="exactly one"):
-        ns.Image(_dockerfile(tmp_path), dockerfile_string=DOCKERFILE)
+        ns.Image(
+            dockerfile=_dockerfile(tmp_path), dockerfile_string=DOCKERFILE
+        )
 
 
 def test_construction_rejects_bad_input(tmp_path: Path) -> None:
     with pytest.raises(ns.ValidationError, match="does not exist"):
-        ns.Image(tmp_path / "missing")
+        ns.Image(dockerfile=tmp_path / "missing")
     with pytest.raises(ns.ValidationError, match="nonempty"):
         ns.Image(dockerfile_string="  \n")
     with pytest.raises(ns.ValidationError, match="64 KiB"):
         ns.Image(dockerfile_string="#" * (64 * 1024 + 1))
     with pytest.raises(ns.ValidationError, match="64 KiB"):
-        ns.Image(_dockerfile(tmp_path, "#" * (64 * 1024 + 1)))
+        ns.Image(dockerfile=_dockerfile(tmp_path, "#" * (64 * 1024 + 1)))
 
 
 def test_build_runs_kaniko_and_returns_the_reference(
@@ -191,7 +193,7 @@ def test_an_image_built_once_is_reused(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     backend.images.add(("torch_images", _tag()))
-    ref = ns.Image(_dockerfile(tmp_path)).build(transport=transport)
+    ref = ns.Image(dockerfile=_dockerfile(tmp_path)).build(transport=transport)
     assert ref == f"{HOST}/e00abc/torch_images:{_tag()}"
     assert transport.bodies == []
     assert backend.versions == []
@@ -204,7 +206,9 @@ def test_the_job_name_is_plain_and_bounded(
     folder = tmp_path / ("My_Long.Folder-" + "x" * 80)
     folder.mkdir()
     (folder / "Dockerfile").write_text(DOCKERFILE)
-    ns.Image(folder / "Dockerfile").build(transport=transport, quiet=True)
+    ns.Image(dockerfile=folder / "Dockerfile").build(
+        transport=transport, quiet=True
+    )
     metadata = transport.bodies[0]["metadata"]
     assert isinstance(metadata, dict)
     name = str(metadata["name"])
@@ -218,7 +222,7 @@ def test_an_edited_dockerfile_is_built_again(
 ) -> None:
     backend.images.add(("torch_images", _tag()))
     path = _dockerfile(tmp_path)
-    image = ns.Image(path)
+    image = ns.Image(dockerfile=path)
     path.write_text(EDITED)
     ref = image.build(transport=transport, quiet=True)
     assert ref.endswith(_tag(EDITED))
@@ -315,3 +319,124 @@ def test_sync_build_works_inside_a_running_loop(
     ref = asyncio.run(main())
     assert ref == f"{HOST}/e00abc/image:{_tag()}"
     assert len(transport.bodies) == 1
+
+
+PUBLIC = "python:3.12-slim-bookworm"
+DIGEST = "cr.test/r/torch@sha256:" + "a" * 64
+
+
+def test_a_reference_is_an_existing_image() -> None:
+    image = ns.Image(PUBLIC)
+    assert image.ref == PUBLIC
+    assert image.dockerfile is None and image.dockerfile_string is None
+    assert image.name == "python"
+    assert image.tag == "3.12-slim-bookworm"
+    assert repr(image) == "Image('python:3.12-slim-bookworm')"
+    pinned = ns.Image(DIGEST)
+    assert pinned.name == "torch"
+    assert pinned.tag == "sha256:" + "a" * 64
+    nested = ns.Image("cr.test/team/app:v1")
+    assert (nested.name, nested.tag) == ("app", "v1")
+
+
+def test_a_reference_is_never_built(
+    backend: FakeBackend, transport: FakeTransport
+) -> None:
+    backend.registry = None
+    image = ns.Image(PUBLIC)
+    assert image.build(transport=transport) == PUBLIC
+    assert asyncio.run(image.build_async(transport=transport)) == PUBLIC
+    assert image.build(dry_run=True) == {
+        "image": PUBLIC,
+        "reuse": True,
+        "registry": None,
+        "push_secret": None,
+        "job": None,
+    }
+    # No registry, secret or job was touched.
+    assert backend.created == []
+    assert backend.versions == []
+    assert transport.bodies == []
+
+
+def test_a_bad_reference_says_what_is_expected(tmp_path: Path) -> None:
+    for bad in ("Python:3.12", "./missing/Dockerfile", "python"):
+        with pytest.raises(ns.ValidationError, match="not an image") as e:
+            ns.Image(bad)
+        assert "dockerfile=<path>" in str(e.value.recovery)
+    with pytest.raises(ns.ValidationError, match="exactly one"):
+        ns.Image(PUBLIC, dockerfile_string=DOCKERFILE)
+    with pytest.raises(ns.ValidationError, match="exactly one"):
+        ns.Image(PUBLIC, dockerfile=_dockerfile(tmp_path))
+
+
+def test_a_positional_dockerfile_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 0.2 took ns.Image(<path>); 0.3 refuses it, with no deprecation.
+    path = _dockerfile(tmp_path)
+    monkeypatch.chdir(path.parent)
+    for given in (str(path), path, "Dockerfile"):
+        with pytest.raises(
+            ns.ValidationError, match="not a Dockerfile path"
+        ) as e:
+            ns.Image(given)
+        assert e.value.recovery == "Pass ns.Image(dockerfile=<path>)."
+    assert ns.Image(dockerfile=path).dockerfile == path.resolve()
+
+
+def test_a_job_takes_an_image_string_from_build() -> None:
+    # Jobs take a string; build() gives an existing image's reference.
+    spec = ns.JobSpec(
+        command=["true"], image=ns.Image(PUBLIC).build(), timeout="1h"
+    )
+    assert spec.image == PUBLIC
+    job = ns.Job(
+        command=["true"], image=ns.Image(DIGEST).build(), timeout="1h"
+    )
+    assert job._spec is not None and job._spec.image == DIGEST
+
+
+@pytest.mark.parametrize(
+    "image",
+    [ns.Image(PUBLIC), ns.Image(dockerfile_string=DOCKERFILE)],
+    ids=["reference", "dockerfile"],
+)
+def test_a_job_refuses_an_image_object(image: ns.Image) -> None:
+    with pytest.raises(ns.ValidationError, match="image must be"):
+        ns.JobSpec(command=["true"], image=image, timeout="1h")  # type: ignore[arg-type]
+
+
+def test_a_task_and_a_flow_keep_a_reference_as_a_string() -> None:
+    from nebius_serverless.tasks.driver import Driver
+
+    def work(x: int) -> int:
+        return x
+
+    task = ns.Task(work, image=ns.Image(PUBLIC), timeout="10m")
+    assert task.image == PUBLIC
+    built = ns.Image(dockerfile_string=DOCKERFILE)
+    assert ns.Task(work, image=built, timeout="10m").image is built
+
+    driver = Driver(
+        work,
+        name="flow",
+        run_name="flow",
+        image=ns.Image(PUBLIC),
+        job_options={},
+        operation="test",
+    )
+    assert driver.image == PUBLIC
+
+
+def test_a_task_takes_only_an_image_not_a_string() -> None:
+    def work(x: int) -> int:
+        return x
+
+    with pytest.raises(ns.ValidationError, match="ns.Image") as caught:
+        ns.Task(work, image="python:3.12-slim-bookworm", timeout="10m")
+    assert "image=ns.Image('python:3.12-slim-bookworm')" in str(
+        caught.value.recovery
+    )
+    task = ns.Task(work, image=ns.Image("python:3.12-slim-bookworm"))
+    assert task.image == "python:3.12-slim-bookworm"
