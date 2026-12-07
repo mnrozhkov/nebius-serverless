@@ -232,7 +232,7 @@ if details.get("code") == "Preempted":
     job = ns.Job(job.spec).create()  # a new job, with a new id
 ```
 
-The new job starts from scratch with the full `timeout`, so save checkpoints to a mounted volume and resume from them ([Storage and files](../guides/storage.md)). A preempted task ends in `TaskFailed`: see [Pricing, restarts and preemption](tasks.md#pricing-restarts-and-preemption).
+The new job starts from scratch with the full `timeout`, so save checkpoints to a mounted volume and resume from them ([Storage and files](../guides/storage.md)). A task creates its preempted job again, as its next attempt, until its timeout: see [Pricing, restarts and preemption](tasks.md#pricing-restarts-and-preemption).
 
 ### `Job.cancel`
 

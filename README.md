@@ -57,7 +57,7 @@ def count_words(text: str) -> dict[str, int]:
     return dict(Counter(text.split()))
 
 
-count = ns.Task(count_words, image="python:3.12-slim-bookworm", timeout="10m")
+count = ns.Task(count_words, image=ns.Image("python:3.12-slim-bookworm"), timeout="10m")
 print(count(text="to be or not to be"))  # runs a job, returns the dict
 ```
 

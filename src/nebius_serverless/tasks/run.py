@@ -4,20 +4,28 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
+from ..core import poll
+from ..core.cli_flags import duration
 from ..errors import Error, TaskFailed
 from ..jobs.job import Job
-from ..ui.output import Progress, call_progress
+from ..ui.output import Progress, call_progress, report
+from ..ui.status import Status
 from . import runtime
+from .attempts import CAPACITY_PAUSE, Attempts, retry_reason
 from .storage import Bucket, SdkTaskBackend
 
 _LOG = "nebius_serverless.task"
 
 
 # The console address of a job, with {project} and {job} in it. When
-# set, ``console_url`` links to a run's job.
+# set, ``console_url`` links there instead of to the Nebius console.
 CONSOLE_ENV = "NS_CONSOLE_JOB_URL"
+# A job's page in the Nebius console, when NS_CONSOLE_JOB_URL is not set.
+CONSOLE_JOB_URL = "https://console.nebius.com/{project}/serverless/job/{job}"
 
 
 # A result can appear in the bucket a moment after the job ends.
@@ -32,7 +40,8 @@ class TaskRun:
 
     ``result()`` waits for the job and returns the task's result.
     ``name`` is the UTC time the task was called, such as
-    ``20261124-153922``. ``output_path`` is the run's file folder as jobs
+    ``20261124-153922``, or ``<name>-<UTC time>`` for
+    ``submit(..., name=...)``. ``output_path`` is the run's file folder as jobs
     see it, and ``output_uri`` is the same folder as an ``s3://``
     address.
 
@@ -40,6 +49,11 @@ class TaskRun:
     those runs have finished. ``job``, ``name``, ``inputs``,
     ``output_path`` and ``output_uri`` then wait for the job to exist,
     and ``started`` tells whether it does.
+
+    A preempted job, or one Nebius had no capacity for, is created again
+    as the run's next attempt while ``result()`` waits, until the task's
+    ``timeout`` (all attempts together) runs out. ``job`` is then the
+    latest attempt's job, and ``attempts`` lists them all.
     """
 
     _FIELDS = (
@@ -53,6 +67,7 @@ class TaskRun:
         "_project",
         "_output_path",
         "_output_uri",
+        "_attempts",
     )
     _name: str
     _job: Job
@@ -64,6 +79,7 @@ class TaskRun:
     _project: str
     _output_path: str
     _output_uri: str
+    _attempts: Attempts | None
 
     def __init__(
         self,
@@ -77,6 +93,7 @@ class TaskRun:
         scripted: bool,
         backend: SdkTaskBackend,
         project: str,
+        attempts: Attempts | None = None,
     ) -> None:
         self._begin(task)
         self._name = name
@@ -89,6 +106,7 @@ class TaskRun:
         self._scripted = scripted
         self._backend = backend
         self._project = project
+        self._attempts = attempts
         self._ready.set()
 
     def _begin(self, task: str) -> None:
@@ -158,6 +176,65 @@ class TaskRun:
             pass
 
     @property
+    def attempts(self) -> list[dict[str, Any]]:
+        """The run's attempts, oldest first: one Nebius job each.
+
+        Each is a dict with ``n`` (from 1), ``job_id``, ``name`` (the
+        job's name), ``reason`` (``"first"``, ``"preempted"``, or
+        ``"no-capacity"`` when Nebius could not schedule the attempt
+        before it), ``created_at``, ``timeout`` (its job's, in seconds)
+        and ``state``, and once the job has ended ``code`` and
+        ``message`` (why it failed, from Nebius) and ``platform`` and
+        ``preset`` (the machine it got). Every attempt is billed. A
+        value is ``None`` until it is known.
+        """
+        settled = self._settled()
+        if settled._attempts is None:
+            return []
+        items = [dict(item) for item in settled._attempts.items]
+        latest = items[-1] if items else None
+        # The latest attempt's state, until its end is kept, is the
+        # handle's: once the handle follows that attempt.
+        if (
+            latest is not None
+            and latest["state"] is None
+            and settled._job.id == latest["job_id"]
+        ):
+            latest["state"] = settled._job.status
+        return items
+
+    def _watch(self, listener: Callable[[], None]) -> None:
+        """Call ``listener`` each time an attempt is created or ends."""
+        settled = self._settled()
+        if settled._attempts is not None:
+            settled._attempts.watch(listener)
+
+    def _deadline_at(self) -> datetime | None:
+        """When the run's time is up, all attempts together, in UTC."""
+        settled = self._settled()
+        if settled._attempts is None:
+            return None
+        return settled._attempts.deadline_at
+
+    def _definition(self) -> dict[str, Any]:
+        """The run's image and its job options. Empty for a run without
+        attempts."""
+        settled = self._settled()
+        if settled._attempts is None:
+            return {}
+        return {
+            "image": settled._attempts.image,
+            "options": dict(settled._attempts.options),
+        }
+
+    def _timeout(self) -> int | None:
+        """The task's timeout in seconds: for all attempts together."""
+        settled = self._settled()
+        if settled._attempts is None:
+            return None
+        return settled._attempts.timeout
+
+    @property
     def project(self) -> str:
         """The project the run's job is in."""
         return self._settled()._project
@@ -169,12 +246,15 @@ class TaskRun:
 
     @property
     def name(self) -> str:
-        """The UTC time the job was started, such as ``20261124-153922``."""
+        """The run's name: the UTC time it started, such as
+        ``20261124-153922``, or ``<name>-<UTC time>`` for
+        ``submit(..., name=...)``."""
         return self._settled()._name
 
     @property
     def job(self) -> Job:
-        """The run's job. Waits for it when the run has not started."""
+        """The run's job: its latest attempt's. Waits for it when the run
+        has not started."""
         return self._settled()._job
 
     @property
@@ -229,9 +309,31 @@ class TaskRun:
         raise value
 
     def _collect(self, progress: Progress) -> tuple[bool, Any]:
-        record = self.job._wait(None, progress)
+        while True:
+            record = self._job._wait(None, progress)
+            attempts = self._attempts
+            if attempts is None:
+                break
+            attempts.ended(record)
+            reason = retry_reason(record)
+            if reason is None:
+                break
+            if reason == "no-capacity":
+                poll.sleep(CAPACITY_PAUSE)
+            if not attempts.may_retry():
+                return False, self._out_of_time(_state(record), reason)
+            what = "was preempted" if reason == "preempted" else (
+                "could not be scheduled (NotEnoughResources)"
+            )
+            _say(
+                progress,
+                f"Job {self._job.id} {what}; starting attempt "
+                f"{attempts.latest + 1} of task {self.task}.",
+            )
+            self._job = attempts.next(reason, progress)
         state = _state(record)
-        item = "outputs.bin" if self._scripted else "result.json"
+        latest = 1 if self._attempts is None else self._attempts.latest
+        item = runtime.result_item(self._scripted, latest)
         data = self._read(item, tries=RESULT_TRIES if _done(state) else 1)
         if data is None:
             reason = _reason(record)
@@ -251,6 +353,31 @@ class TaskRun:
             if attempt + 1 < tries:
                 time.sleep(RESULT_PAUSE)
         return None
+
+    def _out_of_time(self, state: str, reason: str) -> TaskFailed:
+        """The last attempt was preempted or not scheduled, and too
+        little of the run's time is left for another."""
+        assert self._attempts is not None
+        count = self._attempts.latest
+        times = "1 attempt" if count == 1 else f"{count} attempts"
+        why = "was preempted" if reason == "preempted" else (
+            "could not be scheduled: Nebius had not enough resources "
+            "(NotEnoughResources)"
+        )
+        return TaskFailed(
+            f"Task {self.task} run {self.name} {why}, and its timeout "
+            f"({duration(self._attempts.timeout)}) is used up after "
+            f"{times} (job {self.job.id}).",
+            operation="task",
+            project=self._project,
+            resource_id=self.job.id,
+            state=state,
+            recovery=(
+                "Start the task again, or give it a longer timeout=: it "
+                "bounds all attempts together. Files the attempts wrote "
+                f"are kept in {self._output_uri}."
+            ),
+        )
 
     def _function_outcome(self, data: bytes, state: str) -> tuple[bool, Any]:
         try:
@@ -322,12 +449,17 @@ def _done(state: str) -> bool:
 
 
 def console_url(project: str, job_id: str | None) -> str | None:
-    """The web console address of a job, when a template is set.
+    """The web console address of a job.
 
-    The template is read from ``NS_CONSOLE_JOB_URL``. It may contain
-    ``{project}`` and ``{job}``. ``None`` without a template or a job.
+    ``NS_CONSOLE_JOB_URL`` when it is set, with ``{project}`` and
+    ``{job}`` in it, else the job's page in the Nebius console
+    (``CONSOLE_JOB_URL``). ``None`` without a job.
     """
-    template = os.environ.get(CONSOLE_ENV)
-    if not template or not job_id:
+    if not job_id:
         return None
+    template = os.environ.get(CONSOLE_ENV) or CONSOLE_JOB_URL
     return template.replace("{project}", project).replace("{job}", job_id)
+
+
+def _say(progress: Progress, message: str) -> None:
+    report(Status(kind="task", message=message), progress)
