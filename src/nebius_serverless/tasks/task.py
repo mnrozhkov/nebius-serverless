@@ -30,6 +30,8 @@ from ..errors import ValidationError
 from ..images.image import Image, plain_image
 from ..jobs.job import Job
 from ..jobs.spec import JobSpec, whole_seconds
+from ..secrets import stash as secret_stash
+from ..secrets.secret import Delivery, Secret, read_files, task_secrets
 from ..ui.output import Progress, call_progress
 from . import runtime, storage, submit
 from .attempts import Attempts
@@ -98,7 +100,11 @@ class Task:
             for a script. Each run's job is named ``<name>-<UTC time>``.
         **job_options: Options for the job, as on ``JobSpec``: ``gpu``,
             ``cpu``, ``pricing``, ``timeout`` (default 24h), ``disk``,
-            ``volumes``, ``env``, ``secrets`` and the rest.
+            ``volumes``, ``env`` and the rest. ``secrets`` takes a list
+            of ``ns.Secret`` (``Secret.existing``, ``Secret.file``,
+            ``Secret.value``), stored and pinned to a version when the
+            task is first prepared; a dict of env names to SecretStash
+            ids, as on ``JobSpec``, still works.
 
     Example::
 
@@ -154,6 +160,15 @@ class Task:
         # A task made from a record holds the built image's reference.
         self.image: Image | str = plain_image(image)
         self.local_libs = validate_libs(local_libs)
+        # A list of ns.Secret is the task's own; a dict of ids stays a
+        # job option, as on JobSpec.
+        self._secrets: tuple[Secret, ...] = ()
+        self._delivery: Delivery | None = None
+        given = job_options.get("secrets")
+        if given is not None and not isinstance(given, Mapping):
+            self._secrets = task_secrets(
+                job_options.pop("secrets"), job_options.get("env")
+            )
         self._options = validate_options(job_options)
         self.function = function
         self.command: str | None = None
@@ -400,6 +415,8 @@ class Task:
         if created:
             say(progress, f"Created bucket {bucket.name} ({bucket.id}).")
         image, libs_key = self._prepare(progress, backend, bucket)
+        profile = options.get("profile")
+        delivery = self._deliver(progress, project, profile)
         if run_name is None:
             run_name = submit.run_name(self.name)
         job_name = job_name or f"{self.name}-{run_name}"
@@ -413,6 +430,14 @@ class Task:
             *options.pop("volumes", ()),
         ]
         env = dict(options.pop("env", None) or {})
+        secrets = dict(options.pop("secrets", None) or {})
+        for item in delivery.env:
+            if item in secrets:
+                raise ValidationError(
+                    f"{item} is given by both a secret id and an ns.Secret.",
+                    operation=_OP,
+                )
+        secrets.update(delivery.env)
         timeout = whole_seconds(
             options.pop("timeout", None) or submit.DEFAULT_TIMEOUT
         )
@@ -421,9 +446,15 @@ class Task:
             attempt: int, name: str, seconds: int, handle: Progress
         ) -> Job:
             """Create one attempt's job: the same request, with its own
-            name, timeout, and file for its outcome."""
+            name, timeout, and file for its outcome. Secret files are
+            read from their pinned versions here, into memory only."""
             command, files = self._job_files(
                 bound, key, libs_key, payload, attempt
+            )
+            secret_files = (
+                read_files(secret_stash.stash(profile), delivery.files)
+                if delivery.files
+                else []
             )
             with _staged(files) as staged:
                 spec = JobSpec(
@@ -437,6 +468,7 @@ class Task:
                         f"{staged / item}:{runtime.JOB_DIR}/{item}"
                         for item in files
                     ],
+                    secrets=secrets or None,
                     **options,
                 )
                 return Job(spec)._create(
@@ -445,6 +477,7 @@ class Task:
                     transport=submit.job_transport(),
                     progress=handle,
                     idempotency_key=None,
+                    files=secret_files,
                 )
 
         attempts = Attempts(
@@ -483,6 +516,29 @@ class Task:
         image = self._image(progress)
         return image, upload_libs(libs, backend, bucket, progress)
 
+    def _deliver(
+        self, progress: Progress, project: str, profile: str | None
+    ) -> Delivery:
+        """The task's secrets as version ids: stored or found when needed,
+        once per process. A task made from a record has them already."""
+        if self._fixed:
+            return self._delivery or Delivery()
+        delivery = Delivery()
+        if self._secrets:
+            store = secret_stash.stash(profile)
+            for item in self._secrets:
+                delivery = delivery.merged(
+                    item._resolve(store, project, progress)
+                )
+        env = self._options.get("env") or {}
+        for variable in delivery.env:
+            if variable in env:
+                raise ValidationError(
+                    f"{variable} is set in both env and secrets.",
+                    operation=_OP,
+                )
+        return delivery
+
     def _record(
         self, progress: Progress, backend: SdkTaskBackend, bucket: Bucket
     ) -> dict[str, Any]:
@@ -494,6 +550,15 @@ class Task:
         and Dockerfile are not present. ``_from_record`` reverses it.
         """
         image, libs_key = self._prepare(progress, backend, bucket)
+        delivery = self._delivery or Delivery()
+        if self._secrets and not self._fixed:
+            profile = self._options.get("profile")
+            project, _region = resolve_location(
+                profile=profile,
+                project=self._options.get("project"),
+                region=None,
+            )
+            delivery = self._deliver(progress, project, profile)
         return {
             "name": self.name,
             "doc": self.__doc__,
@@ -506,6 +571,9 @@ class Task:
             "inputs": list(self.inputs),
             "parameters": _describe_signature(self.__signature__),
             "options": plain_options(self._options),
+            # Version ids and paths only: a flow job reads the values
+            # from SecretStash itself.
+            "secrets": delivery.to_record(),
         }
 
     @classmethod
@@ -523,6 +591,8 @@ class Task:
         task._source = record.get("source")
         task._fixed = True
         task._libs_key = record.get("libs")
+        task._secrets = ()
+        task._delivery = Delivery.from_record(record.get("secrets"))
         task.name = str(record["name"])
         task.__name__ = task.name
         task.__doc__ = record.get("doc")

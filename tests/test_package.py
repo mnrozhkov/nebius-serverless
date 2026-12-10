@@ -36,6 +36,7 @@ def test_public_surface() -> None:
         "Job",
         "JobSpec",
         "KeyConflict",
+        "Secret",
         "SubmissionUncertain",
         "Task",
         "TaskFailed",

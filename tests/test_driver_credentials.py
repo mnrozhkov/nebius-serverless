@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from nebius_serverless.core import session as session_module
+from nebius_serverless.secrets import stash as stash_module
 from nebius_serverless.tasks import driver as driver_module
 
 KEY = (
@@ -89,62 +90,49 @@ def test_a_flow_job_sent_a_token_only_sets_the_location(
     assert seen == {"project": "project-1", "region": "eu-north1"}
 
 
-class _Versions:
-    """Records SecretVersionServiceClient.delete. Nothing is deleted."""
-
-    def __init__(self, fail: bool = False) -> None:
-        self.deleted: list[str] = []
-        self.key_there: list[bool] = []
-        self.fail = fail
-        self.key: Path | None = None
-
-    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from nebius.api.nebius.mysterybox import v1 as mysterybox
-
-        outer = self
-
-        class Client:
-            def __init__(self, sdk: object) -> None:
-                pass
-
-            def delete(self, request: Any) -> Any:
-                outer.key_there.append(
-                    outer.key is not None and outer.key.exists()
-                )
-                if outer.fail:
-                    raise RuntimeError("no rights")
-                outer.deleted.append(request.id)
-                return type("Op", (), {"wait": lambda op: None})()
-
-        monkeypatch.setattr(mysterybox, "SecretVersionServiceClient", Client)
-        monkeypatch.setattr(
-            session_module, "get_sdk", lambda profile: object()
-        )
-
-
-@pytest.mark.parametrize("fail", [False, True])
-def test_the_flow_job_forgets_its_credentials_when_it_ends(
-    monkeypatch: pytest.MonkeyPatch, fail: bool
+def test_the_flow_job_removes_only_its_key_file_when_it_ends(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen = _configured(monkeypatch)
-    versions = _Versions(fail=fail)
-    versions.install(monkeypatch)
+
+    def no_secret_calls(profile: object) -> Any:
+        raise AssertionError("a flow's end must not touch SecretStash")
+
+    monkeypatch.setattr(stash_module, "stash", no_secret_calls)
     monkeypatch.setenv(driver_module.KEY_ENV, KEY)
-    monkeypatch.setenv(driver_module.VERSION_ENV, "mbsecver-e00test1")
     driver_module.job_tasks(
         {"project": "project-1", "region": "eu-north1", "tasks": {}}
     )
     key = seen["credentials_file"]
-    versions.key = key
     driver_module.forget_credentials()  # never raises
-    # The version goes first, while the key is there to sign in with.
-    assert versions.key_there == [True]
-    assert versions.deleted == ([] if fail else ["mbsecver-e00test1"])
     assert not key.exists() and not key.parent.exists()
-    assert driver_module.VERSION_ENV not in os.environ
-    # A second call has nothing left to do.
-    driver_module.forget_credentials()
-    assert versions.key_there == [True]
+    driver_module.forget_credentials()  # nothing left to do
+
+
+def test_flow_credentials_are_kept_once_per_variable_and_reused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_secret import FakeStash
+
+    fake = FakeStash()
+    monkeypatch.setattr(stash_module, "stash", lambda profile: fake)
+    values = {"NS_SERVICE_ACCOUNT_KEY": KEY, "PREFECT_API_AUTH_STRING": "u:p"}
+    first = driver_module.store_credentials("project-1", None, values)
+    again = driver_module.store_credentials("project-1", None, values)
+    assert first == again
+    assert sorted(item["name"] for item in fake.secrets.values()) == [
+        "ns-flow-ns-service-account-key",
+        "ns-flow-prefect-api-auth-string",
+    ]
+    # Only a changed value gets a new version; the other is reused.
+    changed = driver_module.store_credentials(
+        "project-1", None, {**values, "PREFECT_API_AUTH_STRING": "u:new"}
+    )
+    key, login = "NS_SERVICE_ACCOUNT_KEY", "PREFECT_API_AUTH_STRING"
+    assert changed[key] == first[key]
+    assert changed[login] != first[login]
+    assert [c.split()[0] for c in fake.calls].count("create") == 2
+    assert [c.split()[0] for c in fake.calls].count("add") == 1
 
 
 def test_the_flow_entrypoint_forgets_credentials_when_the_flow_fails(

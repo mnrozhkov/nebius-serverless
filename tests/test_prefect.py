@@ -75,12 +75,17 @@ def uses_a_helper():
 
 @pytest.fixture
 def credentials(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
-    """Record what would be written to MysteryBox. Nothing is written."""
+    """Record what would be kept in SecretStash. Nothing is written."""
     stored: list[dict[str, str]] = []
 
-    def store(project: str, profile: object, values: dict[str, str]) -> str:
+    def store(
+        project: str,
+        profile: object,
+        values: dict[str, str],
+        progress: object = None,
+    ) -> dict[str, str]:
         stored.append(dict(values))
-        return f"mbsecver-e00test{len(stored)}"
+        return {key: f"mbsecver-e00test{len(stored)}" for key in values}
 
     monkeypatch.setattr(driver_module, "store_credentials", store)
     monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
@@ -171,7 +176,7 @@ def test_submit_sends_the_function_the_tasks_and_the_credentials(
     assert run.inputs == {"epochs": 3}
     assert run.name == STAMP
 
-    # One secret version with the token and the login, never the values
+    # The token and the login are kept in SecretStash, never the values
     # in the job.
     assert credentials == [
         {"NEBIUS_IAM_TOKEN": "tok", "PREFECT_API_AUTH_STRING": "me:pw"}
@@ -210,8 +215,8 @@ def test_submit_sends_the_function_the_tasks_and_the_credentials(
     folder = f"flows/my-flow/{STAMP}-lr-sweep"
     key = f"{folder}/flow"
     assert variables["NS_TASK_FOLDER"]["value"] == folder
-    # The job deletes its own credentials version when it ends.
-    assert variables["NS_CREDENTIALS_VERSION"]["value"] == "mbsecver-e00test1"
+    # No per-run credentials version to delete at the end.
+    assert "NS_CREDENTIALS_VERSION" not in variables
     assert run.output_uri == f"s3://{BUCKET.name}/{folder}/"
     assert pointer["run"] == key
     raw = backend.get(BUCKET, f"{key}/payload.json")
@@ -818,3 +823,67 @@ def test_prefect_tasks_need_prefect(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "prefect", None)
     with pytest.raises(ns.ValidationError, match="needs the prefect"):
         prefect_task(ns.Task(double, image=ns.Image(IMAGE)))
+
+
+def test_a_server_secret_gives_the_address_and_login_pinned_to_the_job(
+    backend: FakeBackend,
+    transport: RunningTransport,
+    credentials: list[dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from test_secret import FakeStash
+
+    from nebius_serverless.secrets import stash as stash_module
+    from nebius_serverless.secrets.stash import Entry
+
+    fake = FakeStash()
+    monkeypatch.setattr(stash_module, "stash", lambda profile: fake)
+    _sid, version = fake.existing(
+        "prefect",
+        [
+            Entry("PREFECT_API_URL", API),
+            Entry("PREFECT_API_AUTH_STRING", "srv:pw"),
+        ],
+    )
+    checked: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        login_module,
+        "check_server",
+        lambda url, found: checked.append((url, found)),
+    )
+    transport.run = False
+    flow = PrefectFlow(
+        pipeline,
+        flow_name="f",
+        server=ns.Secret.existing(name="prefect"),
+        timeout="1h",
+    )
+    run = flow.submit(epochs=1)
+    # The server is checked with the secret's address and login, not a
+    # local one, and the login is not copied into an ns-flow-* secret.
+    assert checked == [(API, "srv:pw")]
+    assert credentials == [{"NEBIUS_IAM_TOKEN": "tok"}]
+    assert run.flow_run_url is None or run.flow_run_url.startswith(
+        "https://prefect.test"
+    )
+    spec = transport.bodies[0]["spec"]
+    assert isinstance(spec, dict)
+    variables = {item["name"]: item for item in spec["environment_variables"]}
+    for name in ("PREFECT_API_URL", "PREFECT_API_AUTH_STRING"):
+        assert variables[name] == {
+            "name": name,
+            "mysterybox_secret": {"version_id": version},
+        }
+    assert "srv:pw" not in json.dumps(spec, default=str)
+
+
+def test_server_is_a_secret_and_not_with_an_address() -> None:
+    with pytest.raises(ns.ValidationError, match="not both"):
+        PrefectFlow(
+            pipeline,
+            flow_name="f",
+            api_url=API,
+            server=ns.Secret.existing(name="prefect"),
+        )
+    with pytest.raises(ns.ValidationError, match="must be an ns.Secret"):
+        PrefectFlow(pipeline, flow_name="f", server="prefect")

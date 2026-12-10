@@ -40,8 +40,9 @@ from ..core.cli_flags import duration
 from ..core.machines import resolve_machine
 from ..core.profile import resolve_location
 from ..core.recipe import resolved_pricing, validate_image
-from ..errors import AccessError, TransportError, ValidationError
+from ..errors import AccessError, ValidationError
 from ..images.image import Image, plain_image
+from ..secrets.secret import Secret
 from ..ui.output import Progress, call_progress
 from . import runtime, submit
 from . import storage as task_storage
@@ -55,7 +56,7 @@ from .code import (
     upload_libs,
 )
 from .run import CONSOLE_ENV, TaskRun, console_url
-from .storage import Bucket, code_of
+from .storage import Bucket
 from .submit import (
     plain_options,
     prepare_task,
@@ -73,6 +74,7 @@ __all__ = [
     "Image",
     "Launch",
     "Progress",
+    "Secret",
     "Task",
     "TaskRun",
     "bind",
@@ -85,6 +87,7 @@ __all__ = [
     "plain_name",
     "run_paths",
     "say",
+    "secret_env",
     "start_run",
     "validate_image",
     "watch_attempts",
@@ -102,16 +105,16 @@ RUNS_ROOT = "flows"
 # The folder of the driver job itself, next to the folders of its tasks.
 DRIVER_FOLDER = "flow"
 
-# The secret that holds the driver job's credentials. Each run adds a
-# version; the job reads its own version as environment variables.
-SECRET_NAME = "generated-tasks-credentials"
+# The driver job's credentials, and the secrets an integration gives it
+# (an orchestrator's login), are each kept in a SecretStash secret of their
+# own, ``ns-flow-<variable>``: stored once, reused while the value is the
+# same, a new primary version when it changes (ns.Secret's storing). The
+# job reads them as environment variables pinned to those versions.
+SECRET_PREFIX = "ns-flow-"
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
 # A service-account key file's text, sent instead of a token when one is
 # configured: the job's SDK then renews its own tokens.
 KEY_ENV = "NS_SERVICE_ACCOUNT_KEY"
-# The id of the driver job's version of the credentials secret, so the
-# job can delete it when it ends (``forget_credentials``). Not secret.
-VERSION_ENV = "NS_CREDENTIALS_VERSION"
 _TOKEN_TIMEOUT = 30.0
 
 
@@ -257,15 +260,19 @@ class Driver:
         entrypoint: Callable[[dict[str, Any]], Any],
         env: Mapping[str, str] | None = None,
         secrets: Mapping[str, str] | None = None,
+        secret_refs: Mapping[str, str] | None = None,
     ) -> TaskRun:
         """Start the driver job and return its run at once.
 
         The job runs ``entrypoint(program)``, a module-level function of
         this package, with the task records, the project and the region
         added to ``program``. ``env`` is added to the job's environment.
-        ``secrets`` are stored with the job's own credentials
-        (``driver_credentials``) in a new version of the credentials
-        secret, and reach the job as environment variables.
+        ``secrets`` and the job's own credentials (``driver_credentials``)
+        are each kept in a secret ``ns-flow-<variable>``, reused while
+        unchanged, and reach the job as environment variables pinned to
+        those versions. ``secret_refs`` are environment variables already
+        in SecretStash, ``{name: version id}`` (``secret_env``), passed
+        as they are.
         """
         module = getattr(entrypoint, "__module__", "") or ""
         if not module.startswith(f"{ROOT_PACKAGE}."):
@@ -286,14 +293,14 @@ class Driver:
             own_package(), storage, bucket, progress, "this package"
         )
         values = {**driver_credentials(profile), **dict(secrets or {})}
-        version_id = store_credentials(project, profile, values)
+        refs = store_credentials(project, profile, values, progress=progress)
         job_secrets = dict(options.pop("secrets", None) or {})
-        job_secrets.update({item: version_id for item in values})
+        job_secrets.update(refs)
+        job_secrets.update(secret_refs or {})
         job_env = dict(options.pop("env", None) or {})
         job_env.update(env or {})
         # The driver job tells its tasks where the run's folder is.
         job_env[runtime.FOLDER_ENV] = launch.folder
-        job_env[VERSION_ENV] = version_id
         template = os.environ.get(CONSOLE_ENV)
         if template:
             job_env.setdefault(CONSOLE_ENV, template)
@@ -441,28 +448,9 @@ _key_folders: list[Path] = []
 
 def forget_credentials() -> None:
     """Remove what the driver job's credentials left behind, when its
-    flow ends: the key file ``job_tasks`` wrote, and the job's own
-    version of the credentials secret (``NS_CREDENTIALS_VERSION``),
-    scheduled for deletion. Best effort: never raises.
-
-    A job stopped from outside (cancelled, timed out) cannot do this,
-    and its version stays.
+    flow ends: the key file ``job_tasks`` wrote. Best effort: never
+    raises. The secrets stay: they are reused by the next run.
     """
-    version = os.environ.pop(VERSION_ENV, None)
-    if version:
-        # First, while the key file is still there to sign in with.
-        try:
-            from nebius.api.nebius.mysterybox.v1 import (
-                DeleteSecretVersionRequest,
-                SecretVersionServiceClient,
-            )
-
-            from ..core.session import get_sdk
-
-            client = SecretVersionServiceClient(get_sdk(None))  # type: ignore[arg-type]
-            client.delete(DeleteSecretVersionRequest(id=version)).wait()
-        except Exception:
-            pass
     while _key_folders:
         shutil.rmtree(_key_folders.pop(), ignore_errors=True)
 
@@ -577,105 +565,68 @@ def access_token(profile: str | None) -> str:
     return value
 
 
-def store_credentials(
-    project: str, profile: str | None, values: dict[str, str]
-) -> str:
-    """Write ``values`` as a new version of the credentials secret.
-
-    Returns the version's id. Each value is stored under the name of the
-    environment variable that the job reads it as. Earlier versions are
-    left as they are, and the new one is not made the primary version.
+def secret_env(
+    secret: Secret,
+    *,
+    profile: str | None = None,
+    project: str | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """An existing secret's values and references, for an integration
+    that needs them both: the values to talk to its server from here,
+    the references (``{name: version id}``, for ``Driver.submit``'s
+    ``secret_refs``) for the driver job. Both are of the same version.
+    Never logs a value.
     """
-    from nebius.aio.service_error import RequestError
-    from nebius.api.nebius.common.v1 import ResourceMetadata
-    from nebius.api.nebius.mysterybox.v1 import (
-        CreateSecretRequest,
-        CreateSecretVersionRequest,
-        GetSecretByNameRequest,
-        GetSecretRequest,
-        Payload,
-        SecretServiceClient,
-        SecretSpec,
-        SecretVersionServiceClient,
-        SecretVersionSpec,
-    )
+    from ..core.profile import resolve_location
+    from ..secrets import stash as secret_stash
 
-    from ..core.session import get_sdk
-
-    sdk: Any = get_sdk(profile)
-    payload = [
-        Payload(key=key, string_value=value) for key, value in values.items()
-    ]
-    secrets = SecretServiceClient(sdk)
-    lookup = GetSecretByNameRequest(parent_id=project, name=SECRET_NAME)
-    version = ""
-    try:
-        try:
-            secret = secrets.get_by_name(lookup).wait()
-        except RequestError as exc:
-            if code_of(exc) != "NOT_FOUND":
-                raise
-            created = secrets.create(
-                CreateSecretRequest(
-                    metadata=ResourceMetadata(
-                        parent_id=project, name=SECRET_NAME
-                    ),
-                    spec=SecretSpec(
-                        description=(
-                            "Credentials of jobs that start tasks. "
-                            "Each run adds a version."
-                        ),
-                        secret_version=SecretVersionSpec(payload=payload),
-                    ),
-                )
-            ).wait()
-            created.sync_wait()
-            secret = secrets.get(
-                GetSecretRequest(id=created.resource_id)
-            ).wait()
-            version = str(secret.spec.primary_version_id or "")
-        else:
-            added = (
-                SecretVersionServiceClient(sdk)
-                .create(
-                    CreateSecretVersionRequest(
-                        metadata=ResourceMetadata(
-                            parent_id=secret.metadata.id
-                        ),
-                        spec=SecretVersionSpec(payload=payload),
-                    )
-                )
-                .wait()
-            )
-            added.sync_wait()
-            version = str(getattr(added, "resource_id", "") or "")
-    except RequestError as exc:
-        code = code_of(exc) or None
-        if code in {"UNAUTHENTICATED", "PERMISSION_DENIED"}:
-            raise AccessError(
-                f"Not allowed to write the secret {SECRET_NAME} in "
-                f"project {project}.",
-                operation=_OP,
-                project=project,
-                recovery=(
-                    "Starting tasks from a job needs rights to manage "
-                    "MysteryBox secrets "
-                    "in this project. Run ns.whoami() to see the "
-                    "account in use."
-                ),
-                status_code=code,
-            ) from None
-        raise TransportError(
-            f"Could not write the secret {SECRET_NAME} ({code or 'unknown'}).",
+    if (
+        not isinstance(secret, Secret)
+        or secret.kind != "existing"
+        or secret.at is not None
+    ):
+        raise ValidationError(
+            "Pass an existing secret given as env vars: "
+            "ns.Secret.existing(...) without at=.",
             operation=_OP,
-            project=project,
-            recovery="Submit again.",
-            status_code=code,
-        ) from None
-    if not version:
-        raise TransportError(
-            f"The new version of {SECRET_NAME} has no id.",
-            operation=_OP,
-            project=project,
         )
-    return version
+    where, _region = resolve_location(
+        profile=profile, project=project, region=None
+    )
+    store = secret_stash.stash(profile)
+    delivery = secret._resolve(store, where, None)
+    refs = dict(delivery.env)
+    if not refs:
+        return {}, {}
+    version = next(iter(refs.values()))
+    _version, entries = store.payload(store.secret_of(version), version)
+    values = {
+        item.key: item.value.decode()
+        if isinstance(item.value, bytes)
+        else item.value
+        for item in entries
+    }
+    return values, refs
+
+
+def store_credentials(
+    project: str,
+    profile: str | None,
+    values: Mapping[str, str],
+    progress: Progress | None = None,
+) -> dict[str, str]:
+    """Keep each value in its own secret ``ns-flow-<variable>`` and
+    return ``{variable: version id}``.
+
+    A value that is already the secret's primary version is reused; a
+    changed one becomes a new primary version (``ns.Secret``'s storing).
+    A service-account key and an integration's login are therefore stored
+    once; an access token, which changes, gets a version when it does.
+    Nothing is deleted when the run ends.
+    """
+    from ..secrets import stash as secret_stash
+    from ..secrets.secret import store_values
+
+    return store_values(
+        secret_stash.stash(profile), project, values, progress, SECRET_PREFIX
+    )

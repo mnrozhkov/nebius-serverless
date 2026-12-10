@@ -4,7 +4,8 @@
   mention an orchestrator.
 - ``core/`` and ``ui/`` import no feature package. Feature packages
   import only what their layer allows: ``images`` and ``tasks`` may use
-  ``jobs``, ``tasks`` may use ``images``, ``endpoints`` uses neither.
+  ``jobs``, ``tasks`` may use ``images`` and ``secrets``, ``secrets``
+  uses neither, ``endpoints`` uses neither.
 - An integration imports only the package root, ``errors``, and
   ``tasks.driver`` (the names in its ``__all__``), and reads no private
   attribute of anything but itself.
@@ -36,7 +37,8 @@ ALLOWED = {
     "jobs": {"core", "ui", "jobs"},
     "endpoints": {"core", "ui", "endpoints"},
     "images": {"core", "ui", "jobs", "images"},
-    "tasks": {"core", "ui", "jobs", "images", "tasks"},
+    "secrets": {"core", "ui", "secrets"},
+    "tasks": {"core", "ui", "jobs", "images", "secrets", "tasks"},
 }
 ROOT_MODULES = {"errors", "_version"}
 INTEGRATION_INTERFACE = {

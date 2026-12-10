@@ -1,5 +1,5 @@
 """Unofficial Python client for Nebius Serverless AI: jobs, endpoints,
-images and tasks.
+images, tasks and secrets.
 
 Not an official Nebius product, and Nebius does not support it. The
 official Python SDK is https://github.com/nebius/pysdk.
@@ -40,6 +40,7 @@ from .errors import (
 from .images.image import Image
 from .jobs.job import Job
 from .jobs.spec import JobSpec
+from .secrets.secret import Secret
 from .tasks.task import Task
 from .ui.log import configure_logging, diagnostics
 
@@ -54,6 +55,7 @@ __all__ = [
     "Job",
     "JobSpec",
     "KeyConflict",
+    "Secret",
     "SubmissionUncertain",
     "Task",
     "TaskFailed",

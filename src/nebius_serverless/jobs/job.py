@@ -458,8 +458,10 @@ class Job:
         transport: Transport | None,
         progress: Progress,
         idempotency_key: str | None,
+        files: Sequence[dict[str, object]] = (),
     ) -> "Job":
-        """Send the create. Runs once per object."""
+        """Send the create. Runs once per object. ``files`` are injected
+        files already in memory (``request.spec_body``)."""
         spec = self.spec
         with self._lock:
             if self._id is not None:
@@ -476,7 +478,7 @@ class Job:
             chosen = transport or _sdk_transport(
                 spec.profile, where.project
             )
-            body = request.spec_body(spec, where, name)
+            body = request.spec_body(spec, where, name, files)
             job_id, state = _send(chosen, body, name, key, progress)
             self._id = job_id
             self._name = name

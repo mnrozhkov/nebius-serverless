@@ -30,7 +30,7 @@ The run is named by its launch time, such as `20261125-091833-sum-of-squares`, i
 
 When the server asks for a login, set `PREFECT_API_AUTH_STRING` to `user:password`, or put that line in `~/.config/prefect/auth`. `submit` checks it with the server first, so a wrong login fails at once and not inside the job.
 
-The flow job starts jobs as you. A short-lived access token, and the Prefect login when there is one, are stored as a new version of the `generated-tasks-credentials` MysteryBox secret and reach the job as environment variables.
+The flow job starts jobs as you. A short-lived access token, and the Prefect login when there is one, are each kept in a SecretStash secret `ns-flow-<variable>`, reused while unchanged, and reach the job as environment variables.
 
 ## Run the flow here
 

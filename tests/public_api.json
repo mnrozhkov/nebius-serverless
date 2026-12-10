@@ -418,6 +418,38 @@
     "kind": "class",
     "members": {}
   },
+  "Secret": {
+    "kind": "class",
+    "members": {
+      "__init__": [
+        "self:POSITIONAL_OR_KEYWORD"
+      ],
+      "existing": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "name:KEYWORD_ONLY=None",
+        "id:KEYWORD_ONLY=None",
+        "version:KEYWORD_ONLY=None",
+        "at:KEYWORD_ONLY=None"
+      ],
+      "file": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "path:POSITIONAL_OR_KEYWORD",
+        "at:KEYWORD_ONLY",
+        "name:KEYWORD_ONLY=None"
+      ],
+      "resolve": [
+        "self:POSITIONAL_OR_KEYWORD",
+        "profile:KEYWORD_ONLY=None",
+        "project:KEYWORD_ONLY=None"
+      ],
+      "value": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "name:POSITIONAL_OR_KEYWORD",
+        "value:POSITIONAL_OR_KEYWORD",
+        "secret:KEYWORD_ONLY=None"
+      ]
+    }
+  },
   "SubmissionUncertain": {
     "kind": "class",
     "members": {

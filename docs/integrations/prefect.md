@@ -135,7 +135,7 @@ The same goes to the task run's log. `details` is rewritten in place, not versio
 | `PREFECT_UI_URL` | The Prefect UI's address, for links. Defaults to the API address without `/api`. |
 | `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. Job links (the `details` artifact, the log, `console_url`) go there; without it, to the Nebius console, `https://console.nebius.com/{project}/serverless/job/{job}`. |
 
-The flow job starts jobs as the account you submit with. Each run stores its credentials, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables, and deletes that version (and the key file it wrote) when the flow ends, however it ends. A version stays when the job was stopped from outside (cancelled, timed out) or never started.
+The flow job starts jobs as the account you submit with. Its credentials, and the Prefect login when there is one, are each kept in a SecretStash secret of their own, `ns-flow-<variable>` (such as `ns-flow-prefect-api-auth-string`), the way `ns.Secret` stores values: stored on the first run, reused while the value is the same, and a new primary version when it changes. The job reads them as environment variables pinned to those versions, and removes the key file it wrote when the flow ends. No version is written per run or deleted at the end.
 
 What is stored depends on how you authenticate:
 
@@ -155,7 +155,7 @@ flow = PrefectFlow(pipeline, flow_name="training", timeout="96h")
 flow.submit()
 ```
 
-The service account needs the rights the flow job uses: to create and read jobs, to read the `generated-tasks-credentials` secret, and to use the task bucket.
+The service account needs the rights the flow job uses: to create and read jobs, to read the `ns-flow-*` secrets, and to use the task bucket.
 
 ## Files
 
