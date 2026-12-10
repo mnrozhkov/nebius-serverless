@@ -33,6 +33,9 @@ def train_baseline(
     job is started again, for example after a spot preemption, training
     continues from that checkpoint.
 
+    The parameters and each epoch's loss are logged to an MLflow run
+    named ``lr-<lr>``.
+
     Args:
         exp_name: Name of the experiment, returned with the result.
         data_dir: The folder ``prepare_data`` returned.
@@ -44,8 +47,10 @@ def train_baseline(
 
     Returns:
         The learning rate, the last epoch's mean loss, the device, the
-        epoch training resumed from, and the path of the weights.
+        epoch training resumed from, the path of the weights, and the
+        MLflow run id.
     """
+    import mlflow
     import torch
 
     torch.manual_seed(seed)
@@ -63,17 +68,22 @@ def train_baseline(
         optimizer.load_state_dict(saved["optimizer"])
         first, loss = saved["epoch"], saved["loss"]
 
-    for epoch in range(first, epochs):
-        loss = _train_epoch(model, optimizer, images, labels, batch_size)
-        save_torch(
-            {
-                "epoch": epoch + 1,
-                "loss": loss,
-                "model": model.state_dict(),
-                "optimizer": optimizer.state_dict(),
-            },
-            checkpoint,
+    with mlflow.start_run(run_name=f"lr-{lr}") as run:
+        mlflow.log_params(
+            {"lr": lr, "epochs": epochs, "batch_size": batch_size}
         )
+        for epoch in range(first, epochs):
+            loss = _train_epoch(model, optimizer, images, labels, batch_size)
+            save_torch(
+                {
+                    "epoch": epoch + 1,
+                    "loss": loss,
+                    "model": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                },
+                checkpoint,
+            )
+            mlflow.log_metric("loss", loss, step=epoch + 1)
 
     weights = folder / "model.pt"
     save_torch(model.state_dict(), weights)
@@ -85,6 +95,7 @@ def train_baseline(
         "device": device,
         "resumed_from": first,
         "checkpoint": str(weights),
+        "mlflow_run_id": run.info.run_id,
     }
 
 

@@ -16,8 +16,6 @@ uses a public image.
   CPU job. Its result is the experiment's result.
 """
 
-import os
-
 from lib.data.mnist import prepare_data
 
 import nebius_serverless as ns
@@ -25,15 +23,18 @@ import nebius_serverless as ns
 EXPERIMENT = "mnist-baseline"
 LEARNING_RATES = [0.3, 0.1, 0.03, 0.01]
 
-# The API address of the Prefect server, such as
-# https://prefect.example.com/api. It is read from the environment, so
-# that no server address is kept in this file.
-PREFECT_API_URL = os.environ.get("PREFECT_API_URL")
+# The MLflow server: the SecretStash secret "mlflow" holds
+# MLFLOW_TRACKING_URI, MLFLOW_TRACKING_USERNAME and
+# MLFLOW_TRACKING_PASSWORD. The training and evaluation jobs get them as
+# env vars, which MLflow reads.
+mlflow_secret = ns.Secret.existing(name="mlflow")
 
+# mlflow-skinny is the MLflow client; its version matches the server.
 DOCKERFILE = """
 FROM python:3.12-slim-bookworm
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 RUN uv pip install --system --compile-bytecode torch==2.8.0 torchvision==0.23.0
+RUN uv pip install --system --compile-bytecode mlflow-skinny==2.21.2
 """
 
 image_torch = ns.Image(dockerfile_string=DOCKERFILE)
@@ -90,6 +91,8 @@ train = ns.Task(
     gpu="h100",
     pricing="spot",
     timeout="2h",
+    secrets=[mlflow_secret],
+    env={"MLFLOW_EXPERIMENT_NAME": EXPERIMENT},
 )
 
 
@@ -98,7 +101,11 @@ def evaluate_step(
 ) -> dict[str, object]:
     from lib.evaluation.accuracy import evaluate
 
-    return evaluate(checkpoint=trained["checkpoint"], data_dir=data_dir)
+    return evaluate(
+        checkpoint=trained["checkpoint"],
+        data_dir=data_dir,
+        mlflow_run_id=trained["mlflow_run_id"],
+    )
 
 
 evaluate = ns.Task(
@@ -108,6 +115,7 @@ evaluate = ns.Task(
     local_libs=["lib"],
     gpu="h100",
     timeout="30m",
+    secrets=[mlflow_secret],
 )
 
 
