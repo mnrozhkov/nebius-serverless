@@ -34,6 +34,11 @@ class Settings:
     profile: str | None = None
     project: str | None = None
     region: str | None = None
+    # Set by ``ns.login(service_account=...)``: how whoami names the
+    # credentials, ("service_account", "sa-key-<name>"), and the secret
+    # version that holds the key, which a flow job is handed.
+    identity: tuple[str, str] | None = None
+    key_version: str | None = None
 
 
 _settings = Settings()
@@ -46,8 +51,13 @@ def configure(
     profile: str | None = None,
     project: str | None = None,
     region: str | None = None,
+    identity: tuple[str, str] | None = None,
+    key_version: str | None = None,
 ) -> None:
     """Set how this process authenticates, and default project/region.
+
+    The package's own settings: users call ``ns.login`` for who the
+    process is and ``ns.configure`` for its defaults (``secrets.session``).
 
     - ``sdk``: a ``nebius.sdk.SDK`` you built. It is used as-is and never
       closed by this package.
@@ -84,6 +94,8 @@ def configure(
         profile=profile,
         project=project,
         region=region,
+        identity=identity,
+        key_version=key_version,
     )
 
 
@@ -101,6 +113,8 @@ def auth_source(profile: str | None = None) -> tuple[str, str]:
     current = _settings
     if current.sdk is not None:
         return "sdk", "configured SDK"
+    if current.identity is not None:
+        return current.identity
     if current.credentials_file is not None:
         return "credentials_file", str(current.credentials_file)
     if os.environ.get(TOKEN_ENV):
@@ -119,6 +133,16 @@ def get_sdk(profile: str | None) -> object:
     current = _settings
     if current.sdk is not None:
         return current.sdk
+    if profile is not None and current.identity is not None:
+        raise ValidationError(
+            f"This names the CLI profile {profile!r}, but the process acts "
+            f"as a service account ({current.identity[1]}).",
+            operation="configure",
+            recovery=(
+                f"Drop profile=, or sign in with it: "
+                f"ns.login(profile={profile!r})."
+            ),
+        )
     chosen = profile if profile is not None else current.profile
     kind, label = auth_source(chosen)
     key = (os.getpid(), f"{kind}:{label}:{chosen or ''}")

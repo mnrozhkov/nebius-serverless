@@ -5,15 +5,21 @@ from lib.models.small_cnn import build_model
 
 
 def evaluate(
-    checkpoint: str, data_dir: str, limit: int | None = None
+    checkpoint: str,
+    data_dir: str,
+    mlflow_run_id: str,
+    limit: int | None = None,
 ) -> dict[str, object]:
-    """Return the share of test images the weights classify correctly.
+    """Return the share of test images the weights classify correctly,
+    and log it to the training run's MLflow run.
 
     Args:
         checkpoint: The weights path ``train_baseline`` returned.
         data_dir: The folder ``prepare_data`` returned.
+        mlflow_run_id: The MLflow run ``train_baseline`` returned.
         limit: Use only the first ``limit`` images. For a quick check.
     """
+    import mlflow
     import torch
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -27,4 +33,7 @@ def evaluate(
             scores = model(images[start : start + 1000])
             answers = labels[start : start + 1000]
             correct += int((scores.argmax(dim=1) == answers).sum().item())
-    return {"accuracy": correct / len(images), "test": len(images)}
+    accuracy = correct / len(images)
+    with mlflow.start_run(run_id=mlflow_run_id):
+        mlflow.log_metric("accuracy", accuracy)
+    return {"accuracy": accuracy, "test": len(images)}

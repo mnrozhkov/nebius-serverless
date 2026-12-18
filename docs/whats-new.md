@@ -1,5 +1,24 @@
 # What's new
 
+## 0.4.0
+
+- **Sign in as a service account.** `ns.login(service_account="name")` reads the account's key from the SecretStash secret `sa-key-<name>`, checks it, and runs everything afterwards as that account, in its own project. `ns.login()` signs you in with the Nebius CLI, opening the browser only when needed. See [Session and auth](reference/session.md#login).
+- **Flow jobs get the key by reference.** A flow started as a service account gets the key version you signed in with, not a copy, and signs in with the same checks. Credentials are no longer written as a new secret version per run and deleted at its end.
+- **Secrets are secrets already in SecretStash.** `ns.Secret.existing(name= | id= | version=)`, passed as a list: `ns.Task(..., secrets=[...])`, `PrefectFlow(..., secrets=[...])`. Each payload key becomes an env var; with `at=`, a one-entry secret becomes a file.
+- **`dry_run()` shows the creator,** under `created_as`.
+- **No Object Storage keys on your machine.** The task bucket is read and written over S3 with the access token of the identity in use (`ns.login`): after `ns.login(service_account=...)`, as that account. `AWS_ACCESS_KEY_ID` and `~/.aws/credentials` are no longer read.
+- **Local secrets for tasks.** `ns.Secret.from_file(path, at=...)` and `ns.Secret.from_value(value, env=...)` give a task's job a local file or a value as an injected file, stored nowhere else; the runner sets a value as its env var. A remote flow passes them on as its own injected files. `PrefectFlow(secrets=[...])` takes them too. See [Secrets](guides/secrets.md#tasks-nssecret).
+- **Image builds push with a registry-only token.** The build job gets a short-lived token injected as kaniko's `config.json`, no longer a version of the `generated-images-push` secret. With an `image-pusher` service account in the project, the token is that account's (impersonated), so a build can touch only registries. A build whose `timeout` outlasts the token is refused, and Ctrl-C cancels the build job. See [Push credentials](reference/images.md#push-credentials). The `generated-images-push` secret is no longer used and can be deleted.
+
+Removed, with what to use instead:
+
+| Removed | Use |
+| --- | --- |
+| `ns.configure(credentials_file=…)` | `ns.login(service_account=…)`, or a service-account CLI profile and `ns.login(profile=…)` |
+| `ns.configure(profile=…)` | `ns.login(profile=…)` |
+| `region=` on `ns.configure`, `create()`, `create_async()`, `dry_run()` | nothing: the region is always the project's |
+| `ns.Task(secrets={"NAME": "mbsec-…"})` | `ns.Task(secrets=[ns.Secret.existing(id="mbsec-…")])` |
+
 ## 0.3.0
 
 - **Task attempts.** A task whose job is preempted, or that Nebius has no machine for (`NotEnoughResources`), gets a new job as the next attempt of the same run, while `result()` waits. There is no retry count: the task's `timeout` bounds the run, all attempts together. `run.attempts` lists them, `NS_TASK_ATTEMPT` tells the job its number, and files in `$NS_OUTPUT_DIR` survive between attempts. Jobs are unchanged: `ns.Job` never creates a job again. See [Pricing, restarts and preemption](reference/tasks.md#pricing-restarts-and-preemption).

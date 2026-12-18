@@ -4,7 +4,7 @@ import nebius_serverless as ns
 
 
 def test_version_and_section_10_errors() -> None:
-    assert ns.__version__ == "0.3.0"
+    assert ns.__version__ == "0.4.0"
     from nebius_serverless.core.sdk_transport import _USER_AGENT
 
     assert _USER_AGENT == f"nebius-serverless/{ns.__version__}"
@@ -36,6 +36,7 @@ def test_public_surface() -> None:
         "Job",
         "JobSpec",
         "KeyConflict",
+        "Secret",
         "SubmissionUncertain",
         "Task",
         "TaskFailed",
@@ -49,6 +50,7 @@ def test_public_surface() -> None:
         "diagnostics",
         "endpoints",
         "jobs",
+        "login",
         "whoami",
         "whoami_async",
     ]

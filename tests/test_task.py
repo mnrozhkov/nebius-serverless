@@ -128,7 +128,7 @@ needs_bash = pytest.mark.skipif(
 
 @pytest.fixture(autouse=True)
 def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    ns.configure(project="project-1", region="eu-north1")
+    ns.configure(project="project-1")
     monkeypatch.setattr(runner_module, "MOUNT", str(tmp_path / "bucket"))
     monkeypatch.setattr(runner_module, "LIBS_DIR", str(tmp_path / "libs"))
     monkeypatch.setattr(run_module, "RESULT_PAUSE", 0.0)

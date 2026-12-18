@@ -18,8 +18,6 @@ this folder, so that ``import lib`` finds it::
     python pipeline.py                        # plain Python on this machine
     python pipeline.py --mode prefect-local   # a Prefect flow on this machine
 
-Reading results needs Object Storage credentials: ``AWS_ACCESS_KEY_ID``
-and ``AWS_SECRET_ACCESS_KEY``, or a profile in ``~/.aws/credentials``.
 ``prefect-local`` also needs ``pip install "nebius-serverless[prefect]"``
 and ``PREFECT_API_URL``.
 """

@@ -135,14 +135,14 @@ The same goes to the task run's log. `details` is rewritten in place, not versio
 | `PREFECT_UI_URL` | The Prefect UI's address, for links. Defaults to the API address without `/api`. |
 | `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. Job links (the `details` artifact, the log, `console_url`) go there; without it, to the Nebius console, `https://console.nebius.com/{project}/serverless/job/{job}`. |
 
-The flow job starts jobs as the account you submit with. Each run stores its credentials, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables, and deletes that version (and the key file it wrote) when the flow ends, however it ends. A version stays when the job was stopped from outside (cancelled, timed out) or never started.
+The server's address and login can come from SecretStash instead: `PrefectFlow(..., secrets=[ns.Secret.existing(name="prefect")])` with the keys `PREFECT_API_URL` and `PREFECT_API_AUTH_STRING`. They are used here for the checks above, and the flow job gets every key of its `secrets` as an env var, by reference, pinned to a version. Then nothing about the server is set on your machine. `ns.Secret.from_value(value, env=...)` and `ns.Secret.from_file(path, at=...)` work here too, for the flow job itself; a task's own `from_file` and `from_value` secrets reach its jobs through the flow job's injected files, never the bucket.
 
-What is stored depends on how you authenticate:
+The flow job starts jobs as the account you signed in as ([`ns.login`](../reference/session.md#login)):
 
-| You submit with | The flow job gets | How long a run may last |
+| You signed in with | The flow job gets | How long a run may last |
 | --- | --- | --- |
-| `ns.configure(credentials_file="sa.json")`, a service-account key | The key. The job's SDK renews its own tokens. | Its `timeout`: days are fine. |
-| Your CLI profile, or `NEBIUS_IAM_TOKEN` | An access token, which the job cannot renew. | Until that token expires. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+| `ns.login(service_account="name")` | The key in `sa-key-<name>`, by reference to the version you signed in with: no copy. The job signs in with it as `login` does and renews its own tokens. | Its `timeout`: days are fine. |
+| `ns.login()`, a CLI profile, or `NEBIUS_IAM_TOKEN` | An access token, kept in a SecretStash secret of its own (`ns-flow-token-<account>`, reused while unchanged), which the job cannot renew. `submit` says so. | Until that token expires. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
 
 For long runs, use a service account:
 
@@ -150,12 +150,17 @@ For long runs, use a service account:
 import nebius_serverless as ns
 from nebius_serverless.integrations.prefect import PrefectFlow
 
-ns.configure(credentials_file="~/.config/nebius/pipeline-sa.json")
-flow = PrefectFlow(pipeline, flow_name="training", timeout="96h")
+ns.login(service_account="perfect-pipeline")
+flow = PrefectFlow(
+    pipeline,
+    flow_name="training",
+    secrets=[ns.Secret.existing(name="prefect")],
+    timeout="96h",
+)
 flow.submit()
 ```
 
-The service account needs the rights the flow job uses: to create and read jobs, to read the `generated-tasks-credentials` secret, and to use the task bucket.
+Before the flow job is created, `submit` checks that the service account can read its own key secret; it also needs the rights the flow job uses: to create and read jobs, to read the secrets its tasks use, and to use the task bucket. The key file the job writes is removed when the flow ends.
 
 ## Files
 

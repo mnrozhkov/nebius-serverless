@@ -37,7 +37,6 @@ def test_nvidia_smi_body_and_a_second_create() -> None:
     fake = FakeTransport()
     recipe = _job(name="my-job", command=["bash", "-c", "echo hello world"])
     run = ns.Job(recipe).create(
-        region="eu-north1",
         project="project-1",
         transport=fake,
     )
@@ -61,7 +60,6 @@ def test_nvidia_smi_body_and_a_second_create() -> None:
     metadata = fake.bodies[0]["metadata"]
     assert metadata == {"parent_id": "project-1", "name": "my-job"}
     second = ns.Job(recipe).create(
-        region="eu-north1",
         project="project-1",
         transport=fake,
     )
@@ -76,7 +74,6 @@ def test_spot_flags_and_dry_run_skips_create() -> None:
         _job(pricing="spot", disk="500Gi", volumes=["data:/work:ro"])
     )
     described = job.dry_run(
-        region="eu-north1",
         project="project-1",
         transport=fake,
     )
@@ -87,7 +84,6 @@ def test_spot_flags_and_dry_run_skips_create() -> None:
     assert SECRET not in str(described)
     assert fake.bodies == []
     job.create(
-        region="eu-north1",
         project="project-1",
         transport=fake,
     )
@@ -109,7 +105,6 @@ def test_inject_files_read_on_create(tmp_path: Path) -> None:
     inject = f"{local}:/workspace/config.yaml"
     fake = FakeTransport()
     described = ns.Job(_job(inject_files=[inject])).dry_run(
-        region="eu-north1",
         project="project-1",
         transport=fake,
     )
@@ -118,7 +113,6 @@ def test_inject_files_read_on_create(tmp_path: Path) -> None:
     assert fake.bodies == []
 
     ns.Job(_job(inject_files=[inject], env={})).create(
-        region="eu-north1",
         project="project-1",
         transport=fake,
     )
@@ -140,7 +134,6 @@ def test_inject_files_read_on_create(tmp_path: Path) -> None:
     big = _job(inject_files=[f"{too_big}:/workspace/big.bin"], env={})
     with pytest.raises(ns.ValidationError, match="64 KiB"):
         ns.Job(big).create(
-            region="eu-north1",
             project="project-1",
             transport=fake,
         )
@@ -154,7 +147,6 @@ def test_a_lost_id_is_resent_with_one_key_a_definite_failure_is_not() -> (
     spec = _job()
     with pytest.raises(ns.SubmissionUncertain) as uncertain:
         ns.Job(spec).create(
-            region="eu-north1",
             project="project-1",
             transport=lost,
         )
@@ -166,7 +158,6 @@ def test_a_lost_id_is_resent_with_one_key_a_definite_failure_is_not() -> (
     failed.failure = "transport"
     with pytest.raises(ns.TransportError) as caught:
         ns.Job(spec).create(
-            region="eu-north1",
             project="project-1",
             transport=failed,
         )
@@ -194,7 +185,6 @@ def test_create_errors_hide_env_values(
     fake.conflict_id = conflict_id
     with pytest.raises(error) as caught:
         ns.Job(_job()).create(
-            region="eu-north1",
             project="project-1",
             transport=fake,
         )
@@ -214,7 +204,6 @@ def test_explicit_location_skips_the_profile(
 
     monkeypatch.setattr("nebius_serverless.core.profile.load_profile", boom)
     described = ns.Job(_job()).dry_run(
-        region="eu-north1",
         project="project-1",
     )
     assert isinstance(described, dict)
@@ -321,7 +310,7 @@ def test_project_region_fills_a_global_profile(
     assert described["gpu"] == "h100"
 
 
-def test_explicit_region_skips_the_project_lookup(
+def test_the_region_is_the_projects(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def load(
@@ -331,7 +320,8 @@ def test_explicit_region_skips_the_project_lookup(
         return ("project-123", None)
 
     def region(profile: str | None, project_id: str) -> str:
-        raise AssertionError(project_id)
+        assert project_id == "project-123"
+        return "eu-north1"
 
     monkeypatch.setattr("nebius_serverless.core.session.has_cli_config", _yes)
     monkeypatch.setattr("nebius_serverless.core.profile.load_profile", load)
@@ -339,7 +329,7 @@ def test_explicit_region_skips_the_project_lookup(
         "nebius_serverless.core.sdk_transport.project_region",
         region,
     )
-    described = ns.Job(_job()).dry_run(region="eu-north1")
+    described = ns.Job(_job()).dry_run()
     assert isinstance(described, dict)
     assert described["region"] == "eu-north1"
 

@@ -16,7 +16,8 @@ One page per question that cuts across the examples.
 
 ## Automation and configuration
 
-- [Run in CI](ci.md): a service account and `ns.configure`, without a CLI login.
+- [Set up a project](project-setup.md): once per project, the rights, a pipeline service account, shared secrets and `image-pusher`.
+- [Run in CI](ci.md): a service account and `ns.login`, without a CLI login.
 - [YAML and the CLI](yaml-cli.md): keep recipes in YAML, and print the `nebius ai` command for any recipe.
 
 To submit many jobs and wait for all of them, see the [batch example](../examples/batch.md).

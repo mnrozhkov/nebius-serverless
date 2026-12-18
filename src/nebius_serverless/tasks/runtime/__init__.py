@@ -62,6 +62,8 @@ ATTEMPT_ENV = "NS_TASK_ATTEMPT"
 
 # Runs a function in the job: ``runner.py`` next to this file, sent as
 # text. Standard library only, so the image needs nothing but python3.
+# ns.Secret.from_value files: the runner and run.sh set them as env vars.
+ENV_DIR = "/var/run/ns/env"
 RUNNER = (Path(__file__).parent / "runner.py").read_text()
 
 
@@ -112,6 +114,12 @@ def bash_script(
         '    exit "$code"',
         "}",
         "trap __ns_finish EXIT",
+        # ns.Secret.from_value: one file per env var, injected.
+        f"for __ns_f in {ENV_DIR}/*; do",
+        '    if [ -f "$__ns_f" ]; then',
+        '        export "${__ns_f##*/}=$(<"$__ns_f")"',
+        "    fi",
+        "done",
     ]
     if libs_key is not None:
         folder = shlex.quote(LIBS_DIR)

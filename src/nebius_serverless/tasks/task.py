@@ -30,6 +30,14 @@ from ..errors import ValidationError
 from ..images.image import Image, plain_image
 from ..jobs.job import Job
 from ..jobs.spec import JobSpec, whole_seconds
+from ..secrets import stash as secret_stash
+from ..secrets.secret import (
+    Delivery,
+    Secret,
+    local_files,
+    read_files,
+    task_secrets,
+)
 from ..ui.output import Progress, call_progress
 from . import runtime, storage, submit
 from .attempts import Attempts
@@ -81,9 +89,8 @@ class Task:
     the project's task bucket, which every task's job mounts at the same
     path, so a path one task returns can be opened by another.
 
-    Reading results on this machine uses your S3 credentials:
-    ``AWS_ACCESS_KEY_ID`` and ``AWS_SECRET_ACCESS_KEY``, or the profile
-    in ``~/.aws/credentials``.
+    Reading results on this machine uses S3 as the identity in use
+    (``ns.login``), with its access token: no access key is needed.
 
     Args:
         function: The function to run.
@@ -98,7 +105,10 @@ class Task:
             for a script. Each run's job is named ``<name>-<UTC time>``.
         **job_options: Options for the job, as on ``JobSpec``: ``gpu``,
             ``cpu``, ``pricing``, ``timeout`` (default 24h), ``disk``,
-            ``volumes``, ``env``, ``secrets`` and the rest.
+            ``volumes``, ``env`` and the rest. ``secrets`` takes a list
+            of ``ns.Secret.existing(...)``: each payload key becomes an
+            env var of that name (or, with ``at=``, a file), pinned to a
+            version when the task is first prepared.
 
     Example::
 
@@ -154,6 +164,19 @@ class Task:
         # A task made from a record holds the built image's reference.
         self.image: Image | str = plain_image(image)
         self.local_libs = validate_libs(local_libs)
+        # A list of ns.Secret is the task's own; a dict of ids stays a
+        # job option, as on JobSpec.
+        self._secrets: tuple[Secret, ...] = ()
+        self._delivery: Delivery | None = None
+        given = job_options.pop("secrets", None)
+        if isinstance(given, Mapping):
+            raise ValidationError(
+                "A task's secrets are a list of ns.Secret, not a dict of ids.",
+                operation=_OP,
+                recovery="secrets=[ns.Secret.existing(id='mbsec-...')]",
+            )
+        if given is not None:
+            self._secrets = task_secrets(given)
         self._options = validate_options(job_options)
         self.function = function
         self.command: str | None = None
@@ -400,6 +423,8 @@ class Task:
         if created:
             say(progress, f"Created bucket {bucket.name} ({bucket.id}).")
         image, libs_key = self._prepare(progress, backend, bucket)
+        profile = options.get("profile")
+        delivery = self._deliver(progress, project, profile)
         if run_name is None:
             run_name = submit.run_name(self.name)
         job_name = job_name or f"{self.name}-{run_name}"
@@ -413,6 +438,14 @@ class Task:
             *options.pop("volumes", ()),
         ]
         env = dict(options.pop("env", None) or {})
+        secrets = dict(options.pop("secrets", None) or {})
+        for item in delivery.variables:
+            if item in secrets:
+                raise ValidationError(
+                    f"{item} is given by both a secret id and an ns.Secret.",
+                    operation=_OP,
+                )
+        secrets.update(delivery.env)
         timeout = whole_seconds(
             options.pop("timeout", None) or submit.DEFAULT_TIMEOUT
         )
@@ -421,10 +454,17 @@ class Task:
             attempt: int, name: str, seconds: int, handle: Progress
         ) -> Job:
             """Create one attempt's job: the same request, with its own
-            name, timeout, and file for its outcome."""
+            name, timeout, and file for its outcome. Secret files are
+            read here, into memory only: from their pinned versions, and
+            local files and values (``from_file``, ``from_value``)."""
             command, files = self._job_files(
                 bound, key, libs_key, payload, attempt
             )
+            secret_files = (
+                read_files(secret_stash.stash(profile), delivery.files)
+                if delivery.files
+                else []
+            ) + local_files(delivery.local)
             with _staged(files) as staged:
                 spec = JobSpec(
                     command=command,
@@ -437,6 +477,7 @@ class Task:
                         f"{staged / item}:{runtime.JOB_DIR}/{item}"
                         for item in files
                     ],
+                    secrets=secrets or None,
                     **options,
                 )
                 return Job(spec)._create(
@@ -445,6 +486,7 @@ class Task:
                     transport=submit.job_transport(),
                     progress=handle,
                     idempotency_key=None,
+                    files=secret_files,
                 )
 
         attempts = Attempts(
@@ -483,8 +525,36 @@ class Task:
         image = self._image(progress)
         return image, upload_libs(libs, backend, bucket, progress)
 
+    def _deliver(
+        self, progress: Progress, project: str, profile: str | None
+    ) -> Delivery:
+        """The task's secrets as version ids: stored or found when needed,
+        once per process. A task made from a record has them already."""
+        if self._fixed:
+            return self._delivery or Delivery()
+        delivery = Delivery()
+        if self._secrets:
+            stored = any(not item._is_local for item in self._secrets)
+            store = secret_stash.stash(profile) if stored else None
+            for item in self._secrets:
+                delivery = delivery.merged(
+                    item._resolve(store, project, progress)
+                )
+        env = self._options.get("env") or {}
+        for variable in delivery.variables:
+            if variable in env:
+                raise ValidationError(
+                    f"{variable} is set in both env and secrets.",
+                    operation=_OP,
+                )
+        return delivery
+
     def _record(
-        self, progress: Progress, backend: SdkTaskBackend, bucket: Bucket
+        self,
+        progress: Progress,
+        backend: SdkTaskBackend,
+        bucket: Bucket,
+        relay: dict[str, bytes],
     ) -> dict[str, Any]:
         """Prepare the task and describe it as JSON.
 
@@ -492,8 +562,19 @@ class Task:
         uploaded libraries, the function's source or import name, and
         the job options: enough to start the task's job where its code
         and Dockerfile are not present. ``_from_record`` reverses it.
+        Local secrets are read now into ``relay``, which the flow job
+        gets as files; the record holds only their keys.
         """
         image, libs_key = self._prepare(progress, backend, bucket)
+        delivery = self._delivery or Delivery()
+        if self._secrets and not self._fixed:
+            profile = self._options.get("profile")
+            project, _region = resolve_location(
+                profile=profile,
+                project=self._options.get("project"),
+                region=None,
+            )
+            delivery = self._deliver(progress, project, profile)
         return {
             "name": self.name,
             "doc": self.__doc__,
@@ -506,11 +587,17 @@ class Task:
             "inputs": list(self.inputs),
             "parameters": _describe_signature(self.__signature__),
             "options": plain_options(self._options),
+            # Version ids, paths and relay keys only: a flow job reads the
+            # values from SecretStash, or from its own injected files.
+            "secrets": delivery.to_record(relay),
         }
 
     @classmethod
-    def _from_record(cls, record: Mapping[str, Any]) -> "Task":
-        """A task made from a record. It needs no local code to submit."""
+    def _from_record(
+        cls, record: Mapping[str, Any], local: Delivery | None = None
+    ) -> "Task":
+        """A task made from a record. It needs no local code to submit.
+        ``local`` adds files from this process (a flow job's relay)."""
         task = cls.__new__(cls)
         task.image = str(record["image"])
         task.local_libs = ()
@@ -523,6 +610,10 @@ class Task:
         task._source = record.get("source")
         task._fixed = True
         task._libs_key = record.get("libs")
+        task._secrets = ()
+        task._delivery = Delivery.from_record(record.get("secrets"))
+        if local is not None:
+            task._delivery = task._delivery.merged(local)
         task.name = str(record["name"])
         task.__name__ = task.name
         task.__doc__ = record.get("doc")

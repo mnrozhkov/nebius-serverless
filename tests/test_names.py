@@ -7,7 +7,7 @@ from fakes import FakeEndpointTransport, FakeTransport
 
 import nebius_serverless as ns
 
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 
 
 def _job(**kwargs: object) -> ns.JobSpec:

@@ -377,8 +377,12 @@ def _secret_values(body: Mapping[str, object]) -> list[str]:
     for item in spec.get("injected_files") or ():
         if isinstance(item, Mapping):
             content = item.get("content")
+            if isinstance(content, bytes):
+                content = content.decode("utf-8", errors="ignore")
             if isinstance(content, str):
                 values.append(content)
+                # A server may echo one line of a file, such as a key.
+                values.extend(line.strip() for line in content.splitlines())
     # Longest first, so a value that contains another is hidden whole.
     return sorted((v for v in values if len(v) >= 3), key=len, reverse=True)
 

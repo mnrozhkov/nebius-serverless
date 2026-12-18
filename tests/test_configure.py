@@ -61,6 +61,7 @@ def _spec() -> ns.JobSpec:
     return ns.JobSpec(command=["true"], image="busybox:1.37", timeout="10m")
 
 
+@pytest.mark.region_lookup
 def test_an_env_token_works_without_a_cli_config(
     made: list[FakeSdk], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -82,7 +83,8 @@ def test_without_a_profile_the_project_must_be_given(
     with pytest.raises(ns.ValidationError, match="configure") as caught:
         ns.Job(_spec()).dry_run()
     assert TOKEN not in str(caught.value)
-    ns.configure(project="project-test-0001", region="eu-west1")
+    # The region is the project's; set here as the package does.
+    session.configure(project="project-test-0001", region="eu-west1")
     described = ns.Job(_spec()).dry_run()
     assert (described["project"], described["region"]) == (
         "project-test-0001",
@@ -126,7 +128,7 @@ def test_a_configured_sdk_is_used_and_never_closed(
 def test_a_credentials_file(made: list[FakeSdk], tmp_path: Path) -> None:
     path = tmp_path / "sa.json"
     path.write_text('{"private": "never-shown"}', encoding="utf-8")
-    ns.configure(credentials_file=path, project="project-test-0001")
+    session.configure(credentials_file=path, project="project-test-0001")
     session.get_sdk(None)
     assert made[0].kwargs["credentials_file_name"] == str(path)
     assert session.auth_source() == ("credentials_file", str(path))
@@ -137,10 +139,10 @@ def test_a_missing_credentials_file_names_the_path_only(
 ) -> None:
     missing = tmp_path / "nope.json"
     with pytest.raises(ns.ValidationError, match="nope.json") as caught:
-        ns.configure(credentials_file=missing)
+        session.configure(credentials_file=missing)
     assert caught.value.operation == "configure"
     with pytest.raises(ns.ValidationError, match="not both"):
-        ns.configure(sdk=FakeSdk(), credentials_file=missing)
+        session.configure(sdk=FakeSdk(), credentials_file=missing)
 
 
 def test_no_credential_value_leaks(

@@ -71,7 +71,7 @@ class SimulatedJobs(RunningTransport):
 def jobs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[SimulatedJobs]:
-    ns.configure(project="project-1", region="eu-north1")
+    ns.configure(project="project-1")
     monkeypatch.setattr(runner_module, "MOUNT", str(tmp_path / "bucket"))
     monkeypatch.setattr(run_module, "RESULT_PAUSE", 0.0)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
