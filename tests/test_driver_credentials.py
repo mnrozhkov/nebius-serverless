@@ -15,7 +15,8 @@ from nebius_serverless.secrets import stash as stash_module
 from nebius_serverless.tasks import driver as driver_module
 
 KEY = (
-    '{"subject-credentials": {"type": "JWT", "sub": "serviceaccount-e00test"}}'
+    '{"subject-credentials": {"type": "JWT", "kid": "publickey-e00test", '
+    '"sub": "serviceaccount-e00test"}}'
 )
 
 
@@ -57,10 +58,25 @@ def _configured(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return seen
 
 
+def _signs_in_as(monkeypatch: pytest.MonkeyPatch, account_id: str) -> None:
+    """Nebius, as the flow job's sign-in sees it: the key's account."""
+    monkeypatch.setattr(session_module, "get_sdk", lambda profile: object())
+    monkeypatch.setattr(
+        "nebius_serverless.core.account._account",
+        lambda sdk: {
+            "kind": "service_account",
+            "id": account_id,
+            "name": "pipeline",
+            "project": "project-1",
+        },
+    )
+
+
 def test_the_flow_job_signs_in_with_the_key_it_was_sent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen = _configured(monkeypatch)
+    _signs_in_as(monkeypatch, "serviceaccount-e00test")
     monkeypatch.setenv(driver_module.KEY_ENV, KEY)
     assert (
         driver_module.job_tasks(
@@ -68,15 +84,29 @@ def test_the_flow_job_signs_in_with_the_key_it_was_sent(
         )
         == {}
     )
-
     path = seen.pop("credentials_file")
-    assert seen == {"project": "project-1", "region": "eu-north1"}
+    assert seen["project"] == "project-1"
+    assert seen["identity"][0] == "service_account"
     assert path.read_text() == KEY
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
     # The key leaves the environment, where the flow's own code and its
     # subprocesses would see it.
     assert driver_module.KEY_ENV not in os.environ
+
+
+def test_a_key_for_another_account_is_refused_in_the_flow_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import nebius_serverless as ns
+
+    _configured(monkeypatch)
+    _signs_in_as(monkeypatch, "serviceaccount-e00other")
+    monkeypatch.setenv(driver_module.KEY_ENV, KEY)
+    with pytest.raises(ns.AccessError, match="does not sign in as"):
+        driver_module.job_tasks(
+            {"project": "project-1", "region": "eu-north1", "tasks": {}}
+        )
 
 
 def test_a_flow_job_sent_a_token_only_sets_the_location(
@@ -94,6 +124,7 @@ def test_the_flow_job_removes_only_its_key_file_when_it_ends(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen = _configured(monkeypatch)
+    _signs_in_as(monkeypatch, "serviceaccount-e00test")
 
     def no_secret_calls(profile: object) -> Any:
         raise AssertionError("a flow's end must not touch SecretStash")

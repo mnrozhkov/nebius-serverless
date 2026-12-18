@@ -1,0 +1,293 @@
+"""ns.login: you, or a service account whose key is in sa-key-<name>."""
+
+import json
+import stat
+import warnings
+from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+from test_secret import FakeStash
+
+import nebius_serverless as ns
+from nebius_serverless.core import account as account_module
+from nebius_serverless.core import session as session_module
+from nebius_serverless.secrets import stash as stash_module
+from nebius_serverless.secrets.stash import Entry
+from nebius_serverless.tasks import driver as driver_module
+
+SA_ID = "serviceaccount-e00pipeline"
+KEY = json.dumps(
+    {
+        "subject-credentials": {
+            "type": "JWT",
+            "alg": "RS256",
+            "private-key": "-----BEGIN PRIVATE KEY-----\n...",
+            "kid": "publickey-e00key",
+            "iss": SA_ID,
+            "sub": SA_ID,
+        }
+    }
+)
+USER = {"kind": "user", "id": "useraccount-e00me", "name": "me", "email": None}
+
+
+class Nebius:
+    """Who Nebius says the credentials are: you, or the key's account."""
+
+    def __init__(self) -> None:
+        self.sa = {
+            "kind": "service_account",
+            "id": SA_ID,
+            "name": "perfect-pipeline",
+            "email": None,
+            "project": "project-sa",
+        }
+        self.user_rejected = 0
+        self.signed_in: list[str | None] = []
+
+    def account(self, sdk: object) -> dict[str, object]:
+        if session_module.settings().identity is not None:
+            return dict(self.sa)
+        if self.user_rejected:
+            self.user_rejected -= 1
+            raise ns.AccessError("Nebius did not accept these credentials.")
+        return dict(USER)
+
+
+@pytest.fixture(autouse=True)
+def nebius(monkeypatch: pytest.MonkeyPatch) -> Iterator[Nebius]:
+    fake = Nebius()
+    session_module.configure(project="project-1")
+    monkeypatch.setattr(session_module, "get_sdk", _get_sdk_checked)
+    monkeypatch.setattr(account_module, "_account", fake.account)
+    monkeypatch.setattr(
+        account_module,
+        "cli_sign_in",
+        lambda profile: fake.signed_in.append(profile),
+    )
+    yield fake
+    session_module.configure()
+
+
+def _get_sdk_checked(profile: str | None) -> object:
+    """get_sdk's own check of a per-call profile, without opening an SDK."""
+    current = session_module.settings()
+    if profile is not None and current.identity is not None:
+        raise ns.ValidationError("acts as a service account")
+    return object()
+
+
+@pytest.fixture
+def stash(monkeypatch: pytest.MonkeyPatch) -> FakeStash:
+    fake = FakeStash()
+    monkeypatch.setattr(stash_module, "stash", lambda profile: fake)
+    return fake
+
+
+def _key_secret(stash: FakeStash, entries: list[Entry] | None = None) -> str:
+    _sid, version = stash.existing(
+        "sa-key-perfect-pipeline", entries or [Entry("key", KEY)]
+    )
+    return version
+
+
+# --- as you -----------------------------------------------------------------
+
+
+def test_login_as_you_signs_in_with_the_cli_only_when_needed(
+    nebius: Nebius,
+) -> None:
+    assert ns.login(quiet=True)["account"]["kind"] == "user"
+    assert nebius.signed_in == []
+    nebius.user_rejected = 1  # an expired login
+    ns.login(profile="work", quiet=True)
+    assert nebius.signed_in == ["work"]
+
+
+# --- as a service account ---------------------------------------------------
+
+
+def test_login_reads_the_key_and_acts_as_the_service_account(
+    stash: FakeStash,
+) -> None:
+    version = _key_secret(stash)
+    found = ns.login(service_account="perfect-pipeline", quiet=True)
+    assert found["account"]["kind"] == "service_account"
+    assert found["auth"] == {
+        "source": "service_account",
+        "detail": "sa-key-perfect-pipeline",
+    }
+    current = session_module.settings()
+    assert current.key_version == version  # pinned for flow jobs
+    assert current.project == "project-sa"  # the account's own project
+    assert current.credentials_file.read_text() == KEY
+    assert stat.S_IMODE(current.credentials_file.stat().st_mode) == 0o600
+
+
+def test_project_overrides_the_accounts_own(stash: FakeStash) -> None:
+    _key_secret(stash)
+    ns.login(
+        service_account="perfect-pipeline", project="project-1", quiet=True
+    )
+    assert session_module.settings().project == "project-1"
+
+
+def test_login_without_a_service_account_is_you_again(
+    stash: FakeStash,
+) -> None:
+    _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    assert ns.login(quiet=True)["account"]["kind"] == "user"
+    assert session_module.settings().identity is None
+
+
+@pytest.mark.parametrize(
+    ("entries", "match"),
+    [
+        (None, "no key secret sa-key-perfect-pipeline in project project-1"),
+        ([Entry("a", "1"), Entry("b", "2")], "must hold one entry"),
+        ([Entry("key", "not json")], "does not hold a service-account key"),
+    ],
+)
+def test_a_missing_or_wrong_key_secret_is_named(
+    stash: FakeStash, entries: list[Entry] | None, match: str
+) -> None:
+    if entries is not None:
+        _key_secret(stash, entries)
+    with pytest.raises(ns.ValidationError, match=match):
+        ns.login(service_account="perfect-pipeline", quiet=True)
+
+
+def test_a_key_of_another_account_or_name_is_refused(
+    stash: FakeStash, nebius: Nebius
+) -> None:
+    _key_secret(stash)
+    nebius.sa["id"] = "serviceaccount-e00other"
+    with pytest.raises(ns.AccessError, match="does not sign in as"):
+        ns.login(service_account="perfect-pipeline", quiet=True)
+    nebius.sa["id"] = SA_ID
+    nebius.sa["name"] = "renamed"
+    with pytest.raises(ns.AccessError, match="belongs to the service account"):
+        ns.login(service_account="perfect-pipeline", quiet=True)
+    # A refused key leaves the process as you.
+    assert session_module.settings().identity is None
+    assert session_module.settings().project == "project-1"
+
+
+def test_configure_sets_defaults_and_keeps_who_you_are(
+    stash: FakeStash,
+) -> None:
+    _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    ns.configure(project="project-other")
+    current = session_module.settings()
+    assert current.project == "project-other"
+    assert current.identity == ("service_account", "sa-key-perfect-pipeline")
+    ns.configure()
+    assert session_module.settings().identity is not None
+
+
+def test_a_per_call_profile_is_refused_while_acting_as_a_service_account(
+    stash: FakeStash,
+) -> None:
+    _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    with pytest.raises(ns.ValidationError, match="service account"):
+        session_module.get_sdk("work")
+
+
+def test_a_key_that_expires_soon_warns(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nebius.api.nebius.iam import v1 as iam
+
+    soon = datetime.now(timezone.utc) + timedelta(days=5)
+
+    class Keys:
+        def __init__(self, sdk: object) -> None:
+            pass
+
+        def get(self, request: object) -> object:
+            key = SimpleNamespace(spec=SimpleNamespace(expires_at=soon))
+            return SimpleNamespace(wait=lambda: key)
+
+    monkeypatch.setattr(iam, "AuthPublicKeyServiceClient", Keys)
+    _key_secret(stash)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        ns.login(service_account="perfect-pipeline", quiet=True)
+    assert any("rotate it" in str(item.message) for item in caught)
+
+
+# --- handing the identity to a flow job ------------------------------------
+
+
+def _refs(stash: FakeStash | None = None) -> dict[str, str]:
+    driver = SimpleNamespace(operation="PrefectFlow")
+    return driver_module.Driver._identity_refs(  # type: ignore[arg-type]
+        driver, "project-1", None, None
+    )
+
+
+def test_a_flow_job_gets_the_key_version_by_reference(
+    stash: FakeStash,
+) -> None:
+    version = _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    created = [c for c in stash.calls if c.startswith("create")]
+    assert _refs() == {driver_module.KEY_ENV: version}
+    # Nothing new was stored: the key is referenced, not copied.
+    assert [c for c in stash.calls if c.startswith("create")] == created
+
+
+def test_a_flow_job_is_refused_when_its_creator_cannot_read_the_key(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+
+    def denied(secret_id: str, version_id: str | None) -> object:
+        raise ns.AccessError("denied")
+
+    monkeypatch.setattr(stash, "payload", denied)
+    with pytest.raises(ns.AccessError, match="cannot read its own key"):
+        _refs()
+
+
+def test_a_flow_job_started_as_you_gets_a_token_kept_per_account(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
+    refs = _refs()
+    assert set(refs) == {"NEBIUS_IAM_TOKEN"}
+    names = [item["name"] for item in stash.secrets.values()]
+    assert names == ["ns-flow-token-e00me"]
+
+
+def test_a_dry_run_says_who_would_create_the_job(stash: FakeStash) -> None:
+    job = ns.Job(command=["true"], image="busybox:1.37", timeout="10m")
+    assert job.dry_run()["created_as"]["source"] == "profile"
+    _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    assert job.dry_run()["created_as"] == {
+        "source": "service_account",
+        "detail": "sa-key-perfect-pipeline",
+    }
+
+
+def test_a_key_stored_as_binary_cannot_be_handed_to_a_flow_job(
+    stash: FakeStash,
+) -> None:
+    _key_secret(stash, [Entry("key", KEY.encode())])
+    ns.login(service_account="perfect-pipeline", quiet=True)  # fine here
+    with pytest.raises(ns.ValidationError, match="stores the key as binary"):
+        _refs()
+
+
+def test_the_key_secrets_name_is_refused_as_the_account(
+    stash: FakeStash,
+) -> None:
+    with pytest.raises(ns.ValidationError, match="the account's name"):
+        ns.login(service_account="sa-key-perfect-pipeline", quiet=True)

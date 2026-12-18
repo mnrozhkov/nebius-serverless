@@ -31,7 +31,7 @@ def _load(path: Path) -> ModuleType:
 
 
 def _describe(spec: ns.JobSpec) -> dict[str, object]:
-    return ns.Job(spec).dry_run(region=REGION, project=PROJECT)
+    return ns.Job(spec).dry_run(project=PROJECT)
 
 
 def _without_name(request: dict[str, object]) -> dict[str, object]:

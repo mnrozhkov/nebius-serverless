@@ -65,6 +65,20 @@ def pipeline(epochs=5):
     return {"runs": [run.result() for run in runs], "hi": greeting}
 
 
+LOCAL_TOKEN = "hf_local_relay_77"
+token_task = ns.Task(
+    double,
+    image=ns.Image(IMAGE),
+    timeout="10m",
+    secrets=[ns.Secret.from_value(LOCAL_TOKEN, env="HF_TOKEN")],
+)
+
+
+def token_pipeline():
+    """A task with a local secret."""
+    return token_task.submit(1).result()
+
+
 def helper():
     return 1
 
@@ -83,12 +97,16 @@ def credentials(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
         profile: object,
         values: dict[str, str],
         progress: object = None,
+        names: object = None,
     ) -> dict[str, str]:
         stored.append(dict(values))
         return {key: f"mbsecver-e00test{len(stored)}" for key in values}
 
     monkeypatch.setattr(driver_module, "store_credentials", store)
     monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
+    monkeypatch.setattr(
+        driver_module, "account_id", lambda profile: "useraccount-test"
+    )
     monkeypatch.setattr(login_module, "find_login", lambda: "me:pw")
     monkeypatch.setattr(login_module, "check_server", lambda url, login: None)
     monkeypatch.setattr(login_module, "create_flow_run", lambda *args: None)
@@ -179,7 +197,8 @@ def test_submit_sends_the_function_the_tasks_and_the_credentials(
     # The token and the login are kept in SecretStash, never the values
     # in the job.
     assert credentials == [
-        {"NEBIUS_IAM_TOKEN": "tok", "PREFECT_API_AUTH_STRING": "me:pw"}
+        {"NEBIUS_IAM_TOKEN": "tok"},
+        {"PREFECT_API_AUTH_STRING": "me:pw"},
     ]
     body = transport.bodies[0]
     spec = body["spec"]
@@ -195,10 +214,11 @@ def test_submit_sends_the_function_the_tasks_and_the_credentials(
     variables = {item["name"]: item for item in spec["environment_variables"]}
     assert variables["A"]["value"] == "b"
     assert variables["PREFECT_API_URL"]["value"] == API
-    for name in ("NEBIUS_IAM_TOKEN", "PREFECT_API_AUTH_STRING"):
-        assert variables[name]["mysterybox_secret"] == {
-            "version_id": "mbsecver-e00test1"
-        }
+    for name, version in (
+        ("NEBIUS_IAM_TOKEN", "mbsecver-e00test1"),
+        ("PREFECT_API_AUTH_STRING", "mbsecver-e00test2"),
+    ):
+        assert variables[name]["mysterybox_secret"] == {"version_id": version}
     assert "tok" not in json.dumps(spec, default=str)
     assert "me:pw" not in json.dumps(spec, default=str)
 
@@ -292,7 +312,7 @@ def test_a_task_from_its_record_runs_without_its_code(
     progress = task_module.Progress(quiet=True, logger_name="test")
     original = ns.Task(unpacks, image=ns.Image(IMAGE), local_libs=["demo_pkg"])
     record = json.loads(
-        json.dumps(task_record(original, progress, backend, BUCKET))
+        json.dumps(task_record(original, progress, backend, BUCKET, {}))
     )
     assert record["libs"].startswith("libs/")
     copy = task_from_record(record)
@@ -304,14 +324,16 @@ def test_a_task_from_its_record_runs_without_its_code(
 
     triple = importlib.import_module("demo_pkg.mathx").triple
     by_name = ns.Task(triple, image=ns.Image(IMAGE), local_libs=["demo_pkg"])
-    again = task_from_record(task_record(by_name, progress, backend, BUCKET))
+    again = task_from_record(
+        task_record(by_name, progress, backend, BUCKET, {})
+    )
     assert again(4) == 12
 
 
 def test_a_record_keeps_which_arguments_are_needed() -> None:
     progress = task_module.Progress(quiet=True, logger_name="test")
     fake = FakeBackend(Path("."))
-    record = task_record(double_task, progress, fake, BUCKET)
+    record = task_record(double_task, progress, fake, BUCKET, {})
     copy = task_from_record(record)
     assert str(inspect.signature(copy)) == "(x, times=Ellipsis)"
     with pytest.raises(ns.ValidationError, match="missing"):
@@ -825,7 +847,7 @@ def test_prefect_tasks_need_prefect(monkeypatch: pytest.MonkeyPatch) -> None:
         prefect_task(ns.Task(double, image=ns.Image(IMAGE)))
 
 
-def test_a_server_secret_gives_the_address_and_login_pinned_to_the_job(
+def test_secrets_give_the_address_and_login_pinned_to_the_job(
     backend: FakeBackend,
     transport: RunningTransport,
     credentials: list[dict[str, str]],
@@ -855,7 +877,7 @@ def test_a_server_secret_gives_the_address_and_login_pinned_to_the_job(
     flow = PrefectFlow(
         pipeline,
         flow_name="f",
-        server=ns.Secret.existing(name="prefect"),
+        secrets=[ns.Secret.existing(name="prefect")],
         timeout="1h",
     )
     run = flow.submit(epochs=1)
@@ -875,15 +897,88 @@ def test_a_server_secret_gives_the_address_and_login_pinned_to_the_job(
             "mysterybox_secret": {"version_id": version},
         }
     assert "srv:pw" not in json.dumps(spec, default=str)
-
-
-def test_server_is_a_secret_and_not_with_an_address() -> None:
+    # An address from a secret and from api_url at once is refused.
+    twice = PrefectFlow(
+        pipeline,
+        flow_name="f",
+        api_url=API,
+        secrets=[ns.Secret.existing(name="prefect")],
+    )
     with pytest.raises(ns.ValidationError, match="not both"):
-        PrefectFlow(
-            pipeline,
-            flow_name="f",
-            api_url=API,
-            server=ns.Secret.existing(name="prefect"),
-        )
-    with pytest.raises(ns.ValidationError, match="must be an ns.Secret"):
-        PrefectFlow(pipeline, flow_name="f", server="prefect")
+        twice.submit(epochs=1)
+
+
+def test_flow_secrets_are_a_list_of_existing_secrets() -> None:
+    for wrong in (
+        "prefect",
+        ns.Secret.existing(name="prefect"),
+        [ns.Secret.existing(name="aws", at="/root/.aws/credentials")],
+    ):
+        with pytest.raises(ns.ValidationError, match="list of ns.Secret"):
+            PrefectFlow(pipeline, flow_name="f", secrets=wrong)
+
+
+def _injected(body: dict) -> dict[str, bytes]:
+    return {
+        f["container_path"]: f["content"]
+        for f in body["spec"]["injected_files"]
+    }
+
+
+def test_local_values_give_the_address_and_login_as_files(
+    backend: FakeBackend,
+    transport: RunningTransport,
+    credentials: list[dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    checked: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        login_module,
+        "check_server",
+        lambda url, found: checked.append((url, found)),
+    )
+    transport.run = False
+    flow = PrefectFlow(
+        pipeline,
+        flow_name="f",
+        secrets=[
+            ns.Secret.from_value(API, env="PREFECT_API_URL"),
+            ns.Secret.from_value("srv:pw", env="PREFECT_API_AUTH_STRING"),
+        ],
+        timeout="1h",
+    )
+    flow.submit(epochs=1)
+    assert checked == [(API, "srv:pw")]
+    body = transport.bodies[0]
+    files = _injected(body)
+    assert files["/var/run/ns/env/PREFECT_API_URL"] == API.encode()
+    assert files["/var/run/ns/env/PREFECT_API_AUTH_STRING"] == b"srv:pw"
+    # Neither is a plain env var or copied into an ns-flow-* secret.
+    names = {e["name"] for e in body["spec"]["environment_variables"]}
+    assert "PREFECT_API_URL" not in names
+    assert "PREFECT_API_AUTH_STRING" not in names
+    assert credentials == [{"NEBIUS_IAM_TOKEN": "tok"}]
+
+
+def test_a_tasks_local_secret_reaches_the_flow_job_as_a_relay_file(
+    backend: FakeBackend,
+    transport: RunningTransport,
+    credentials: list[dict[str, str]],
+) -> None:
+    transport.run = False
+    flow = PrefectFlow(token_pipeline, flow_name="f", api_url=API)
+    flow.submit()
+    files = _injected(transport.bodies[0])
+    relayed = {
+        path: content
+        for path, content in files.items()
+        if path.startswith("/var/run/ns/relay/")
+    }
+    assert list(relayed.values()) == [LOCAL_TOKEN.encode()]
+    # The program in the bucket holds the relay key, not the value.
+    stored = b"".join(
+        p.read_bytes() for p in backend.root.rglob("*") if p.is_file()
+    )
+    assert LOCAL_TOKEN.encode() not in stored
+    key = next(iter(relayed)).rsplit("/", 1)[1]
+    assert key.encode() in stored

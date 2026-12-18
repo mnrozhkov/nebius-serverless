@@ -2,21 +2,18 @@
 
 The bucket is the project's ``ns-workspace-<project id>``, labelled
 ``managed-by: nebius-serverless``. The first task run creates it.
-From this machine the bucket is read and written over S3 with your
-Object Storage credentials. Inside a job it is mounted, and read and
-written as files.
+From this machine the bucket is read and written over S3 as the
+identity in use (``ns.login``), with its access token: no Object Storage
+access key is needed. Inside a job it is mounted, and read and written
+as files.
 """
 
-import configparser
-import hashlib
-import hmac
 import os
 import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -108,15 +105,15 @@ class SdkTaskBackend:
 
     def put(self, bucket: Bucket, key: str, data: bytes) -> None:
         """Write one object."""
-        _s3(bucket, "PUT", key, data)
+        _s3(self._profile, bucket, "PUT", key, data)
 
     def get(self, bucket: Bucket, key: str) -> bytes | None:
         """Read one object, or ``None`` when it does not exist."""
-        return _s3(bucket, "GET", key)
+        return _s3(self._profile, bucket, "GET", key)
 
     def exists(self, bucket: Bucket, key: str) -> bool:
         """Whether the object exists."""
-        return _s3(bucket, "HEAD", key) is not None
+        return _s3(self._profile, bucket, "HEAD", key) is not None
 
 
 class MountedTaskBackend(SdkTaskBackend):
@@ -198,87 +195,41 @@ def _raise_bucket(exc: object, name: str, project: str) -> None:
     ) from None
 
 
-def _s3_credentials() -> tuple[str, str, str | None]:
-    """Access key, secret and optional session token. Never logged."""
-    access = os.environ.get("AWS_ACCESS_KEY_ID")
-    secret = os.environ.get("AWS_SECRET_ACCESS_KEY")
-    if access and secret:
-        return access, secret, os.environ.get("AWS_SESSION_TOKEN") or None
-    path = Path(
-        os.environ.get("AWS_SHARED_CREDENTIALS_FILE", "~/.aws/credentials")
-    ).expanduser()
-    profile = os.environ.get("AWS_PROFILE", "default")
-    parser = configparser.RawConfigParser()
+def _token(profile: str | None) -> str:
+    """The access token of the identity in use: S3 takes it as a bearer
+    token, so no access key is needed. Never logged."""
+    from ..core.session import get_sdk
+
     try:
-        parser.read(path)
-    except configparser.Error:
-        pass
-    if parser.has_section(profile):
-        access = parser.get(profile, "aws_access_key_id", fallback=None)
-        secret = parser.get(profile, "aws_secret_access_key", fallback=None)
-        token = parser.get(profile, "aws_session_token", fallback=None)
-        if access and secret:
-            return access, secret, token or None
-    raise AccessError(
-        "No S3 credentials were found, so the task bucket cannot be "
-        "read or written from this machine.",
-        operation="task",
-        recovery=(
-            "Create an Object Storage access key and put it in "
-            f"{path} under [{profile}], or set AWS_ACCESS_KEY_ID and "
-            "AWS_SECRET_ACCESS_KEY."
-        ),
-    )
+        sdk: Any = get_sdk(profile)
+        token = sdk.get_token_sync(timeout=_S3_TIMEOUT)
+        value = token.token
+    except Exception:
+        raise AccessError(
+            "Could not get an access token to read or write the task bucket.",
+            operation="task",
+            recovery="Run ns.whoami() to check the sign-in.",
+        ) from None
+    if not isinstance(value, str) or not value:
+        raise AccessError(
+            "The credentials in use give no access token, so the task "
+            "bucket cannot be read or written from here.",
+            operation="task",
+        )
+    return value
 
 
 def _s3(
-    bucket: Bucket, method: str, key: str, body: bytes = b""
+    profile: str | None,
+    bucket: Bucket,
+    method: str,
+    key: str,
+    body: bytes = b"",
 ) -> bytes | None:
-    """One signed S3 request. ``None`` when the object does not exist."""
-    access, secret, token = _s3_credentials()
-    host = bucket.endpoint.removeprefix("https://")
+    """One S3 request as the identity in use. ``None`` when the object
+    does not exist."""
     path = "/" + urllib.parse.quote(f"{bucket.name}/{key}", safe="/-_.~")
-    now = _utcnow()
-    stamp = now.strftime("%Y%m%dT%H%M%SZ")
-    day = now.strftime("%Y%m%d")
-    digest = hashlib.sha256(body).hexdigest()
-    headers = {
-        "host": host,
-        "x-amz-content-sha256": digest,
-        "x-amz-date": stamp,
-    }
-    if token:
-        headers["x-amz-security-token"] = token
-    signed = ";".join(sorted(headers))
-    canonical = "\n".join(
-        [
-            method,
-            path,
-            "",
-            *(f"{name}:{headers[name]}" for name in sorted(headers)),
-            "",
-            signed,
-            digest,
-        ]
-    )
-    scope = f"{day}/{bucket.region}/s3/aws4_request"
-    to_sign = "\n".join(
-        [
-            "AWS4-HMAC-SHA256",
-            stamp,
-            scope,
-            hashlib.sha256(canonical.encode()).hexdigest(),
-        ]
-    )
-    signing = f"AWS4{secret}".encode()
-    for part in (day, bucket.region, "s3", "aws4_request"):
-        signing = hmac.new(signing, part.encode(), hashlib.sha256).digest()
-    signature = hmac.new(signing, to_sign.encode(), hashlib.sha256)
-    headers["Authorization"] = (
-        f"AWS4-HMAC-SHA256 Credential={access}/{scope}, "
-        f"SignedHeaders={signed}, Signature={signature.hexdigest()}"
-    )
-    del headers["host"]
+    headers = {"Authorization": f"Bearer {_token(profile)}"}
     request = urllib.request.Request(
         bucket.endpoint + path,
         data=body if method == "PUT" else None,
@@ -294,12 +245,13 @@ def _s3(
             return None
         if exc.code in (401, 403):
             raise AccessError(
-                f"The S3 credentials on this machine were refused "
+                f"The account in use may not use the task bucket "
                 f"({what}, HTTP {exc.code}).",
                 operation="task",
                 recovery=(
-                    "Use an Object Storage access key that can read and "
-                    f"write the bucket {bucket.name}."
+                    "Give it Object Storage rights on the bucket "
+                    f"{bucket.name} (storage.object-editor, or editor on "
+                    "the project). Run ns.whoami() to see the account."
                 ),
             ) from None
         raise TransportError(
@@ -313,7 +265,3 @@ def _s3(
             operation="task",
             recovery="Check the network and run the task again.",
         ) from None
-
-
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)

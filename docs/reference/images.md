@@ -45,11 +45,11 @@ Make sure the image is in the registry, and return its reference: `cr.<region>.n
 
 1. Finds the project's `generated-images` registry, and creates it on the first build.
 2. If the registry already has this tag, prints `Reusing ...` and returns. A Dockerfile is built once.
-3. Otherwise stores a short-lived push token as a new version of the `generated-images-push` MysteryBox secret, runs [kaniko](https://github.com/GoogleContainerTools/kaniko) on a CPU job, waits for it, and deletes that secret version. A first build takes about two minutes. `RUN` layers are cached in the registry, so a small edit rebuilds only the changed steps.
+3. Otherwise gets a short-lived push token (see [Push credentials](#push-credentials)), runs [kaniko](https://github.com/GoogleContainerTools/kaniko) on a CPU job with the token injected as `/kaniko/.docker/config.json`, and waits for it. Ctrl-C while waiting cancels the build job. A first build takes about two minutes. `RUN` layers are cached in the registry, so a small edit rebuilds only the changed steps.
 
 | Parameter | Meaning |
 | --- | --- |
-| `dry_run` | `True` creates nothing and returns a dict: the reference (`image`), whether it would be reused (`reuse`), the registry, and the build job request (`job`, `None` on reuse). |
+| `dry_run` | `True` creates nothing and returns a dict: the reference (`image`), whether it would be reused (`reuse`), the registry, who would push (`push_as`), and the build job request (`job`, `None` on reuse). |
 | `timeout` | The build job's deadline, as on `JobSpec`. Default one hour. |
 | `disk` | The build job's disk, as on `JobSpec`. |
 | `quiet` | `True` suppresses progress for this call. |
@@ -61,6 +61,26 @@ Jobs in the same project pull the image without credentials. Project and region 
 ### `Image.build_async`
 
 The awaited twin of `build`, with the same arguments. Cancelling the await does not cancel a running build job.
+
+## Push credentials
+
+The build job gets one short-lived token, injected as kaniko's `config.json`. Nothing is stored in SecretStash, so there is nothing to delete after the build.
+
+- **With an `image-pusher` service account** in the project, the token is that account's: your credentials are exchanged for it (impersonation), so a build can touch only registries, not your jobs, secrets or buckets. Impersonating needs the admin role in the project or tenant.
+- **Without one**, or when you may not impersonate it, the token is your own. The build message says which: `Building <ref> as service account image-pusher.`
+
+Either token ends when your own does: the CLI token lasts about 12 hours from sign-in, and an impersonated token does not outlive it. kaniko pushes last, so a build whose `timeout` runs past that is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
+
+To set up `image-pusher` once (placeholders in `<>`):
+
+```bash
+nebius iam service-account create --parent-id <project-id> --name image-pusher
+nebius iam group create --parent-id <project-id> --name image-pushers
+nebius iam group-membership create --parent-id <group-id> --member-id <image-pusher-id>
+nebius iam access-permit create --parent-id <group-id> --resource-id <project-id> --role registry.editor
+```
+
+`registry.editor` covers the project's registries only. Check with `nebius iam whoami -I <image-pusher-id>`.
 
 ## Limits
 

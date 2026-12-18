@@ -19,29 +19,62 @@ A cheap, read-only check: one IAM `GetProfile` call through the shared SDK, then
 | Key | Meaning |
 | --- | --- |
 | `account` | `kind` (`user`, `service_account` or `anonymous`), `id`, and `name` / `email` when the API returns them. |
-| `auth` | `source` (`profile`, `env`, `credentials_file` or `sdk`) and a `detail` that names a profile, variable or file, never a secret. |
+| `auth` | `source` (`profile`, `env`, `service_account` or `sdk`) and a `detail` that names a profile, variable or secret, never a secret's value. |
 | `project`, `region` | Where `create()` would put a job. `None` when they cannot be resolved; `problem` then says why. |
 
 Credentials that Nebius rejects raise `AccessError` with the request id and what to do next. Every `AccessError` suggests running `ns.whoami()`. `quiet=True` suppresses the line and returns the same dict.
 
+## `login`
+
+```python
+ns.login(service_account=None, *, profile=None, project=None, quiet=False) -> dict
+```
+
+Who the process is. Everything it creates afterwards (jobs, endpoints, flow jobs, image builds) is created as that account. Returns `ns.whoami()` and prints its line.
+
+| Call | Acts as |
+| --- | --- |
+| `ns.login()` | You, through the active Nebius CLI profile. The CLI opens the browser only when the login is missing or expired, and only where a person can answer (a terminal or a notebook, not CI). |
+| `ns.login(profile="ci")` | The CLI profile `ci`. A profile made for a service account (`nebius profile create ci --service-account-file …`) needs no browser. |
+| `ns.login(service_account="perfect-pipeline")` | The service account `perfect-pipeline`. Its key is read, with the login above, from the SecretStash secret `sa-key-perfect-pipeline` in the current project. |
+| `ns.login(profile="ci", service_account="perfect-pipeline")` | The key is read as profile `ci`, then the process acts as `perfect-pipeline`. |
+
+With `service_account`, the key is checked before anything is created: the secret must hold one entry, a service-account key file; signing in with it must succeed, as a service account with exactly that name. A key that expires within 14 days gives a warning. The project becomes the service account's own, unless `project=` says otherwise; the region is always the project's. A key that does not check out raises, and the process stays signed in as you.
+
+The key secret is made once, for example:
+
+```bash
+nebius iam auth-public-key generate --service-account-id serviceaccount-… \
+  --expires-at 2027-03-31T00:00:00Z --output key.json
+nebius mysterybox secret create --parent-id project-… --name sa-key-perfect-pipeline \
+  --secret-version-payload "[{\"key\": \"key\", \"string_value\": $(jq -Rs . key.json)}]"
+rm key.json
+```
+
+The key must be stored as text (`string_value`): a job gets env vars from text entries only, and a flow job gets the key as one.
+
+A flow job started by a service account gets the same key version by reference, never a copy, and signs in with the same checks. Started as you, it gets your access token, kept in a secret of its own, and must end before the token expires (about 12 hours from sign-in); `submit` says so.
+
 ## `configure`
 
 ```python
-ns.configure(*, sdk=None, credentials_file=None, profile=None, project=None, region=None) -> None
+ns.configure(*, project=None, sdk=None) -> None
 ```
 
-Sets how this process authenticates, and the default project and region for calls that pass none. Each call replaces the previous settings; `ns.configure()` with no arguments restores the defaults. Per-call `profile=` and `project=` still win.
+The process's defaults: `project` for calls that pass none, or `sdk`, a `nebius.sdk.SDK` you built (used as-is and never closed by this package). It never changes who the process is; `ns.configure()` with no arguments restores these defaults. The region is always the project's: the profile's when it names one, otherwise looked up once per project.
 
-The first source that applies is used:
+## Which credentials a call uses
 
-| Source | How | Project and region |
-| --- | --- | --- |
-| `configure(sdk=…)` | A `nebius.sdk.SDK` you built, used as-is and never closed by this package | From the call or `configure` |
-| `configure(credentials_file=…)` | A service-account credentials file. A missing file raises `ValidationError` naming the path | From the call or `configure` (required without a CLI profile) |
-| `NEBIUS_IAM_TOKEN` | An IAM token in the environment. With no CLI config file it is the only credential; with one, it still comes before the profile's own login, as in the CLI | From the call, `configure`, or the CLI profile if there is one |
-| CLI profile | `~/.nebius/config.yaml`: `profile=`, `configure(profile=…)`, `NEBIUS_PROFILE`, or the active profile | From the profile; the region from the project when the profile has none |
+The first that applies:
 
-Without a CLI config file there is no profile to read a project from, so `create()` raises `ValidationError` until `project=` or `configure(project=…)` names one. No credential value appears in errors, logs, `repr`, or `diagnostics()`.
+| Source | Set by |
+| --- | --- |
+| A custom SDK | `ns.configure(sdk=…)` |
+| A service account | `ns.login(service_account=…)` |
+| `NEBIUS_IAM_TOKEN` | the environment. With no CLI config file it is the only credential; with one, it still comes before the profile's own login, as in the CLI |
+| A CLI profile | `ns.login(profile=…)`, `NEBIUS_PROFILE`, or the active profile in `~/.nebius/config.yaml` |
+
+A per-call `profile=` (on a job, task or spec) picks a CLI profile, and raises `ValidationError` while the process acts as a service account. Without a CLI config file there is no profile to read a project from, so `create()` raises `ValidationError` until `project=` or `configure(project=…)` names one. No credential value appears in errors, logs, `repr`, or `diagnostics()`. `job.dry_run()` shows the credentials a create would use, under `created_as`.
 
 To authenticate a CI run, see [Run in CI](../guides/ci.md).
 

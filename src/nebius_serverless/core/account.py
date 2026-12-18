@@ -1,6 +1,11 @@
-"""``ns.whoami()``: who the credentials belong to, and where jobs go."""
+"""``ns.whoami()``: who the credentials belong to, and where jobs go;
+and the Nebius CLI's sign-in that ``ns.login`` uses."""
 
 import json
+import os
+import shutil
+import subprocess
+import sys
 
 from ..errors import (
     AccessError,
@@ -15,7 +20,7 @@ from ..ui.status import Status
 _LOG = "nebius_serverless.account"
 _RECOVERY = (
     "Run `nebius profile create` or `nebius profile activate`, or check "
-    "NEBIUS_IAM_TOKEN / ns.configure(credentials_file=...)."
+    "NEBIUS_IAM_TOKEN / ns.login(...)."
 )
 
 
@@ -33,7 +38,7 @@ def whoami(
 
         {"account": {"kind": "user" | "service_account" | "anonymous",
                      "id": ..., "name": ..., "email": ...},
-         "auth": {"source": "profile" | "env" | "credentials_file" | "sdk",
+         "auth": {"source": "profile" | "env" | "service_account" | "sdk",
                   "detail": ...},
          "project": ..., "region": ..., "problem": None | "..."}
 
@@ -64,6 +69,63 @@ async def whoami_async(
         logger_name=_LOG,
         work=work,
     )
+
+
+def cli_sign_in(profile: str | None) -> None:
+    """Sign in with the Nebius CLI (``nebius iam whoami``): it opens the
+    browser only when the login is missing or expired. Shows only the
+    sign-in lines, and refuses where nobody can sign in."""
+    from .session import close, has_cli_config
+
+    cli = shutil.which("nebius")
+    if cli is None:
+        raise ValidationError(
+            "Signing in needs the Nebius CLI, and it is not installed.",
+            operation="login",
+            recovery="Install it: https://docs.nebius.com/cli/install",
+        )
+    if not has_cli_config():
+        raise ValidationError(
+            "There is no Nebius CLI profile to sign in with.",
+            operation="login",
+            recovery="Run `nebius profile create` once.",
+        )
+    if not _someone_here():
+        raise ValidationError(
+            "The login is missing or expired, and nobody can sign in here "
+            "(no terminal or notebook, or CI).",
+            operation="login",
+            recovery=(
+                "Sign in where you can (`nebius iam whoami`), or use a "
+                "service-account CLI profile: ns.login(profile=...)."
+            ),
+        )
+    command = [cli, "iam", "whoami"]
+    if profile is not None:
+        command += ["--profile", profile]
+    # Show only the sign-in lines, not the profile the CLI prints after.
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    ) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            if "browser" in line or "http" in line:
+                print(line, end="", file=sys.stderr, flush=True)
+    if process.returncode != 0:
+        raise AccessError(
+            "Signing in with the Nebius CLI failed.",
+            operation="login",
+            recovery="Run `nebius iam whoami` to see why.",
+        )
+    # The shared SDKs may hold the old login: open new ones.
+    close()
+
+
+def _someone_here() -> bool:
+    """A person can answer the sign-in: a terminal or a notebook, not CI."""
+    if os.environ.get("CI"):
+        return False
+    return sys.stdin.isatty() or "ipykernel" in sys.modules
 
 
 def _whoami(
@@ -153,6 +215,8 @@ def _parse_account(payload: dict[str, object]) -> dict[str, object]:
             "id": meta.get("id"),
             "name": meta.get("name"),
             "email": None,
+            # The project the service account belongs to.
+            "project": meta.get("parent_id"),
         }
     return {"kind": "anonymous", "id": None, "name": None, "email": None}
 
@@ -182,6 +246,8 @@ def _via(auth: dict[str, object]) -> str:
         return f"CLI profile {detail!r}"
     if source == "env":
         return str(detail)
+    if source == "service_account":
+        return f"the key in {detail}"
     if source == "credentials_file":
         return f"credentials file {detail}"
     return "a configured SDK"

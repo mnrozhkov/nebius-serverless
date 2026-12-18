@@ -30,7 +30,7 @@ The run is named by its launch time, such as `20261125-091833-sum-of-squares`, i
 
 When the server asks for a login, set `PREFECT_API_AUTH_STRING` to `user:password`, or put that line in `~/.config/prefect/auth`. `submit` checks it with the server first, so a wrong login fails at once and not inside the job.
 
-The flow job starts jobs as you. A short-lived access token, and the Prefect login when there is one, are each kept in a SecretStash secret `ns-flow-<variable>`, reused while unchanged, and reach the job as environment variables.
+The flow job starts jobs as the account you signed in as. As you, it gets a short-lived access token, kept in a SecretStash secret of its own, and must end before the token expires; after `ns.login(service_account=…)` it gets the service account's key by reference and may run for days.
 
 ## Run the flow here
 

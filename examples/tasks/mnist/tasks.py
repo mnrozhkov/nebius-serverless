@@ -92,7 +92,6 @@ train = ns.Task(
     pricing="spot",
     timeout="2h",
     secrets=[mlflow_secret],
-    env={"MLFLOW_EXPERIMENT_NAME": EXPERIMENT},
 )
 
 

@@ -21,7 +21,7 @@ promise.
 from . import endpoints, jobs
 from ._version import __version__ as __version__
 from .core.account import whoami, whoami_async
-from .core.session import close, configure
+from .core.session import close
 from .endpoints.endpoint import Endpoint
 from .endpoints.spec import EndpointSpec
 from .errors import (
@@ -41,6 +41,7 @@ from .images.image import Image
 from .jobs.job import Job
 from .jobs.spec import JobSpec
 from .secrets.secret import Secret
+from .secrets.session import configure, login
 from .tasks.task import Task
 from .ui.log import configure_logging, diagnostics
 
@@ -69,6 +70,7 @@ __all__ = [
     "diagnostics",
     "endpoints",
     "jobs",
+    "login",
     "whoami",
     "whoami_async",
 ]

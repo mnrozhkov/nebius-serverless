@@ -37,7 +37,8 @@ def train_baseline(
     named ``lr-<lr>``.
 
     Args:
-        exp_name: Name of the experiment, returned with the result.
+        exp_name: Name of the experiment: the MLflow experiment the run
+            is logged to, and returned with the result.
         data_dir: The folder ``prepare_data`` returned.
         lr: Learning rate.
         epochs: Number of passes over the training images.
@@ -68,6 +69,7 @@ def train_baseline(
         optimizer.load_state_dict(saved["optimizer"])
         first, loss = saved["epoch"], saved["loss"]
 
+    mlflow.set_experiment(exp_name)
     with mlflow.start_run(run_name=f"lr-{lr}") as run:
         mlflow.log_params(
             {"lr": lr, "epochs": epochs, "batch_size": batch_size}

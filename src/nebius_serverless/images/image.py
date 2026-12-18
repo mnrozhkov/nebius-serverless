@@ -7,21 +7,21 @@ import re
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, overload
 
 from ..core.profile import resolve_location
 from ..core.recipe import INJECT_FILE_MAX_BYTES, validate_image
 from ..core.transport import Transport
-from ..errors import BuildFailed, ValidationError
+from ..errors import AccessError, BuildFailed, ValidationError
 from ..jobs.job import Job
 from ..ui.output import Progress, call_progress, call_progress_async, report
 from ..ui.status import Status
 
 if TYPE_CHECKING:
     from ..jobs.spec import JobSpec
-    from .registry import Registry, SdkImageBackend
+    from .registry import PushLogin, Registry, SdkImageBackend
 
 _LOG = "nebius_serverless.image"
 _OP = "Image"
@@ -29,16 +29,12 @@ _OP = "Image"
 # The debug tag has a shell, which the build script needs.
 KANIKO = "gcr.io/kaniko-project/executor:v1.23.2-debug"
 
-# Writes the registry login for kaniko, then builds and pushes. The
-# password arrives from MysteryBox as REGISTRY_PASSWORD. RUN layers are
-# cached in <repository>/cache, so a build after a small Dockerfile edit
-# reruns only the changed step and the steps below it.
+# Builds and pushes. The registry login is injected at LOGIN_PATH. RUN
+# layers are cached in <repository>/cache, so a build after a small
+# Dockerfile edit reruns only the changed step and the steps below it.
+LOGIN_PATH = "/kaniko/.docker/config.json"
 BUILD_SCRIPT = """\
 set -eu
-mkdir -p /kaniko/.docker
-printf '{"auths":{"%s":{"username":"iam","password":"%s"}}}' \\
-  "$REGISTRY_HOST" "$REGISTRY_PASSWORD" > /kaniko/.docker/config.json
-unset REGISTRY_PASSWORD
 exec /kaniko/executor \\
   --context dir:///workspace \\
   --dockerfile /workspace/Dockerfile \\
@@ -74,10 +70,13 @@ class Image:
     that was built once is reused instead of built again. Jobs in the
     same project pull the image without credentials.
 
-    The push uses your own credentials, the ones that create jobs: each
-    build stores a short-lived access token as a new version of the
-    ``generated-images-push`` MysteryBox secret and deletes that version
-    when the build ends. ``RUN`` steps share the build container, so
+    The push uses a short-lived token injected into the build job as
+    kaniko's ``config.json``; nothing is stored in SecretStash. When the
+    project has an ``image-pusher`` service account that your
+    credentials may impersonate, the token is that account's, so the
+    build can touch only registries. Otherwise it is your own. Either
+    ends when your own token does, so a build is refused when that comes
+    before its ``timeout``. ``RUN`` steps share the build container, so
     build only Dockerfiles you trust.
 
     The build context is the Dockerfile alone. ``COPY`` of local files is
@@ -238,9 +237,10 @@ class Image:
         The reference is ``<registry host>/<registry>/<name>:<tag>``, for
         ``ns.Job(image=...)``. When the registry already has this tag,
         nothing is built. Otherwise this creates the ``generated-images``
-        registry if needed, writes a fresh push token, runs the build
-        job, and waits for it. A build that does not end ``COMPLETED``
-        raises ``BuildFailed`` with the job id.
+        registry if needed, gets a push token, runs the build job, and
+        waits for it. Ctrl-C while waiting cancels the build job. A build
+        that does not end ``COMPLETED`` raises ``BuildFailed`` with the
+        job id.
 
         ``timeout`` and ``disk`` are the build job's, as on ``JobSpec``.
         ``dry_run=True`` creates nothing and returns the reference, whether
@@ -323,11 +323,11 @@ class Image:
                     "image": self.ref,
                     "reuse": True,
                     "registry": None,
-                    "push_secret": None,
+                    "push_as": None,
                     "job": None,
                 }
             return self.ref
-        from .registry import PUSH_SECRET_NAME, REGISTRY_NAME
+        from .registry import REGISTRY_NAME
 
         content = self._content()
         tag = _tag(content)
@@ -342,22 +342,11 @@ class Image:
             )
             if found is None:
                 ref = f"<{REGISTRY_NAME}>/{self.name}:{tag}"
-                host = "<created on build>"
             else:
-                ref, host = self._ref(found, tag), found.host
+                ref = self._ref(found, tag)
             with _staged(content) as path:
-                spec = self._spec(
-                    path,
-                    ref,
-                    host,
-                    "mbsecver-created-on-build",
-                    tag,
-                    timeout,
-                    disk,
-                )
-                request = Job(spec).dry_run(
-                    region=region_id, project=project_id
-                )
+                spec = self._spec(path, ref, tag, timeout, disk)
+                request = Job(spec).dry_run(project=project_id)
             return {
                 "image": ref,
                 "reuse": built,
@@ -366,7 +355,7 @@ class Image:
                     "id": found.id if found else None,
                     "created_on_build": found is None,
                 },
-                "push_secret": PUSH_SECRET_NAME,
+                "push_as": backend.push_as(project_id),
                 "job": None if built else request,
             }
         registry, created = backend.ensure_registry(project_id)
@@ -379,23 +368,26 @@ class Image:
         if not created and backend.has_image(registry, self.name, tag):
             _say(progress, f"Reusing {ref}.")
             return ref
-        version = backend.push_secret_version(project_id)
-        _say(progress, f"Building {ref}.")
+        login = backend.push_login(project_id, registry.host)
+        with _staged(content) as path:
+            spec = self._spec(path, ref, tag, timeout, disk)
+            _check_lifetime(login, spec.timeout, project_id)
+            _say(progress, f"Building {ref} as {login.who}.")
+            job = Job(spec)._create(
+                region=region_id,
+                project=project_id,
+                transport=transport,
+                progress=progress,
+                idempotency_key=None,
+                files=[
+                    {"container_path": LOGIN_PATH, "content": login.config}
+                ],
+            )
         try:
-            with _staged(content) as path:
-                spec = self._spec(
-                    path, ref, registry.host, version, tag, timeout, disk
-                )
-                job = Job(spec)._create(
-                    region=region_id,
-                    project=project_id,
-                    transport=transport,
-                    progress=progress,
-                    idempotency_key=None,
-                )
             record = job._wait(None, progress)
-        finally:
-            backend.delete_secret_version(version)
+        except KeyboardInterrupt:
+            _cancel_quietly(job)
+            raise
         state = _state(record)
         if state != "COMPLETED":
             raise BuildFailed(
@@ -416,8 +408,6 @@ class Image:
         self,
         dockerfile: Path,
         ref: str,
-        host: str,
-        secret: str,
         tag: str,
         timeout: Duration,
         disk: str | None,
@@ -430,8 +420,7 @@ class Image:
             timeout=timeout,
             disk=disk,
             inject_files=[f"{dockerfile}:/workspace/Dockerfile"],
-            env={"IMAGE": ref, "REGISTRY_HOST": host},
-            secrets={"REGISTRY_PASSWORD": secret},
+            env={"IMAGE": ref},
             name=_job_name(self.name, tag),
         )
 
@@ -537,6 +526,35 @@ def _state(record: dict[str, object]) -> str:
     status = record.get("status")
     state = status.get("state") if isinstance(status, dict) else None
     return state if isinstance(state, str) else "UNKNOWN"
+
+
+def _check_lifetime(login: "PushLogin", timeout: int, project: str) -> None:
+    """Refuse a build whose push token may expire before it ends: kaniko
+    pushes last, so a late expiry wastes the whole build."""
+    if login.expires is None:
+        return
+    left = login.expires - datetime.now(timezone.utc)
+    if left >= timedelta(seconds=timeout):
+        return
+    minutes = max(int(left.total_seconds() // 60), 0)
+    raise AccessError(
+        f"The push token expires in {minutes} min, before the build's "
+        f"{timeout // 60} min timeout ends.",
+        operation="build",
+        project=project,
+        recovery=(
+            "Pass a shorter timeout=, or build after signing in again: "
+            "the CLI token lasts about 12 hours from sign-in."
+        ),
+    )
+
+
+def _cancel_quietly(job: Job) -> None:
+    """Cancel a build left behind by Ctrl-C. Best effort."""
+    try:
+        job._cancel()
+    except Exception:  # the interrupt is what the caller should see
+        pass
 
 
 def _say(progress: Progress, message: str) -> None:

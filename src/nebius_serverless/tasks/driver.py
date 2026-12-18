@@ -28,10 +28,8 @@ import importlib
 import inspect
 import json
 import os
-import shutil
-import tempfile
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,7 +40,7 @@ from ..core.profile import resolve_location
 from ..core.recipe import resolved_pricing, validate_image
 from ..errors import AccessError, ValidationError
 from ..images.image import Image, plain_image
-from ..secrets.secret import Secret
+from ..secrets.secret import RELAY_DIR, Delivery, LocalFile, Secret
 from ..ui.output import Progress, call_progress
 from . import runtime, submit
 from . import storage as task_storage
@@ -84,6 +82,8 @@ __all__ = [
     "end_reason",
     "job_settings",
     "job_tasks",
+    "local_secrets",
+    "local_values",
     "plain_name",
     "run_paths",
     "say",
@@ -251,6 +251,60 @@ class Driver:
             prepare_task(item, progress, storage, bucket)
         return bucket
 
+    def _identity_refs(
+        self, project: str, profile: str | None, progress: Progress
+    ) -> dict[str, str]:
+        """How the driver job acts as this process's identity, as secret
+        references: the service-account key version ``ns.login`` used, or
+        else the credentials in use, kept in a secret of their own."""
+        from ..core.session import settings
+        from ..secrets import stash as secret_stash
+
+        version = settings().key_version
+        if version:
+            # The job's creator must be able to read what it hands over.
+            store = secret_stash.stash(profile)
+            name = (settings().identity or ("", version))[1]
+            try:
+                _v, entries = store.payload(store.secret_of(version), version)
+            except AccessError:
+                raise AccessError(
+                    f"The service account cannot read its own key ({name}), "
+                    "so its flow job could not sign in.",
+                    operation=self.operation,
+                    recovery=f"Grant it payload-viewer on {name}.",
+                ) from None
+            if any(isinstance(item.value, bytes) for item in entries):
+                # Nebius gives a job env vars from text entries only.
+                raise ValidationError(
+                    f"{name} stores the key as binary, so a flow job "
+                    "cannot get it as an env var.",
+                    operation=self.operation,
+                    recovery=(
+                        f"Add a version of {name} with the key file's text "
+                        "as string_value (see ns.login's docs)."
+                    ),
+                )
+            return {KEY_ENV: version}
+        own = driver_credentials(profile)
+        if TOKEN_ENV not in own:
+            return store_credentials(project, profile, own, progress=progress)
+        from ..secrets.secret import _slug, say
+
+        account = account_id(profile)
+        name = "ns-flow-token-" + _slug(account.split("-", 1)[-1])
+        refs = store_credentials(
+            project, profile, own, progress=progress, names={TOKEN_ENV: name}
+        )
+        say(
+            progress,
+            f"The flow job runs as {account} with an access token, which "
+            "it cannot renew: the run must end before the token expires "
+            "(about 12 hours from sign-in). For longer runs, "
+            "ns.login(service_account=...).",
+        )
+        return refs
+
     def submit(
         self,
         launch: Launch,
@@ -261,6 +315,7 @@ class Driver:
         env: Mapping[str, str] | None = None,
         secrets: Mapping[str, str] | None = None,
         secret_refs: Mapping[str, str] | None = None,
+        local_secrets: Sequence[Secret] = (),
     ) -> TaskRun:
         """Start the driver job and return its run at once.
 
@@ -272,7 +327,12 @@ class Driver:
         unchanged, and reach the job as environment variables pinned to
         those versions. ``secret_refs`` are environment variables already
         in SecretStash, ``{name: version id}`` (``secret_env``), passed
-        as they are.
+        as they are. ``local_secrets`` (``from_file``, ``from_value``)
+        are the job's own.
+
+        The tasks' local secrets are read now and become injected files
+        of the driver job (``RELAY_DIR``), which passes them on to the
+        task jobs: their content is never in a record or the bucket.
         """
         module = getattr(entrypoint, "__module__", "") or ""
         if not module.startswith(f"{ROOT_PACKAGE}."):
@@ -284,16 +344,20 @@ class Driver:
         profile = options.get("profile")
         project, region = self.location()
         bucket, storage = self.bucket(progress)
+        relay: dict[str, bytes] = {}
         records = {
-            alias: task_record(item, progress, storage, bucket)
+            alias: task_record(item, progress, storage, bucket, relay)
             for alias, item in self.tasks.items()
         }
         image = self._image(progress)
         package = upload_libs(
             own_package(), storage, bucket, progress, "this package"
         )
-        values = {**driver_credentials(profile), **dict(secrets or {})}
-        refs = store_credentials(project, profile, values, progress=progress)
+        refs = self._identity_refs(project, profile, progress)
+        if secrets:
+            refs.update(
+                store_credentials(project, profile, secrets, progress=progress)
+            )
         job_secrets = dict(options.pop("secrets", None) or {})
         job_secrets.update(refs)
         job_secrets.update(secret_refs or {})
@@ -304,6 +368,20 @@ class Driver:
         template = os.environ.get(CONSOLE_ENV)
         if template:
             job_env.setdefault(CONSOLE_ENV, template)
+        own = Delivery(
+            local=tuple(
+                LocalFile(f"{RELAY_DIR}/{key}", value=content)
+                for key, content in relay.items()
+            )
+        )
+        for item in local_secrets:
+            own = own.merged(item._resolve(None, project, progress))
+        for name in own.variables:
+            if name in job_env or name in job_secrets:
+                raise ValidationError(
+                    f"{name} is given twice to the flow job.",
+                    operation=self.operation,
+                )
         runner = task_from_record(
             {
                 "name": self.name,
@@ -317,7 +395,8 @@ class Driver:
                 "inputs": [],
                 "parameters": None,
                 "options": {**options, "env": job_env, "secrets": job_secrets},
-            }
+            },
+            own,
         )
         full = {
             **program,
@@ -420,20 +499,24 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
     """The tasks of a submitted program, made from their records.
 
     Runs in the driver job. A job has no CLI profile, so the project
-    and region that were sent along are configured first, with the
-    service-account key when one was sent (``driver_credentials``).
+    and region that were sent along are configured first. A service-account
+    key that was handed over is taken out of the environment, where the
+    flow's own code would see it, and signed in with as ``ns.login``
+    does, with the same checks.
     """
     from ..core.session import configure
 
     location = {"project": program["project"], "region": program["region"]}
     key = os.environ.pop(KEY_ENV, None)
     if key:
-        folder = Path(tempfile.mkdtemp(prefix="ns-key-"))  # only this user
-        _key_folders.append(folder)
-        path = folder / "service-account.json"
-        path.touch(mode=0o600)
-        path.write_text(key)
-        configure(credentials_file=path, **location)
+        from ..secrets.session import sign_in_with_key
+
+        sign_in_with_key(
+            key,
+            identity=("service_account", "the key handed to this job"),
+            key_version=None,
+            project=program["project"],
+        )
     else:
         configure(**location)
     return {
@@ -442,17 +525,14 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
     }
 
 
-# Folders job_tasks wrote a service-account key to.
-_key_folders: list[Path] = []
-
-
 def forget_credentials() -> None:
     """Remove what the driver job's credentials left behind, when its
-    flow ends: the key file ``job_tasks`` wrote. Best effort: never
-    raises. The secrets stay: they are reused by the next run.
+    flow ends: the key file the sign-in wrote. Best effort: never raises.
+    The secrets stay: they are reused by the next run.
     """
-    while _key_folders:
-        shutil.rmtree(_key_folders.pop(), ignore_errors=True)
+    from ..secrets.session import forget_key_files
+
+    forget_key_files()
 
 
 def bind(
@@ -528,6 +608,14 @@ def own_package() -> Libs:
     return pack_files(files)
 
 
+def account_id(profile: str | None) -> str:
+    """The id of the account the credentials in use belong to."""
+    from ..core.account import _account
+    from ..core.session import get_sdk
+
+    return str(_account(get_sdk(profile)).get("id") or "user")
+
+
 def driver_credentials(profile: str | None) -> dict[str, str]:
     """What the driver job authenticates with, as secret values.
 
@@ -563,6 +651,31 @@ def access_token(profile: str | None) -> str:
             operation=_OP,
         )
     return value
+
+
+def local_secrets(secrets: Sequence[Secret]) -> tuple[Secret, ...]:
+    """The secrets that are local files or values, not in SecretStash
+    (``from_file``, ``from_value``), for ``Driver.submit``'s
+    ``local_secrets``."""
+    return tuple(item for item in secrets if item._is_local)
+
+
+def local_values(secrets: Sequence[Secret]) -> dict[str, str]:
+    """``{env var: value}`` of the ``from_value`` secrets, for an
+    integration that needs them here too (a server's address). Never
+    logs a value."""
+    values: dict[str, str] = {}
+    for item in secrets:
+        if item.kind != "value":
+            continue
+        assert item.env is not None and item._value is not None
+        if item.env in values:
+            raise ValidationError(
+                f"Two secrets give the env var {item.env}.",
+                operation=_OP,
+            )
+        values[item.env] = item._value.decode()
+    return values
 
 
 def secret_env(
@@ -614,9 +727,10 @@ def store_credentials(
     profile: str | None,
     values: Mapping[str, str],
     progress: Progress | None = None,
+    names: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Keep each value in its own secret ``ns-flow-<variable>`` and
-    return ``{variable: version id}``.
+    """Keep each value in its own secret ``ns-flow-<variable>`` (or the
+    name ``names`` gives it) and return ``{variable: version id}``.
 
     A value that is already the secret's primary version is reused; a
     changed one becomes a new primary version (``ns.Secret``'s storing).
@@ -628,5 +742,10 @@ def store_credentials(
     from ..secrets.secret import store_values
 
     return store_values(
-        secret_stash.stash(profile), project, values, progress, SECRET_PREFIX
+        secret_stash.stash(profile),
+        project,
+        values,
+        progress,
+        SECRET_PREFIX,
+        names=names,
     )

@@ -16,7 +16,7 @@ import nebius_serverless as ns
 
 CUDA = "nvidia/cuda:13.1.1-runtime-ubuntu24.04"
 VLLM = "vllm/vllm-openai:v0.19.1"
-WHERE: dict[str, Any] = {"region": "eu-north1", "project": "project-1"}
+WHERE: dict[str, Any] = {"project": "project-1"}
 
 
 def _job(**fields: Any) -> ns.JobSpec:

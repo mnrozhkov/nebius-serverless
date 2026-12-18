@@ -35,7 +35,6 @@
       ],
       "create": [
         "self:POSITIONAL_OR_KEYWORD",
-        "region:KEYWORD_ONLY=None",
         "project:KEYWORD_ONLY=None",
         "idempotency_key:KEYWORD_ONLY=None",
         "quiet:KEYWORD_ONLY=False",
@@ -43,7 +42,6 @@
       ],
       "create_async": [
         "self:POSITIONAL_OR_KEYWORD",
-        "region:KEYWORD_ONLY=None",
         "project:KEYWORD_ONLY=None",
         "idempotency_key:KEYWORD_ONLY=None",
         "quiet:KEYWORD_ONLY=False",
@@ -63,7 +61,6 @@
       "dry_run": [
         "self:POSITIONAL_OR_KEYWORD",
         "server:KEYWORD_ONLY=False",
-        "region:KEYWORD_ONLY=None",
         "project:KEYWORD_ONLY=None",
         "transport:KEYWORD_ONLY=None"
       ],
@@ -279,7 +276,6 @@
       ],
       "create": [
         "self:POSITIONAL_OR_KEYWORD",
-        "region:KEYWORD_ONLY=None",
         "project:KEYWORD_ONLY=None",
         "idempotency_key:KEYWORD_ONLY=None",
         "quiet:KEYWORD_ONLY=False",
@@ -287,7 +283,6 @@
       ],
       "create_async": [
         "self:POSITIONAL_OR_KEYWORD",
-        "region:KEYWORD_ONLY=None",
         "project:KEYWORD_ONLY=None",
         "idempotency_key:KEYWORD_ONLY=None",
         "quiet:KEYWORD_ONLY=False",
@@ -299,7 +294,6 @@
       "dry_run": [
         "self:POSITIONAL_OR_KEYWORD",
         "server:KEYWORD_ONLY=False",
-        "region:KEYWORD_ONLY=None",
         "project:KEYWORD_ONLY=None",
         "transport:KEYWORD_ONLY=None"
       ],
@@ -431,22 +425,20 @@
         "version:KEYWORD_ONLY=None",
         "at:KEYWORD_ONLY=None"
       ],
-      "file": [
+      "from_file": [
         "cls:POSITIONAL_OR_KEYWORD",
         "path:POSITIONAL_OR_KEYWORD",
-        "at:KEYWORD_ONLY",
-        "name:KEYWORD_ONLY=None"
+        "at:KEYWORD_ONLY"
+      ],
+      "from_value": [
+        "cls:POSITIONAL_OR_KEYWORD",
+        "value:POSITIONAL_OR_KEYWORD",
+        "env:KEYWORD_ONLY"
       ],
       "resolve": [
         "self:POSITIONAL_OR_KEYWORD",
         "profile:KEYWORD_ONLY=None",
         "project:KEYWORD_ONLY=None"
-      ],
-      "value": [
-        "cls:POSITIONAL_OR_KEYWORD",
-        "name:POSITIONAL_OR_KEYWORD",
-        "value:POSITIONAL_OR_KEYWORD",
-        "secret:KEYWORD_ONLY=None"
       ]
     }
   },
@@ -525,11 +517,8 @@
   "configure": {
     "kind": "function",
     "parameters": [
-      "sdk:KEYWORD_ONLY=None",
-      "credentials_file:KEYWORD_ONLY=None",
-      "profile:KEYWORD_ONLY=None",
       "project:KEYWORD_ONLY=None",
-      "region:KEYWORD_ONLY=None"
+      "sdk:KEYWORD_ONLY=None"
     ]
   },
   "configure_logging": {
@@ -579,6 +568,15 @@
         "quiet:KEYWORD_ONLY=False"
       ]
     }
+  },
+  "login": {
+    "kind": "function",
+    "parameters": [
+      "service_account:POSITIONAL_OR_KEYWORD=None",
+      "profile:KEYWORD_ONLY=None",
+      "project:KEYWORD_ONLY=None",
+      "quiet:KEYWORD_ONLY=False"
+    ]
   },
   "whoami": {
     "kind": "function",

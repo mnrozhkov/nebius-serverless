@@ -102,7 +102,7 @@ def test_a_copy_with_raw_values_is_kept_as_the_checks_leave_it() -> None:
 def test_a_task_run_still_creates_its_job(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ns.configure(project="project-1", region="eu-north1")
+    ns.configure(project="project-1")
     monkeypatch.setattr(runner_module, "MOUNT", str(tmp_path / "bucket"))
     backend = FakeBackend(tmp_path / "bucket")
     monkeypatch.setattr(storage_module, "backend", lambda profile: backend)

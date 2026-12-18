@@ -52,6 +52,12 @@ In both Prefect modes:
   ``NS_CONSOLE_JOB_URL`` (a job's address, with ``{project}`` and
   ``{job}`` in it) to link elsewhere.
 
+Everything runs as the service account ``perfect-pipeline``: the script
+signs you in, reads the account's key from the SecretStash secret
+``sa-key-perfect-pipeline``, and acts as the account from then on. Its
+jobs, and a remote flow job, are created as that account, so a run may
+last days.
+
 Each training run is logged to MLflow as a run ``lr-<lr>`` in the
 experiment ``mnist-baseline``, with its loss per epoch; the evaluation
 adds the accuracy. The MLflow server's address and login are in the
@@ -132,6 +138,8 @@ def main() -> None:
     )
     mode = parser.parse_args().mode
 
+    ns.login(service_account="perfect-pipeline")
+
     if mode == "local":
         result = pipeline()
         print(result)
@@ -140,7 +148,7 @@ def main() -> None:
     flow = PrefectFlow(
         pipeline,
         flow_name=EXPERIMENT,
-        server=ns.Secret.existing(name="prefect"),
+        secrets=[ns.Secret.existing(name="prefect")],
         remote_job=(mode == "prefect-remote"),
         timeout="3h",  # The flow job's limit. Not used by prefect-local.
     )

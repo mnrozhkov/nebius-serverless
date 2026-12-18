@@ -11,7 +11,7 @@ import nebius_serverless as ns
 from nebius_serverless.core.buckets import find_bucket
 from nebius_serverless.core.sdk_transport import SdkTransport
 
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 SECRET = "env-value-not-shown"
 CUDA = "nvidia/cuda:13.1.1-runtime-ubuntu24.04"
 

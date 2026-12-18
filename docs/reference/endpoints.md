@@ -150,10 +150,10 @@ Property reads do not perform I/O.
 ### `Endpoint.dry_run`
 
 ```python
-endpoint.dry_run(*, server=False, region=None, project=None) -> dict
+endpoint.dry_run(*, server=False, project=None) -> dict
 ```
 
-The create request as data. Creates nothing. Project and region come from `project=` / `region=` when passed, otherwise from the active SDK profile (`profile=` on the spec selects it). A missing or ambiguous project or region raises `ValidationError`.
+The create request as data. Creates nothing. The project comes from `project=` when passed, otherwise as for jobs; the region is always the project's. A missing or ambiguous project raises `ValidationError`. The description includes `created_as`, the credentials a create would use.
 
 The description includes `image`, `command` and `args` when a command was set, `ports` (normalized strings such as `["8000/http", "6379/tcp"]`), `project`, `region`, `gpu`, `cpu` or `platform` and `preset`, `pricing`, `auth`, `token` when `auth="token"`, `subnet_id` when set, `volumes` when set, `inject_files` when set, `env` (key names only), `name`, `disk`, and `shm` when sent. `token` is the word `"provided"` or `"generated"`, never the value. Env values and inject-file contents are not included.
 
@@ -170,7 +170,7 @@ The `nebius ai endpoint create` command for this spec, as for [`Job.to_cli`](job
 ### `Endpoint.create`
 
 ```python
-endpoint.create(*, region=None, project=None, idempotency_key=None, quiet=False) -> Endpoint
+endpoint.create(*, project=None, idempotency_key=None, quiet=False) -> Endpoint
 ```
 
 Creates the endpoint on Nebius, once, and returns this `Endpoint`. It blocks until Nebius has accepted the endpoint and the id is known. It does not wait until the URL is ready: acceptance is not readiness. A second `create()` on the same `Endpoint` raises `ValidationError`. Without `token` or `token_secret`, a random token is generated, kept in `endpoint.token`, and a notice is printed.
@@ -182,7 +182,7 @@ Creates the endpoint on Nebius, once, and returns this `Endpoint`. It blocks unt
 ### `Endpoint.create_async`
 
 ```python
-await endpoint.create_async(*, region=None, project=None, idempotency_key=None, quiet=False) -> Endpoint
+await endpoint.create_async(*, project=None, idempotency_key=None, quiet=False) -> Endpoint
 ```
 
 Same call as `create`. Cancelling the await leaves the endpoint running when create was already accepted.

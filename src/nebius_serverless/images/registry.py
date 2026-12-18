@@ -1,12 +1,14 @@
-"""Container Registry and MysteryBox calls for ``Image.build``.
+"""Container Registry and IAM calls for ``Image.build``.
 
 Imported on the call that needs it. ``Image()`` does not import this
 module. Tokens pass through here and are never logged or put in errors.
 """
 
+import json
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..errors import (
@@ -18,10 +20,12 @@ from ..errors import (
 )
 
 REGISTRY_NAME = "generated-images"
-PUSH_SECRET_NAME = "generated-images-push"
-PUSH_KEY = "REGISTRY_PASSWORD"
+PUSHER_NAME = "image-pusher"
 _TOKEN_TIMEOUT = 30.0
 _OPERATION = "build"
+_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
+_ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"  # noqa: S105
+_SUBJECT_ID = "urn:nebius:params:oauth:token-type:subject_identifier"
 
 _lock = threading.Lock()
 _registries: dict[tuple[int, str, str], "Registry"] = {}
@@ -40,8 +44,17 @@ class Registry:
         return f"{self.host}/{self.id.removeprefix('registry-')}"
 
 
+@dataclass(frozen=True)
+class PushLogin:
+    """Who a build pushes as, until when, and kaniko's ``config.json``."""
+
+    who: str
+    expires: datetime | None
+    config: bytes = field(repr=False)
+
+
 class SdkImageBackend:
-    """Registry lookup and create, and the push credential, via the SDK."""
+    """Registry lookup and create, and the push login, via the SDK."""
 
     def __init__(self, profile: str | None) -> None:
         self._profile = profile
@@ -124,32 +137,96 @@ class SdkImageBackend:
             if not page:
                 return False
 
-    def push_secret_version(self, project: str) -> str:
-        """Store a fresh access token; return its ``mbsecver-`` id.
+    def push_login(self, project: str, host: str) -> PushLogin:
+        """A kaniko registry login for one build.
 
-        The token is the caller's own, from the credentials this package
-        uses for every call. It goes into the ``generated-images-push``
-        secret as a new primary version, so concurrent builds each keep
-        the version they were given.
+        The token is ``image-pusher``'s, minted from the credentials in
+        use when the project has that service account and they may
+        impersonate it, so the build can touch only registries. Otherwise
+        it is the caller's own token. Either lasts as long as the
+        caller's token does.
         """
-        token = self._token()
-        secret_id = self._secret_id(project)
-        if secret_id is None:
-            return self._create_secret(project, token)
-        return self._add_version(project, secret_id, token)
+        token, expires = self._token()
+        pusher, why = self._pusher(project)
+        who = "the account in use"
+        if pusher is not None:
+            minted = self._impersonate(pusher, token)
+            if minted is None:
+                why = f"cannot impersonate {PUSHER_NAME}"
+            else:
+                token, expires = minted
+                who, why = f"service account {PUSHER_NAME}", ""
+        return PushLogin(
+            who=f"{who} ({why})" if why else who,
+            expires=expires,
+            config=_docker_config(host, token),
+        )
 
-    def delete_secret_version(self, version_id: str) -> None:
-        """Delete one version. Best effort: the token expires anyway."""
+    def push_as(self, project: str) -> str:
+        """Who a build would push as, for a dry run. Mints nothing, so
+        a refused impersonation shows only on the build."""
+        pusher, why = self._pusher(project)
+        if pusher is not None:
+            return f"service account {PUSHER_NAME}"
+        return f"the account in use ({why})"
+
+    def _pusher(self, project: str) -> tuple[str | None, str]:
+        """``image-pusher``'s id, or ``None`` and why not."""
+        from nebius.aio.service_error import RequestError
+        from nebius.api.nebius.iam.v1 import (
+            GetServiceAccountByNameRequest,
+            ServiceAccountServiceClient,
+        )
+
+        request = GetServiceAccountByNameRequest(
+            parent_id=project, name=PUSHER_NAME
+        )
         try:
-            from nebius.api.nebius.mysterybox.v1 import (
-                DeleteSecretVersionRequest,
-                SecretVersionServiceClient,
+            found = (
+                ServiceAccountServiceClient(self._sdk())
+                .get_by_name(request)
+                .wait()
             )
+        except RequestError as exc:
+            if _code_of(exc) == "NOT_FOUND":
+                return None, f"no {PUSHER_NAME} service account"
+            return None, f"cannot look up {PUSHER_NAME}"
+        return str(found.metadata.id), ""
 
-            client = SecretVersionServiceClient(self._sdk())
-            client.delete(DeleteSecretVersionRequest(id=version_id)).wait()
-        except Exception:  # cleanup must not fail a finished build
-            pass
+    def _impersonate(
+        self, service_account: str, actor: str
+    ) -> tuple[str, datetime | None] | None:
+        """Exchange ``actor`` for the service account's token, or
+        ``None`` when IAM refuses (only admins may impersonate)."""
+        from nebius.aio.authorization.options import OPTION_TYPE, Types
+        from nebius.aio.service_error import RequestError
+        from nebius.api.nebius.iam.v1 import (
+            ExchangeTokenRequest,
+            TokenExchangeServiceClient,
+        )
+
+        request = ExchangeTokenRequest(
+            grant_type=_EXCHANGE,
+            requested_token_type=_ACCESS_TOKEN,
+            subject_token=service_account,
+            subject_token_type=_SUBJECT_ID,
+            actor_token=actor,
+            actor_token_type=_ACCESS_TOKEN,
+        )
+        try:
+            response = (
+                TokenExchangeServiceClient(self._sdk())
+                .exchange(request, auth_options={OPTION_TYPE: Types.DISABLE})
+                .wait()
+            )
+        except RequestError:
+            return None
+        token = str(response.access_token or "")
+        if not token:
+            return None
+        seconds = int(response.expires_in or 0)
+        expires = _now() + timedelta(seconds=seconds) if seconds else None
+        return token, expires
 
     def _get_by_name(self, project: str) -> Registry | None:
         from nebius.aio.service_error import RequestError
@@ -178,7 +255,7 @@ class SdkImageBackend:
             )
         return Registry(id=registry_id, host=host)
 
-    def _token(self) -> str:
+    def _token(self) -> tuple[str, datetime | None]:
         sdk = self._sdk()
         try:
             token = sdk.get_token_sync(  # type: ignore[attr-defined]
@@ -196,102 +273,8 @@ class SdkImageBackend:
                 "build cannot push.",
                 operation=_OPERATION,
             )
-        return value
-
-    def _secret_id(self, project: str) -> str | None:
-        from nebius.aio.service_error import RequestError
-        from nebius.api.nebius.mysterybox.v1 import GetSecretByNameRequest
-
-        try:
-            secret = (
-                self._secrets()
-                .get_by_name(
-                    GetSecretByNameRequest(
-                        parent_id=project, name=PUSH_SECRET_NAME
-                    )
-                )
-                .wait()
-            )
-        except RequestError as exc:
-            if _code_of(exc) == "NOT_FOUND":
-                return None
-            _raise(exc, f"look up secret {PUSH_SECRET_NAME}", project)
-        return str(secret.metadata.id)
-
-    def _create_secret(self, project: str, token: str) -> str:
-        from nebius.aio.service_error import RequestError
-        from nebius.api.nebius.common.v1 import ResourceMetadata
-        from nebius.api.nebius.mysterybox.v1 import (
-            CreateSecretRequest,
-            GetSecretRequest,
-            SecretSpec,
-            SecretVersionSpec,
-        )
-
-        what = f"create secret {PUSH_SECRET_NAME}"
-        request = CreateSecretRequest(
-            metadata=ResourceMetadata(
-                parent_id=project, name=PUSH_SECRET_NAME
-            ),
-            spec=SecretSpec(
-                description=(
-                    "Short-lived access token for Image.build pushes to "
-                    f"{REGISTRY_NAME}. Rewritten on every build."
-                ),
-                secret_version=SecretVersionSpec(payload=[_payload(token)]),
-            ),
-        )
-        try:
-            operation = self._secrets().create(request).wait()
-            _finish(operation, what, project)
-            secret_id = str(getattr(operation, "resource_id", "") or "")
-            secret = self._secrets().get(GetSecretRequest(id=secret_id)).wait()
-        except RequestError as exc:
-            if _code_of(exc) == "ALREADY_EXISTS":
-                # Another build created it first: add a version instead.
-                found = self._secret_id(project)
-                if found is not None:
-                    return self._add_version(project, found, token)
-            _raise(exc, what, project)
-        version_id = str(secret.spec.primary_version_id or "")
-        if not version_id:
-            raise TransportError(
-                f"Secret {PUSH_SECRET_NAME} has no version.",
-                operation=_OPERATION,
-                project=project,
-            )
-        return version_id
-
-    def _add_version(self, project: str, secret_id: str, token: str) -> str:
-        from nebius.aio.service_error import RequestError
-        from nebius.api.nebius.common.v1 import ResourceMetadata
-        from nebius.api.nebius.mysterybox.v1 import (
-            CreateSecretVersionRequest,
-            SecretVersionServiceClient,
-            SecretVersionSpec,
-        )
-
-        what = f"write secret {PUSH_SECRET_NAME}"
-        request = CreateSecretVersionRequest(
-            metadata=ResourceMetadata(parent_id=secret_id),
-            spec=SecretVersionSpec(
-                payload=[_payload(token)], set_primary=True
-            ),
-        )
-        try:
-            client = SecretVersionServiceClient(self._sdk())
-            operation = client.create(request).wait()
-            _finish(operation, what, project)
-        except RequestError as exc:
-            _raise(exc, what, project)
-        version_id = str(getattr(operation, "resource_id", "") or "")
-        if not version_id:
-            raise TransportError(
-                f"The new version of {PUSH_SECRET_NAME} has no id.",
-                operation=_OPERATION,
-                project=project,
-            )
-        return version_id
+        expires = getattr(token, "expiration", None)
+        return value, expires if isinstance(expires, datetime) else None
 
     def _sdk(self) -> Any:
         from ..core.session import get_sdk
@@ -302,11 +285,6 @@ class SdkImageBackend:
         from nebius.api.nebius.registry.v1 import RegistryServiceClient
 
         return RegistryServiceClient(self._sdk())
-
-    def _secrets(self) -> Any:
-        from nebius.api.nebius.mysterybox.v1 import SecretServiceClient
-
-        return SecretServiceClient(self._sdk())
 
 
 def open_backend(profile: str | None) -> SdkImageBackend:
@@ -327,10 +305,15 @@ def forget_registries() -> None:
         _registries.clear()
 
 
-def _payload(token: str) -> Any:
-    from nebius.api.nebius.mysterybox.v1 import Payload
+def _docker_config(host: str, token: str) -> bytes:
+    """kaniko's registry login, one entry per line: the transport hides
+    any line of an injected file that a server echoes in an error."""
+    login = {"username": "iam", "password": token}
+    return json.dumps({"auths": {host: login}}, indent=2).encode()
 
-    return Payload(key=PUSH_KEY, string_value=token)
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _finish(operation: object, what: str, project: str) -> None:
@@ -360,9 +343,8 @@ def _raise(exc: object, what: str, project: str) -> None:
             operation=_OPERATION,
             project=project,
             recovery=(
-                "Image.build needs rights to manage Container Registry and "
-                "MysteryBox in this project. Run ns.whoami() to see the "
-                "account in use."
+                "Image.build needs rights to manage Container Registry in "
+                "this project. Run ns.whoami() to see the account in use."
             ),
             request_id=request_id,
             trace_id=trace_id,

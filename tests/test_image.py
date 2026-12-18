@@ -2,20 +2,32 @@
 
 import asyncio
 import hashlib
+import json
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from fakes import FakeTransport
 
 import nebius_serverless as ns
-from nebius_serverless.images.image import BUILD_SCRIPT, KANIKO, default_name
-from nebius_serverless.images.registry import Registry
+from nebius_serverless.images.image import (
+    BUILD_SCRIPT,
+    KANIKO,
+    LOGIN_PATH,
+    default_name,
+)
+from nebius_serverless.images.registry import (
+    PushLogin,
+    Registry,
+    SdkImageBackend,
+)
 
 DOCKERFILE = "FROM python:3.12-slim\nRUN pip install requests\n"
 EDITED = DOCKERFILE + "RUN true\n"
 HOST = "cr.eu-north1.nebius.cloud"
 REGISTRY = Registry(id="registry-e00abc", host=HOST)
+LOGIN = b'{"auths": {"cr": {"username": "iam", "password": "pusher-token"}}}'
 
 
 def _tag(text: str = DOCKERFILE) -> str:
@@ -23,14 +35,16 @@ def _tag(text: str = DOCKERFILE) -> str:
 
 
 class FakeBackend:
-    """Registry, image and secret calls, recorded. Holds no token."""
+    """Registry, image and login calls, recorded."""
 
     def __init__(self) -> None:
         self.registry: Registry | None = REGISTRY
         self.images: set[tuple[str, str]] = set()
         self.created: list[str] = []
-        self.versions: list[str] = []
-        self.deleted: list[str] = []
+        self.logins: list[tuple[str, str]] = []
+        self.expires: datetime | None = datetime.now(timezone.utc) + timedelta(
+            hours=10
+        )
 
     def find_registry(self, project: str) -> Registry | None:
         return self.registry
@@ -45,18 +59,21 @@ class FakeBackend:
     def has_image(self, registry: Registry, name: str, tag: str) -> bool:
         return (name, tag) in self.images
 
-    def push_secret_version(self, project: str) -> str:
-        version = f"mbsecver-{len(self.versions) + 1}"
-        self.versions.append(version)
-        return version
+    def push_login(self, project: str, host: str) -> PushLogin:
+        self.logins.append((project, host))
+        return PushLogin(
+            who="service account image-pusher",
+            expires=self.expires,
+            config=LOGIN,
+        )
 
-    def delete_secret_version(self, version_id: str) -> None:
-        self.deleted.append(version_id)
+    def push_as(self, project: str) -> str:
+        return "service account image-pusher"
 
 
 @pytest.fixture(autouse=True)
 def _location() -> Iterator[None]:
-    ns.configure(project="project-1", region="eu-north1")
+    ns.configure(project="project-1")
     yield
     ns.configure()
 
@@ -158,19 +175,16 @@ def test_build_runs_kaniko_and_returns_the_reference(
     assert "gpu" not in spec
     assert spec["timeout_seconds"] == 3600
     env = {item["name"]: item for item in spec["environment_variables"]}
+    assert set(env) == {"IMAGE"}
     assert env["IMAGE"]["value"] == ref
-    assert env["REGISTRY_HOST"]["value"] == HOST
-    assert env["REGISTRY_PASSWORD"]["mysterybox_secret"] == {
-        "version_id": "mbsecver-1"
-    }
     assert body["metadata"] == {
         "parent_id": "project-1",
         "name": f"build-image-{_tag()}",
     }
-    assert backend.deleted == ["mbsecver-1"]
+    assert backend.logins == [("project-1", HOST)]
 
 
-def test_the_build_injects_the_hashed_dockerfile(
+def test_the_build_injects_the_dockerfile_and_the_login(
     backend: FakeBackend, transport: FakeTransport
 ) -> None:
     ns.Image(dockerfile_string=DOCKERFILE).build(
@@ -182,8 +196,12 @@ def test_the_build_injects_the_hashed_dockerfile(
         {
             "container_path": "/workspace/Dockerfile",
             "content": DOCKERFILE.encode(),
-        }
+        },
+        {"container_path": LOGIN_PATH, "content": LOGIN},
     ]
+    # kaniko reads the injected login; the script never sees a token.
+    assert LOGIN_PATH == "/kaniko/.docker/config.json"
+    assert "password" not in BUILD_SCRIPT
 
 
 def test_an_image_built_once_is_reused(
@@ -196,7 +214,7 @@ def test_an_image_built_once_is_reused(
     ref = ns.Image(dockerfile=_dockerfile(tmp_path)).build(transport=transport)
     assert ref == f"{HOST}/e00abc/torch_images:{_tag()}"
     assert transport.bodies == []
-    assert backend.versions == []
+    assert backend.logins == []
     assert f"Reusing {ref}." in capsys.readouterr().err
 
 
@@ -239,11 +257,12 @@ def test_first_build_creates_the_registry(
     assert backend.created == ["project-1"]
     err = capsys.readouterr().err
     assert "Created registry generated-images (registry-e00abc)." in err
+    assert "as service account image-pusher." in err
     assert "Pushed " in err
-    assert "mbsecver" not in err
+    assert "pusher-token" not in err
 
 
-def test_failed_build_raises_and_still_deletes_the_token(
+def test_failed_build_raises_with_the_job(
     backend: FakeBackend, transport: FakeTransport
 ) -> None:
     transport.states = ["FAILED"]
@@ -254,18 +273,48 @@ def test_failed_build_raises_and_still_deletes_the_token(
     assert info.value.resource_id == "job-1"
     assert info.value.state == "FAILED"
     assert "nebius ai job logs job-1" in (info.value.recovery or "")
-    assert backend.deleted == ["mbsecver-1"]
 
 
-def test_rejected_create_deletes_the_token(
+def test_a_token_that_expires_before_the_timeout_is_refused(
     backend: FakeBackend, transport: FakeTransport
 ) -> None:
-    transport.failure = "access"
-    with pytest.raises(ns.AccessError):
+    backend.expires = datetime.now(timezone.utc) + timedelta(minutes=30)
+    with pytest.raises(ns.AccessError, match="expires in") as info:
         ns.Image(dockerfile_string=DOCKERFILE).build(
             transport=transport, quiet=True
         )
-    assert backend.deleted == ["mbsecver-1"]
+    assert "60 min timeout" in str(info.value)
+    assert "shorter timeout=" in (info.value.recovery or "")
+    assert transport.bodies == []
+    # A shorter build fits.
+    ns.Image(dockerfile_string=DOCKERFILE).build(
+        timeout="20m", transport=transport, quiet=True
+    )
+    assert len(transport.bodies) == 1
+
+
+def test_a_token_without_an_expiry_is_not_checked(
+    backend: FakeBackend, transport: FakeTransport
+) -> None:
+    backend.expires = None
+    ns.Image(dockerfile_string=DOCKERFILE).build(
+        transport=transport, quiet=True
+    )
+    assert len(transport.bodies) == 1
+
+
+class _Interrupted(FakeTransport):
+    def get(self, job_id: str) -> dict[str, object]:
+        raise KeyboardInterrupt
+
+
+def test_ctrl_c_while_waiting_cancels_the_build(backend: FakeBackend) -> None:
+    transport = _Interrupted()
+    with pytest.raises(KeyboardInterrupt):
+        ns.Image(dockerfile_string=DOCKERFILE).build(
+            transport=transport, quiet=True
+        )
+    assert transport.cancels == ["job-1"]
 
 
 def test_build_options_reach_the_job(
@@ -290,9 +339,11 @@ def test_dry_run_creates_nothing(backend: FakeBackend) -> None:
         "id": None,
         "created_on_build": True,
     }
+    assert described["push_as"] == "service account image-pusher"
     assert isinstance(described["job"], dict)
+    assert "pusher-token" not in str(described)
     assert backend.created == []
-    assert backend.versions == []
+    assert backend.logins == []
 
 
 def test_dry_run_reports_reuse(backend: FakeBackend) -> None:
@@ -350,12 +401,12 @@ def test_a_reference_is_never_built(
         "image": PUBLIC,
         "reuse": True,
         "registry": None,
-        "push_secret": None,
+        "push_as": None,
         "job": None,
     }
-    # No registry, secret or job was touched.
+    # No registry, login or job was touched.
     assert backend.created == []
-    assert backend.versions == []
+    assert backend.logins == []
     assert transport.bodies == []
 
 
@@ -440,3 +491,66 @@ def test_a_task_takes_only_an_image_not_a_string() -> None:
     )
     task = ns.Task(work, image=ns.Image("python:3.12-slim-bookworm"))
     assert task.image == "python:3.12-slim-bookworm"
+
+
+class _Backend(SdkImageBackend):
+    """The real push_login over canned IAM answers."""
+
+    def __init__(self, pusher: str | None, impersonates: bool) -> None:
+        super().__init__(None)
+        self.pusher = pusher
+        self.impersonates = impersonates
+        self.exchanged: list[tuple[str, str]] = []
+
+    def _token(self) -> tuple[str, datetime | None]:
+        return "own-token", datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+
+    def _pusher(self, project: str) -> tuple[str | None, str]:
+        if self.pusher is None:
+            return None, "no image-pusher service account"
+        return self.pusher, ""
+
+    def _impersonate(
+        self, service_account: str, actor: str
+    ) -> tuple[str, datetime | None] | None:
+        self.exchanged.append((service_account, actor))
+        if not self.impersonates:
+            return None
+        return "pusher-token", datetime(2026, 1, 1, 11, tzinfo=timezone.utc)
+
+
+def _password(login: PushLogin) -> str:
+    auths = json.loads(login.config)["auths"]
+    assert list(auths) == [HOST]
+    assert auths[HOST]["username"] == "iam"
+    return str(auths[HOST]["password"])
+
+
+def test_push_login_impersonates_image_pusher() -> None:
+    backend = _Backend("serviceaccount-pusher", impersonates=True)
+    login = backend.push_login("project-1", HOST)
+    assert backend.exchanged == [("serviceaccount-pusher", "own-token")]
+    assert login.who == "service account image-pusher"
+    assert _password(login) == "pusher-token"
+    assert login.expires == datetime(2026, 1, 1, 11, tzinfo=timezone.utc)
+    assert "pusher-token" not in repr(login)
+
+
+def test_push_login_falls_back_when_impersonation_is_refused() -> None:
+    backend = _Backend("serviceaccount-pusher", impersonates=False)
+    login = backend.push_login("project-1", HOST)
+    assert login.who == (
+        "the account in use (cannot impersonate image-pusher)"
+    )
+    assert _password(login) == "own-token"
+
+
+def test_push_login_without_image_pusher_uses_the_callers_token() -> None:
+    backend = _Backend(None, impersonates=True)
+    login = backend.push_login("project-1", HOST)
+    assert backend.exchanged == []
+    assert login.who == (
+        "the account in use (no image-pusher service account)"
+    )
+    assert _password(login) == "own-token"
+    assert backend.push_as("project-1") == login.who

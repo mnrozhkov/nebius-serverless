@@ -67,7 +67,7 @@ def example() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    ns.configure(project="project-1", region="eu-north1")
+    ns.configure(project="project-1")
     clock = FakeClock()
     monkeypatch.setattr(
         "nebius_serverless.core.poll.monotonic", clock.monotonic

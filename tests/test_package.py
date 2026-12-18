@@ -50,6 +50,7 @@ def test_public_surface() -> None:
         "diagnostics",
         "endpoints",
         "jobs",
+        "login",
         "whoami",
         "whoami_async",
     ]

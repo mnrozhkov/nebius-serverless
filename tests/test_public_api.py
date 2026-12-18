@@ -34,6 +34,8 @@ DRIVER_INTERFACE = [
     "forget_credentials",
     "job_settings",
     "job_tasks",
+    "local_secrets",
+    "local_values",
     "plain_name",
     "run_paths",
     "say",

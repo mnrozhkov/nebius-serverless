@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, overload
 
 from ..core.poll import Timeout, state_of, wait_until
+from ..core.session import auth_source
 from ..core.transport import (
     Transport,
     call_dry_run,
@@ -209,7 +210,6 @@ class Job:
         self,
         *,
         server: bool = False,
-        region: str | None = None,
         project: str | None = None,
         transport: Transport | None = None,
     ) -> dict[str, object]:
@@ -225,9 +225,12 @@ class Job:
         spec = self.spec
 
         def work(progress: Progress) -> dict[str, object]:
-            where = request.plan(spec, region=region, project=project)
+            where = request.plan(spec, region=None, project=project)
             name = spec.name or request.name_from_key(str(uuid.uuid4()))
             description = request.spec_description(spec, where, name)
+            # Who would create it: how this process signs in (ns.login).
+            source, detail = auth_source(spec.profile)
+            description["created_as"] = {"source": source, "detail": detail}
             if server:
                 chosen = transport or _sdk_transport(
                     spec.profile, where.project
@@ -256,7 +259,6 @@ class Job:
     def create(
         self,
         *,
-        region: str | None = None,
         project: str | None = None,
         idempotency_key: str | None = None,
         quiet: bool = False,
@@ -267,15 +269,15 @@ class Job:
         Sets ``id`` once Nebius has accepted the job, and does not wait
         for the container. A second call raises: build a new ``Job`` for
         another job. With an ``idempotency_key`` Nebius already knows,
-        this object attaches to the job that key made. Region comes from
-        ``region=`` or the profile when either names one, otherwise from
-        the project's ``spec.region``. Prints one line once the id is
+        this object attaches to the job that key made. The region is the
+        project's: the profile's when it names one, otherwise looked up.
+        Prints one line once the id is
         known. ``quiet=True`` suppresses it for this call only.
         """
 
         def work(progress: Progress) -> Job:
             return self._create(
-                region=region,
+                region=None,
                 project=project,
                 transport=transport,
                 progress=progress,
@@ -287,7 +289,6 @@ class Job:
     async def create_async(
         self,
         *,
-        region: str | None = None,
         project: str | None = None,
         idempotency_key: str | None = None,
         quiet: bool = False,
@@ -301,7 +302,7 @@ class Job:
 
         def work(progress: Progress) -> Job:
             return self._create(
-                region=region,
+                region=None,
                 project=project,
                 transport=transport,
                 progress=progress,
