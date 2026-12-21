@@ -5,6 +5,10 @@
 ``sa-key-<name>`` (as you), checks it, and from then on the process acts
 as the service account. A flow job it starts gets the same key version
 by reference and signs in through ``sign_in_with_key``, as here.
+
+Two identities, then: jobs, secrets and the task bucket are the service
+account's; image builds push as you, the launcher (``session.push_sdk``),
+so the service account's token never reaches a build job.
 """
 
 import atexit
@@ -54,7 +58,9 @@ def login(
     when it expires within 14 days), and from then on everything this
     process creates is created as the service account, in its own
     project unless ``project`` says otherwise. The region is always the
-    project's.
+    project's. Images are still built as you: a build pushes as the
+    project's ``image-pusher``, through you, never as the service
+    account (a warning when you may not).
 
     Example::
 
@@ -90,6 +96,7 @@ def login(
             key_version=version,
             project=project,
             expected_name=service_account,
+            launcher=session.Launcher(profile=profile),
         )
     except BaseException:
         # A key that does not check out leaves the process as you.
@@ -97,9 +104,23 @@ def login(
             profile=you.profile, project=you.project, region=you.region
         )
         raise
+    _warn_if_you_cannot_push()
     from ..core.account import whoami
 
     return whoami(quiet=quiet)
+
+
+def _warn_if_you_cannot_push() -> None:
+    """Warn now when your image builds would be refused. Quiet when it
+    cannot be checked: the build says why."""
+    from ..core import push
+
+    try:
+        problem = push.problem(str(session.settings().project or ""))
+    except Exception:
+        return
+    if problem:
+        warnings.warn(f"Image builds will be refused: {problem}", stacklevel=3)
 
 
 def configure(
@@ -117,6 +138,8 @@ def configure(
         project=project,
         identity=current.identity,
         key_version=current.key_version,
+        key_expires=current.key_expires,
+        launcher=current.launcher,
     )
 
 
@@ -127,11 +150,13 @@ def sign_in_with_key(
     key_version: str | None,
     project: str | None,
     expected_name: str | None = None,
+    launcher: "session.Launcher | None" = None,
 ) -> dict[str, object]:
     """Act as the service account whose key ``text`` is, after checking
     it: a key, accepted by Nebius, of the account it names (and named
     ``expected_name``). The project is ``project``, else the account's
-    own. Returns the account."""
+    own. ``launcher`` is who pushes images (none in a flow job, where
+    nothing is built). Returns the account."""
     from ..core.account import _account
     from ..core.session import get_sdk
 
@@ -173,14 +198,19 @@ def sign_in_with_key(
                 f"{key_secret_name(str(account.get('name')))}."
             ),
         )
-    if project is None and account.get("project"):
-        session.configure(
-            credentials_file=path,
-            project=str(account["project"]),
-            identity=identity,
-            key_version=key_version,
-        )
-    _warn_if_expiring(kid)
+    expires = _key_expiry(kid)
+    own = account.get("project")
+    if project is None and own:
+        project = str(own)
+    session.configure(
+        credentials_file=path,
+        project=project,
+        identity=identity,
+        key_version=key_version,
+        key_expires=expires,
+        launcher=launcher,
+    )
+    _warn_if_expiring(kid, expires)
     return account
 
 
@@ -246,8 +276,8 @@ def _key_ids(text: str, where: str) -> tuple[str, str]:
         ) from None
 
 
-def _warn_if_expiring(kid: str) -> None:
-    """Warn when the key expires soon. Quiet when it cannot be read."""
+def _key_expiry(kid: str) -> datetime | None:
+    """When the key expires; ``None`` when never, or it cannot be read."""
     try:
         from nebius.api.nebius.iam.v1 import (
             AuthPublicKeyServiceClient,
@@ -263,9 +293,16 @@ def _warn_if_expiring(kid: str) -> None:
         )
         expires = key.spec.expires_at
     except Exception:
-        return
+        return None
     if not isinstance(expires, datetime) or expires.year < 2000:
-        return  # no expiry
+        return None  # no expiry
+    return expires
+
+
+def _warn_if_expiring(kid: str, expires: datetime | None) -> None:
+    """Warn when the key expires soon."""
+    if expires is None:
+        return
     left = expires - datetime.now(timezone.utc)
     if left.days < EXPIRY_WARNING_DAYS:
         warnings.warn(

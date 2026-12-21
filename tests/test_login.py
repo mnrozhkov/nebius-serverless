@@ -12,6 +12,7 @@ from test_secret import FakeStash
 
 import nebius_serverless as ns
 from nebius_serverless.core import account as account_module
+from nebius_serverless.core import push as push_module
 from nebius_serverless.core import session as session_module
 from nebius_serverless.secrets import stash as stash_module
 from nebius_serverless.secrets.stash import Entry
@@ -31,6 +32,7 @@ KEY = json.dumps(
     }
 )
 USER = {"kind": "user", "id": "useraccount-e00me", "name": "me", "email": None}
+LAUNCHER = object()  # the SDK of the person who signed in as the account
 
 
 class Nebius:
@@ -48,6 +50,8 @@ class Nebius:
         self.signed_in: list[str | None] = []
 
     def account(self, sdk: object) -> dict[str, object]:
+        if sdk is LAUNCHER:
+            return dict(USER)
         if session_module.settings().identity is not None:
             return dict(self.sa)
         if self.user_rejected:
@@ -61,6 +65,8 @@ def nebius(monkeypatch: pytest.MonkeyPatch) -> Iterator[Nebius]:
     fake = Nebius()
     session_module.configure(project="project-1")
     monkeypatch.setattr(session_module, "get_sdk", _get_sdk_checked)
+    monkeypatch.setattr(session_module, "_open", lambda *a: LAUNCHER)
+    monkeypatch.setattr(push_module, "problem", lambda project: None)
     monkeypatch.setattr(account_module, "_account", fake.account)
     monkeypatch.setattr(
         account_module,
@@ -291,3 +297,76 @@ def test_the_key_secrets_name_is_refused_as_the_account(
 ) -> None:
     with pytest.raises(ns.ValidationError, match="the account's name"):
         ns.login(service_account="sa-key-perfect-pipeline", quiet=True)
+
+
+# --- two identities: run as the account, push as the person ---------------
+
+
+def test_images_are_pushed_through_the_person_who_signed_in(
+    stash: FakeStash,
+) -> None:
+    _key_secret(stash)
+    found = ns.login(service_account="perfect-pipeline", quiet=True)
+    assert found["account"]["kind"] == "service_account"  # jobs
+    assert found["push"]["kind"] == "user"  # image builds
+    assert session_module.push_sdk() is LAUNCHER
+    assert session_module.settings().launcher == session_module.Launcher()
+
+
+def test_as_you_jobs_and_pushes_are_the_same_account() -> None:
+    found = ns.login(quiet=True)
+    assert "push" not in found
+    assert session_module.push_sdk() is not LAUNCHER
+
+
+def test_login_warns_when_your_builds_would_be_refused(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        push_module, "problem", lambda project: "you may not impersonate"
+    )
+    _key_secret(stash)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        ns.login(service_account="perfect-pipeline", quiet=True)
+    assert any("builds will be refused" in str(i.message) for i in caught)
+
+
+def test_a_flow_job_is_refused_when_the_key_expires_before_its_timeout(
+    stash: FakeStash,
+) -> None:
+    version = _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    soon = datetime.now(timezone.utc) + timedelta(hours=5)
+    current = session_module.settings()
+    session_module.configure(
+        credentials_file=current.credentials_file,
+        project=current.project,
+        identity=current.identity,
+        key_version=current.key_version,
+        key_expires=soon,
+    )
+    driver = SimpleNamespace(operation="PrefectFlow")
+    refs = driver_module.Driver._identity_refs  # type: ignore[arg-type]
+    with pytest.raises(ns.ValidationError, match="The key in sa-key"):
+        refs(driver, "project-1", None, None, 24 * 3600)
+    assert refs(driver, "project-1", None, None, 3600) == {
+        driver_module.KEY_ENV: version
+    }
+
+
+def test_a_flow_job_as_you_is_refused_when_the_token_ends_first(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
+    soon = datetime.now(timezone.utc) + timedelta(hours=11)
+    monkeypatch.setattr(
+        driver_module, "access_token_expiry", lambda profile: soon
+    )
+    driver = SimpleNamespace(operation="PrefectFlow")
+    refs = driver_module.Driver._identity_refs  # type: ignore[arg-type]
+    with pytest.raises(ns.ValidationError, match="Your access token"):
+        refs(driver, "project-1", None, None, 24 * 3600)
+    assert set(refs(driver, "project-1", None, None, 3 * 3600)) == {
+        "NEBIUS_IAM_TOKEN"
+    }

@@ -42,9 +42,12 @@ def whoami(
                   "detail": ...},
          "project": ..., "region": ..., "problem": None | "..."}
 
-    and prints a one-line summary on stderr (``quiet=True`` suppresses
-    it). Failed authentication raises ``AccessError`` with what to do.
-    No token or credential appears in the result or the output.
+    After ``ns.login(service_account=...)`` it also has ``"push"``: the
+    account image builds push as (the person who signed in; through
+    ``image-pusher`` when the project has one). It prints a one-line
+    summary on stderr (``quiet=True`` suppresses it). Failed
+    authentication raises ``AccessError`` with what to do. No token or
+    credential appears in the result or the output.
     """
 
     def work(progress: Progress) -> dict[str, object]:
@@ -134,7 +137,7 @@ def _whoami(
     progress: Progress,
 ) -> dict[str, object]:
     from .profile import resolve_location
-    from .session import auth_source, get_sdk, settings
+    from .session import auth_source, get_sdk, push_sdk, settings
 
     chosen = profile if profile is not None else settings().profile
     kind, detail = auth_source(chosen)
@@ -146,6 +149,8 @@ def _whoami(
         "region": None,
         "problem": None,
     }
+    if settings().launcher is not None:
+        found["push"] = _account(push_sdk())
     try:
         project_id, region_id = resolve_location(
             profile=chosen, project=project, region=None
@@ -235,6 +240,10 @@ def _summary(found: dict[str, object]) -> str:
         line += f" Jobs go to {found['project']} in {found['region']}."
     else:
         line += f" {found['problem']}"
+    push = found.get("push")
+    if isinstance(push, dict):
+        name = push.get("name") or push.get("email") or push.get("id")
+        line += f" Images are pushed through {name}."
     return line
 
 

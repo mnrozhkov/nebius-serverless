@@ -41,6 +41,8 @@ Who the process is. Everything it creates afterwards (jobs, endpoints, flow jobs
 
 With `service_account`, the key is checked before anything is created: the secret must hold one entry, a service-account key file; signing in with it must succeed, as a service account with exactly that name. A key that expires within 14 days gives a warning. The project becomes the service account's own, unless `project=` says otherwise; the region is always the project's. A key that does not check out raises, and the process stays signed in as you.
 
+After `ns.login(service_account=…)` the process has two identities. Jobs, secrets and the task bucket are the service account's. Image builds push as you, the person who signed in (through `image-pusher` when the project has one; see [Push credentials](images.md#push-credentials)), so the service account's token never reaches a build job. `whoami()` then also returns `push`: your account. `login` warns when your builds would be refused.
+
 The key secret is made once, for example:
 
 ```bash
@@ -53,7 +55,7 @@ rm key.json
 
 The key must be stored as text (`string_value`): a job gets env vars from text entries only, and a flow job gets the key as one.
 
-A flow job started by a service account gets the same key version by reference, never a copy, and signs in with the same checks. Started as you, it gets your access token, kept in a secret of its own, and must end before the token expires (about 12 hours from sign-in); `submit` says so.
+A flow job started by a service account gets the same key version by reference, never a copy, and signs in with the same checks; it renews its tokens from the key. Started as you, it gets your access token, kept in a secret of its own, which it cannot renew. `submit` refuses a flow job that could outlive what it signs in with: a key that expires, or an access token that ends, before the flow job's `timeout`. Rotate the key, sign in as a service account for long runs, or pass a shorter `timeout`.
 
 ## `configure`
 

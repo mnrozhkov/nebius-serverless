@@ -392,10 +392,10 @@ def open_sdk(
     file it is the only credential, and with one, ``Config`` already puts
     it first. Then the CLI profile.
 
-    A CLI profile that authenticates with federation and omits
-    ``federation-id`` uses the cached CLI token. The API host is the
-    profile endpoint without a port, so service routes stay on
-    ``cpl.<service>.<endpoint>``.
+    A CLI profile that authenticates with federation uses the token the
+    CLI cached for it (``ns.login`` signs in through the CLI), with or
+    without ``federation-id``. The API host is the profile endpoint
+    without a port, so service routes stay on ``cpl.<service>.<endpoint>``.
     """
     try:
         from nebius.aio.cli_config import Config
@@ -421,7 +421,6 @@ def open_sdk(
         not env_token
         and isinstance(profile_body, dict)
         and profile_body.get("auth-type") == "federation"
-        and "federation-id" not in profile_body
     )
     if federation:
         return SDK(

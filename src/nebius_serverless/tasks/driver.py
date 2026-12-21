@@ -31,11 +31,13 @@ import os
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from ..core.cli_flags import duration
 from ..core.machines import resolve_machine
+from ..core.poll import duration_seconds
 from ..core.profile import resolve_location
 from ..core.recipe import resolved_pricing, validate_image
 from ..errors import AccessError, ValidationError
@@ -252,19 +254,35 @@ class Driver:
         return bucket
 
     def _identity_refs(
-        self, project: str, profile: str | None, progress: Progress
+        self,
+        project: str,
+        profile: str | None,
+        progress: Progress,
+        timeout: float | None = None,
     ) -> dict[str, str]:
         """How the driver job acts as this process's identity, as secret
         references: the service-account key version ``ns.login`` used, or
-        else the credentials in use, kept in a secret of their own."""
+        else the credentials in use, kept in a secret of their own.
+
+        Refused when what the job signs in with ends before ``timeout``
+        (seconds) can: the key's expiry, or an access token's, which the
+        job cannot renew."""
         from ..core.session import settings
         from ..secrets import stash as secret_stash
 
         version = settings().key_version
         if version:
+            name = (settings().identity or ("", version))[1]
+            _check_lasts(
+                settings().key_expires,
+                timeout,
+                f"The key in {name}",
+                f"Rotate it (a new version of {name}), or pass a shorter "
+                "timeout.",
+                self.operation,
+            )
             # The job's creator must be able to read what it hands over.
             store = secret_stash.stash(profile)
-            name = (settings().identity or ("", version))[1]
             try:
                 _v, entries = store.payload(store.secret_of(version), version)
             except AccessError:
@@ -287,6 +305,15 @@ class Driver:
                 )
             return {KEY_ENV: version}
         own = driver_credentials(profile)
+        if TOKEN_ENV in own:
+            _check_lasts(
+                access_token_expiry(profile),
+                timeout,
+                "Your access token",
+                "Sign in as a service account for long runs "
+                "(ns.login(service_account=...)), or pass a shorter timeout.",
+                self.operation,
+            )
         if TOKEN_ENV not in own:
             return store_credentials(project, profile, own, progress=progress)
         from ..secrets.secret import _slug, say
@@ -353,7 +380,10 @@ class Driver:
         package = upload_libs(
             own_package(), storage, bucket, progress, "this package"
         )
-        refs = self._identity_refs(project, profile, progress)
+        timeout = duration_seconds(
+            options.get("timeout") or submit.DEFAULT_TIMEOUT
+        )
+        refs = self._identity_refs(project, profile, progress, timeout)
         if secrets:
             refs.update(
                 store_credentials(project, profile, secrets, progress=progress)
@@ -630,6 +660,40 @@ def driver_credentials(profile: str | None) -> dict[str, str]:
     if path is not None:
         return {KEY_ENV: path.read_text()}
     return {TOKEN_ENV: access_token(profile)}
+
+
+def access_token_expiry(profile: str | None) -> datetime | None:
+    """When the access token of the account in use expires; ``None``
+    when it cannot be told."""
+    from ..core.session import get_sdk
+
+    try:
+        sdk: Any = get_sdk(profile)
+        expires = sdk.get_token_sync(timeout=_TOKEN_TIMEOUT).expiration
+    except Exception:
+        return None
+    return expires if isinstance(expires, datetime) else None
+
+
+def _check_lasts(
+    expires: datetime | None,
+    timeout: float | None,
+    what: str,
+    recovery: str,
+    operation: str,
+) -> None:
+    """Refuse a run whose credentials end before its timeout can."""
+    if expires is None or timeout is None:
+        return
+    left = expires - datetime.now(timezone.utc)
+    if left >= timedelta(seconds=timeout):
+        return
+    raise ValidationError(
+        f"{what} expires in {duration(max(left.total_seconds(), 0))}, "
+        f"before the flow job's {duration(timeout)} timeout ends.",
+        operation=operation,
+        recovery=recovery,
+    )
 
 
 def access_token(profile: str | None) -> str:

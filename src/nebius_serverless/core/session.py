@@ -11,6 +11,7 @@ import os
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from ..errors import ValidationError
@@ -23,6 +24,14 @@ _lock = threading.Lock()
 _sdks: dict[tuple[int, str], object] = {}
 _regions: dict[tuple[int, str], str] = {}
 _hooked = False
+
+
+@dataclass(frozen=True)
+class Launcher:
+    """The person who called ``ns.login(service_account=...)``: their
+    CLI profile (``None``: the active one). Image builds push as them."""
+
+    profile: str | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +48,11 @@ class Settings:
     # version that holds the key, which a flow job is handed.
     identity: tuple[str, str] | None = None
     key_version: str | None = None
+    # When that key expires (None: never, or unknown), and who signed in
+    # to read it: the process runs as the service account, and pushes
+    # images as the launcher.
+    key_expires: datetime | None = None
+    launcher: Launcher | None = None
 
 
 _settings = Settings()
@@ -53,6 +67,8 @@ def configure(
     region: str | None = None,
     identity: tuple[str, str] | None = None,
     key_version: str | None = None,
+    key_expires: datetime | None = None,
+    launcher: Launcher | None = None,
 ) -> None:
     """Set how this process authenticates, and default project/region.
 
@@ -96,6 +112,8 @@ def configure(
         region=region,
         identity=identity,
         key_version=key_version,
+        key_expires=key_expires,
+        launcher=launcher,
     )
 
 
@@ -150,6 +168,25 @@ def get_sdk(profile: str | None) -> object:
         sdk = _sdks.get(key)
         if sdk is None:
             sdk = _open(chosen, current.credentials_file)
+            _sdks[key] = sdk
+            _hook()
+        return sdk
+
+
+def push_sdk(profile: str | None = None) -> object:
+    """The SDK image builds push with: the launcher's after
+    ``ns.login(service_account=...)``, else the one in use.
+
+    A build gets a registry token from it (``images.registry``), so the
+    service account the process runs as never pushes."""
+    launcher = _settings.launcher
+    if launcher is None:
+        return get_sdk(profile)
+    key = (os.getpid(), f"launcher:{launcher.profile or ''}")
+    with _lock:
+        sdk = _sdks.get(key)
+        if sdk is None:
+            sdk = _open(launcher.profile, None)
             _sdks[key] = sdk
             _hook()
         return sdk

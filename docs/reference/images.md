@@ -66,10 +66,14 @@ The awaited twin of `build`, with the same arguments. Cancelling the await does 
 
 The build job gets one short-lived token, injected as kaniko's `config.json`. Nothing is stored in SecretStash, so there is nothing to delete after the build.
 
-- **With an `image-pusher` service account** in the project, the token is that account's: your credentials are exchanged for it (impersonation), so a build can touch only registries, not your jobs, secrets or buckets. Impersonating needs the admin role in the project or tenant.
-- **Without one**, or when you may not impersonate it, the token is your own. The build message says which: `Building <ref> as service account image-pusher.`
+A build always pushes as a person: you, or, after `ns.login(service_account=…)`, the person who called it. The service account the process runs as never pushes, so its token never reaches a build job. A process that signed in with a key only (a flow job, CI) cannot build: build the image first, as you.
 
-Either token ends when your own does: the CLI token lasts about 12 hours from sign-in, and an impersonated token does not outlive it. kaniko pushes last, so a build whose `timeout` runs past that is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
+- **With an `image-pusher` service account** in the project, the token is that account's: the person's credentials are exchanged for it (impersonation), so a build can touch only registries, not jobs, secrets or buckets. Impersonating needs the admin role in the project or tenant. When it is refused, so is the build: the person's own token is never used where `image-pusher` exists. `ns.login(service_account=…)` warns at once when your builds would be refused.
+- **Without one**, the token is the person's own.
+
+The build message says which: `Building <ref> as service account image-pusher (through <you>).` `dry_run()` shows the same under `push_as`, and `ns.whoami()` after `ns.login(service_account=…)` shows the person under `push`.
+
+The CLI token lasts about 12 hours from sign-in. kaniko pushes last, so a build whose `timeout` runs past the push token's end is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
 
 To set up `image-pusher` once (placeholders in `<>`):
 

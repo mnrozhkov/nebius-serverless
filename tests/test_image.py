@@ -502,6 +502,9 @@ class _Backend(SdkImageBackend):
         self.impersonates = impersonates
         self.exchanged: list[tuple[str, str]] = []
 
+    def _person(self) -> str:
+        return "me"
+
     def _token(self) -> tuple[str, datetime | None]:
         return "own-token", datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
 
@@ -530,27 +533,41 @@ def test_push_login_impersonates_image_pusher() -> None:
     backend = _Backend("serviceaccount-pusher", impersonates=True)
     login = backend.push_login("project-1", HOST)
     assert backend.exchanged == [("serviceaccount-pusher", "own-token")]
-    assert login.who == "service account image-pusher"
+    assert login.who == "service account image-pusher (through me)"
     assert _password(login) == "pusher-token"
     assert login.expires == datetime(2026, 1, 1, 11, tzinfo=timezone.utc)
     assert "pusher-token" not in repr(login)
 
 
-def test_push_login_falls_back_when_impersonation_is_refused() -> None:
+def test_push_login_is_refused_when_impersonation_is_refused() -> None:
+    # Never the person's own token where the project has image-pusher.
     backend = _Backend("serviceaccount-pusher", impersonates=False)
-    login = backend.push_login("project-1", HOST)
-    assert login.who == (
-        "the account in use (cannot impersonate image-pusher)"
-    )
-    assert _password(login) == "own-token"
+    with pytest.raises(ns.AccessError, match="may not impersonate"):
+        backend.push_login("project-1", HOST)
 
 
 def test_push_login_without_image_pusher_uses_the_callers_token() -> None:
     backend = _Backend(None, impersonates=True)
     login = backend.push_login("project-1", HOST)
     assert backend.exchanged == []
-    assert login.who == (
-        "the account in use (no image-pusher service account)"
-    )
+    assert login.who == "me (no image-pusher service account)"
     assert _password(login) == "own-token"
     assert backend.push_as("project-1") == login.who
+
+
+def test_a_service_account_never_pushes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nebius_serverless.core import account as account_module
+    from nebius_serverless.core import push
+    from nebius_serverless.core import session as session_module
+
+    monkeypatch.setattr(session_module, "push_sdk", lambda profile=None: 1)
+    monkeypatch.setattr(
+        account_module,
+        "_account",
+        lambda sdk: {"kind": "service_account", "name": "ns-pipeline"},
+    )
+    with pytest.raises(ns.AccessError, match="not pushed as a service"):
+        push.person(None)
+    assert SdkImageBackend(None).push_as("project-1").startswith("nobody")

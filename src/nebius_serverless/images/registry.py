@@ -8,9 +8,11 @@ import json
 import os
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
+from ..core import push
+from ..core.push import PUSHER_NAME
 from ..errors import (
     AccessError,
     TransportError,
@@ -20,12 +22,7 @@ from ..errors import (
 )
 
 REGISTRY_NAME = "generated-images"
-PUSHER_NAME = "image-pusher"
-_TOKEN_TIMEOUT = 30.0
 _OPERATION = "build"
-_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
-_ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"  # noqa: S105
-_SUBJECT_ID = "urn:nebius:params:oauth:token-type:subject_identifier"
 
 _lock = threading.Lock()
 _registries: dict[tuple[int, str, str], "Registry"] = {}
@@ -140,24 +137,40 @@ class SdkImageBackend:
     def push_login(self, project: str, host: str) -> PushLogin:
         """A kaniko registry login for one build.
 
-        The token is ``image-pusher``'s, minted from the credentials in
-        use when the project has that service account and they may
-        impersonate it, so the build can touch only registries. Otherwise
-        it is the caller's own token. Either lasts as long as the
-        caller's token does.
+        The build pushes as a person: you, or after
+        ``ns.login(service_account=...)`` the person who called it (its
+        launcher), never a service account. When the project has an
+        ``image-pusher`` service account, the token is its own, minted
+        by impersonation, so the build can touch only registries; when
+        that is refused, so is the build. Without ``image-pusher`` the
+        token is the person's own. Either lasts at most as long as the
+        person's token does.
         """
+        person = self._person()
         token, expires = self._token()
         pusher, why = self._pusher(project)
-        who = "the account in use"
-        if pusher is not None:
-            minted = self._impersonate(pusher, token)
-            if minted is None:
-                why = f"cannot impersonate {PUSHER_NAME}"
-            else:
-                token, expires = minted
-                who, why = f"service account {PUSHER_NAME}", ""
+        if pusher is None:
+            return PushLogin(
+                who=f"{person} ({why})",
+                expires=expires,
+                config=_docker_config(host, token),
+            )
+        minted = self._impersonate(pusher, token)
+        if minted is None:
+            raise AccessError(
+                f"{person} may not impersonate {PUSHER_NAME}, and in this "
+                f"project images are pushed only as {PUSHER_NAME}.",
+                operation=_OPERATION,
+                project=project,
+                recovery=(
+                    "Build the image as someone with the admin role on the "
+                    "project or tenant, who may impersonate it: run this "
+                    "as them, or ns.Image(...).build() once."
+                ),
+            )
+        token, expires = minted
         return PushLogin(
-            who=f"{who} ({why})" if why else who,
+            who=f"service account {PUSHER_NAME} (through {person})",
             expires=expires,
             config=_docker_config(host, token),
         )
@@ -165,68 +178,25 @@ class SdkImageBackend:
     def push_as(self, project: str) -> str:
         """Who a build would push as, for a dry run. Mints nothing, so
         a refused impersonation shows only on the build."""
+        try:
+            person = self._person()
+        except AccessError as exc:
+            return f"nobody: {str(exc.args[0])}"
         pusher, why = self._pusher(project)
         if pusher is not None:
-            return f"service account {PUSHER_NAME}"
-        return f"the account in use ({why})"
+            return f"service account {PUSHER_NAME} (through {person})"
+        return f"{person} ({why})"
+
+    def _person(self) -> str:
+        return push.person(self._profile)
 
     def _pusher(self, project: str) -> tuple[str | None, str]:
-        """``image-pusher``'s id, or ``None`` and why not."""
-        from nebius.aio.service_error import RequestError
-        from nebius.api.nebius.iam.v1 import (
-            GetServiceAccountByNameRequest,
-            ServiceAccountServiceClient,
-        )
-
-        request = GetServiceAccountByNameRequest(
-            parent_id=project, name=PUSHER_NAME
-        )
-        try:
-            found = (
-                ServiceAccountServiceClient(self._sdk())
-                .get_by_name(request)
-                .wait()
-            )
-        except RequestError as exc:
-            if _code_of(exc) == "NOT_FOUND":
-                return None, f"no {PUSHER_NAME} service account"
-            return None, f"cannot look up {PUSHER_NAME}"
-        return str(found.metadata.id), ""
+        return push.find_pusher(self._sdk(), project)
 
     def _impersonate(
         self, service_account: str, actor: str
     ) -> tuple[str, datetime | None] | None:
-        """Exchange ``actor`` for the service account's token, or
-        ``None`` when IAM refuses (only admins may impersonate)."""
-        from nebius.aio.authorization.options import OPTION_TYPE, Types
-        from nebius.aio.service_error import RequestError
-        from nebius.api.nebius.iam.v1 import (
-            ExchangeTokenRequest,
-            TokenExchangeServiceClient,
-        )
-
-        request = ExchangeTokenRequest(
-            grant_type=_EXCHANGE,
-            requested_token_type=_ACCESS_TOKEN,
-            subject_token=service_account,
-            subject_token_type=_SUBJECT_ID,
-            actor_token=actor,
-            actor_token_type=_ACCESS_TOKEN,
-        )
-        try:
-            response = (
-                TokenExchangeServiceClient(self._sdk())
-                .exchange(request, auth_options={OPTION_TYPE: Types.DISABLE})
-                .wait()
-            )
-        except RequestError:
-            return None
-        token = str(response.access_token or "")
-        if not token:
-            return None
-        seconds = int(response.expires_in or 0)
-        expires = _now() + timedelta(seconds=seconds) if seconds else None
-        return token, expires
+        return push.impersonate(self._sdk(), service_account, actor)
 
     def _get_by_name(self, project: str) -> Registry | None:
         from nebius.aio.service_error import RequestError
@@ -256,25 +226,7 @@ class SdkImageBackend:
         return Registry(id=registry_id, host=host)
 
     def _token(self) -> tuple[str, datetime | None]:
-        sdk = self._sdk()
-        try:
-            token = sdk.get_token_sync(  # type: ignore[attr-defined]
-                timeout=_TOKEN_TIMEOUT
-            )
-            value = token.token
-        except Exception:
-            raise AccessError(
-                "Could not get an access token to push the image.",
-                operation=_OPERATION,
-            ) from None
-        if not isinstance(value, str) or value == "":
-            raise AccessError(
-                "The credentials in use give no access token, so the "
-                "build cannot push.",
-                operation=_OPERATION,
-            )
-        expires = getattr(token, "expiration", None)
-        return value, expires if isinstance(expires, datetime) else None
+        return push.token(self._profile)
 
     def _sdk(self) -> Any:
         from ..core.session import get_sdk
