@@ -35,7 +35,7 @@ ENDPOINT_ALLOWED = frozenset(
 )
 _TOKEN_IN_YAML = (
     "token is not accepted in YAML, because YAML files are often "
-    "committed. Store the token in MysteryBox and set token_secret, or "
+    "committed. Store the token in SecretStash and set token_secret, or "
     "pass token= in Python."
 )
 

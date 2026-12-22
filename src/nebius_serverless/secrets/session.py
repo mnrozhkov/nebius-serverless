@@ -274,7 +274,7 @@ def _read_key(name: str) -> tuple[str, str]:
             recovery=(
                 "Generate a key and store it there: nebius iam "
                 "auth-public-key generate --service-account-id <id> "
-                "--output key.json, then nebius mysterybox secret create "
+                "--output key.json, then nebius secretstash secret create "
                 f"--name {name} with the file's text as its one entry."
             ),
         ) from None

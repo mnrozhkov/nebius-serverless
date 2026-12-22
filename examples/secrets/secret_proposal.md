@@ -209,12 +209,12 @@ A service account's key, in `sa-key-<name>`:
 ```bash
 nebius iam auth-public-key generate --service-account-id serviceaccount-… \
   --expires-at 2027-03-31T00:00:00Z --output key.json
-nebius mysterybox secret create --parent-id project-… --name sa-key-pipeline \
+nebius secretstash secret create --parent-id project-… --name sa-key-pipeline \
   --secret-version-payload "[{\"key\": \"key\", \"string_value\": $(jq -Rs . key.json)}]"
 rm key.json
 ```
 
-The account needs `mysterybox.payload-viewer` on the project to read its own
+The account needs `secretstash.payload-viewer` on the project to read its own
 key and the secrets its tasks use.
 
 The push-only account for image builds:

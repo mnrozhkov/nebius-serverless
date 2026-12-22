@@ -1,6 +1,6 @@
 # Secrets and private images
 
-Keep tokens in MysteryBox instead of `env`. The ids below are placeholders.
+Keep tokens in SecretStash instead of `env`. The ids below are placeholders.
 
 ```python
 job = ns.Job(
@@ -21,7 +21,7 @@ print(job.dry_run())  # (4)!
 ```
 
 1.  Plain values. They are sent on create and left out of dry-run descriptions and exception text. Do not put tokens here.
-2.  Env name to MysteryBox id: a secret id (`mbsec-…`, the latest version) or a version id (`mbsecver-…`). The container gets the payload entry whose key matches the name, or the first entry. Names must not repeat an `env` key.
+2.  Env name to SecretStash id: a secret id (`mbsec-…`, the latest version) or a version id (`mbsecver-…`). The container gets the payload entry whose key matches the name, or the first entry. Names must not repeat an `env` key.
 3.  A secret **version** id for a private image registry. Its payload must have `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`. A secret id (`mbsec-…`) raises `ValidationError` here, because the API pins registry credentials to one version.
 4.  The description shows secret ids, never values. Secret values never reach the client.
 
@@ -56,7 +56,7 @@ Use `from_file` and `from_value` for your own, short-lived or development creden
 
 ## Endpoints
 
-An endpoint takes the same `working_dir`, `secrets`, `registry_secret`, and `spot_policy`. `token_secret` reads the bearer token from a secret whose payload has `AUTH_TOKEN`, so the token stays the same across creates. `Endpoint.token` is then `None`; clients read the token from MysteryBox.
+An endpoint takes the same `working_dir`, `secrets`, `registry_secret`, and `spot_policy`. `token_secret` reads the bearer token from a secret whose payload has `AUTH_TOKEN`, so the token stays the same across creates. `Endpoint.token` is then `None`; clients read the token from SecretStash.
 
 ```python
 endpoint = ns.Endpoint(

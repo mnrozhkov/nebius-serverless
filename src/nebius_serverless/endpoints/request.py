@@ -216,7 +216,7 @@ def validate_token_secret(
     auth: str,
     token: str | None,
 ) -> str | None:
-    """A MysteryBox secret holding ``AUTH_TOKEN``. Excludes ``token``."""
+    """A SecretStash secret holding ``AUTH_TOKEN``. Excludes ``token``."""
     if token_secret is None:
         return None
     value = validate_secret_ref(

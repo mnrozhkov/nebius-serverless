@@ -92,7 +92,7 @@ start pipelines with `ns.login(service_account="pipeline")`.
 ```bash
 for group in $RUNNERS $DEVS; do
   nebius iam access-permit create --parent-id $group --resource-id $KEY \
-    --role mysterybox.payload-viewer
+    --role secretstash.payload-viewer
 done
 ```
 
@@ -118,7 +118,7 @@ PREFECT=$(nebius secretstash secret create --parent-id $PROJECT --name prefect \
 for secret in $MLFLOW $PREFECT; do
   for group in $RUNNERS $DEVS; do
     nebius iam access-permit create --parent-id $group --resource-id $secret \
-      --role mysterybox.payload-viewer
+      --role secretstash.payload-viewer
   done
 done
 ```
@@ -150,7 +150,7 @@ nebius iam access-permit create --parent-id $PUSHERS --resource-id $PROJECT --ro
 Only an `admin` of the project or tenant may exchange a token for another
 account's (impersonation). To let everyone else build, keep a key of
 `image-pusher` in SecretStash as `sa-key-image-pusher` and grant
-`mysterybox.payload-viewer` on it to those who build. ns makes an
+`secretstash.payload-viewer` on it to those who build. ns makes an
 `image-pusher` token from it (12 hours) on the builder's machine; the key
 never goes to a job. Give the key an expiry and rotate it when a builder
 leaves: whoever copied it may push images until then.
@@ -163,7 +163,7 @@ PUSHKEY=$(nebius secretstash secret create --parent-id $PROJECT --name sa-key-im
   --format json | jq -r .metadata.id)
 rm key.json
 nebius iam access-permit create --parent-id $DEVS --resource-id $PUSHKEY \
-  --role mysterybox.payload-viewer
+  --role secretstash.payload-viewer
 ```
 
 Where `image-pusher` exists, a build that gets no `image-pusher` token
@@ -201,7 +201,7 @@ What each failure means:
 | --- | --- |
 | `There is no key secret sa-key-pipeline` | step 2; the name must be `sa-key-` plus the account's name |
 | `stores … as binary` | re-create the version with `string_value` |
-| `AccessError` reading a secret | step 2 or 3: `mysterybox.payload-viewer` on that secret |
+| `AccessError` reading a secret | step 2 or 3: `secretstash.payload-viewer` on that secret |
 | `may not use the task bucket` | step 1 or 2: `editor` on the project |
 | `cannot read its own key` (flow submit) | step 2: the payload permit for `pipeline-runners` |
 
@@ -232,7 +232,7 @@ flow.submit()
   be restored for 30 days; a leaked key stays valid until it is revoked in
   IAM (`nebius iam auth-public-key`).
 - **No tenant-wide roles** for service accounts, and no project-wide
-  `mysterybox.payload-viewer`: either lets one leaked key reach far more
+  `secretstash.payload-viewer`: either lets one leaked key reach far more
   than it needs.
 - **Upgrading from 0.3**: the secrets `generated-images-push`,
   `generated-tasks-credentials` and `ns-flow-*` are no longer written and

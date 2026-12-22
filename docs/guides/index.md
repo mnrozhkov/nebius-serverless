@@ -6,7 +6,7 @@ One page per question that cuts across the examples.
 
 - [Choose a machine and pricing](machines.md): GPU and CPU selectors, on-demand or spot, restarts, and preemption.
 - [Storage and files](storage.md): mount buckets, size the disk and `/dev/shm`, and send small files.
-- [Secrets and private images](secrets.md): MysteryBox secrets as env variables, private registries, and endpoint tokens.
+- [Secrets and private images](secrets.md): SecretStash secrets as env variables, private registries, and endpoint tokens.
 
 ## Execution and recovery
 

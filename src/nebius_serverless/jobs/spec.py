@@ -80,7 +80,7 @@ class JobSpec(SpecModel):
             ``{"WANDB_MODE": "offline"}``. Values are hidden from
             ``repr``, dry-run output, error text and
             ``to_dict(redact=True)``. Use ``secrets`` for tokens.
-        secrets: Environment variables read from MysteryBox, e.g.
+        secrets: Environment variables read from SecretStash, e.g.
             ``{"HF_TOKEN": "mbsec-..."}``. Each value is a secret id
             (``mbsec-``, latest version) or a version id
             (``mbsecver-``). The variable gets the payload entry whose
@@ -95,7 +95,7 @@ class JobSpec(SpecModel):
             CPU machine sends none, as the CLI's ``--shm-size`` does.
         working_dir: Container working directory, e.g. ``"/workspace"``.
             At most 128 characters. Defaults to the image ``WORKDIR``.
-        registry_secret: MysteryBox secret version id (``mbsecver-...``)
+        registry_secret: SecretStash secret version id (``mbsecver-...``)
             for a private image registry. The payload must have
             ``REGISTRY_USERNAME`` and ``REGISTRY_PASSWORD``. Unlike
             ``secrets``, a secret id (``mbsec-``) is rejected: the API

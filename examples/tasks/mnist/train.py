@@ -66,7 +66,7 @@ SecretStash secret ``mlflow``, under the keys ``MLFLOW_TRACKING_URI``,
 
 Create each secret once, for example the MLflow one::
 
-    nebius mysterybox secret create --name mlflow \\
+    nebius secretstash secret create --name mlflow \\
       --secret-version-payload '[
         {"key": "MLFLOW_TRACKING_URI", "string_value": "https://..."},
         {"key": "MLFLOW_TRACKING_USERNAME", "string_value": "admin"},

@@ -71,8 +71,8 @@ Building an `Endpoint` contacts nothing. `create()` sends the endpoint once and 
 | `name` | no | The label shown in the console. When omitted, each `create()` makes a new `endpoint-<12 hex>` name. [Details](jobs.md#name) |
 | `working_dir` | no | Container working directory, at most 128 characters. Defaults to the image `WORKDIR`. |
 | `env` | no | `dict[str, str]`. Values never appear in dry runs or errors. Use `secrets` for tokens. |
-| `secrets` | no | `dict[str, str]` of variable name to MysteryBox id (`mbsec-…` or `mbsecver-…`). [Details](jobs.md#secrets) |
-| `registry_secret` | no | MysteryBox version id (`mbsecver-…`) for a private image registry. [Details](jobs.md#registry_secret) |
+| `secrets` | no | `dict[str, str]` of variable name to SecretStash id (`mbsec-…` or `mbsecver-…`). [Details](jobs.md#secrets) |
+| `registry_secret` | no | SecretStash version id (`mbsecver-…`) for a private image registry. [Details](jobs.md#registry_secret) |
 | `volumes` | no | Mount strings, such as `s3://<bucket name>:/data:ro`. Mode `ro` or `rw` (default). [Details](jobs.md#volumes) |
 | `inject_files` | no | `local_path:container_path` strings. Each file is read on create, at most 64 KiB. [Details](jobs.md#inject_files) |
 
@@ -84,7 +84,7 @@ Building an `Endpoint` contacts nothing. `create()` sends the endpoint once and 
 | `ports` | one of | Several ports in the CLI's `--container-port` syntax, such as `[8000, "6379/tcp"]`. Pass exactly one of `port` and `ports`. [Details](#ports) |
 | `auth` | no | `"token"` (default): callers send `Authorization: Bearer <token>`. `"none"`: a public URL that anyone who has it can call, at your cost. [Details](#auth) |
 | `token` | no | Bearer token for `auth="token"`. When omitted, each create generates one and sets `Endpoint.token`. [Details](#token) |
-| `token_secret` | no | MysteryBox id whose payload has `AUTH_TOKEN`, in place of `token`. [Details](#token_secret) |
+| `token_secret` | no | SecretStash id whose payload has `AUTH_TOKEN`, in place of `token`. [Details](#token_secret) |
 
 **Machine**
 
@@ -257,7 +257,7 @@ endpoint.reveal_token() -> str | None
 await endpoint.reveal_token_async() -> str | None
 ```
 
-Fetches the endpoint once and returns its bearer token, and sets `endpoint.token`. Nebius's `Get` returns `spec.auth_token` to anyone allowed to read the endpoint (checked live on 19 November 2026), so a handle loaded with `endpoints.get` can recover the token after a restart. Returns `None` for a public endpoint and for one that reads its token from MysteryBox (`token_secret`). The value is never logged, and `record` never holds it.
+Fetches the endpoint once and returns its bearer token, and sets `endpoint.token`. Nebius's `Get` returns `spec.auth_token` to anyone allowed to read the endpoint (checked live on 19 November 2026), so a handle loaded with `endpoints.get` can recover the token after a restart. Returns `None` for a public endpoint and for one that reads its token from SecretStash (`token_secret`). The value is never logged, and `record` never holds it.
 
 ### `Endpoint.display`
 
@@ -321,7 +321,7 @@ ns.EndpointSpec.from_yaml(path) -> EndpointSpec
 
 Load a schema-version-1 endpoint document. Relative strings inside the document are not expanded.
 
-The keys are `schema_version`, `kind`, and the same keys as the parameters, except `profile`, `project`, `inject_files` and `token`. `schema_version` must be `1` and `kind` must be `endpoint`. A `kind: job` document is rejected and points at `JobSpec.from_yaml`; `JobSpec.from_yaml` does the same for `kind: endpoint`. `command` may be omitted; when present it is a list of strings. `port` is an integer, `ports` is a list in the Python form, and only one of them may be set. `gpu` may be omitted for CPU; `gpu: cpu` is rejected. `env` values are treated like the Python values. A `token` key raises `ValidationError`, because YAML files are often committed: store the token in MysteryBox and set `token_secret`, or pass `token=` in Python. The error never contains the value. What else a document may not hold is in [YAML and the CLI](../guides/yaml-cli.md).
+The keys are `schema_version`, `kind`, and the same keys as the parameters, except `profile`, `project`, `inject_files` and `token`. `schema_version` must be `1` and `kind` must be `endpoint`. A `kind: job` document is rejected and points at `JobSpec.from_yaml`; `JobSpec.from_yaml` does the same for `kind: endpoint`. `command` may be omitted; when present it is a list of strings. `port` is an integer, `ports` is a list in the Python form, and only one of them may be set. `gpu` may be omitted for CPU; `gpu: cpu` is rejected. `env` values are treated like the Python values. A `token` key raises `ValidationError`, because YAML files are often committed: store the token in SecretStash and set `token_secret`, or pass `token=` in Python. The error never contains the value. What else a document may not hold is in [YAML and the CLI](../guides/yaml-cli.md).
 
 ### Changing a spec
 
@@ -335,5 +335,5 @@ Things you might look for, and what to use instead:
 - **Logs.** Use the Nebius CLI or the web console. This package does not stream them.
 - **A context manager that deletes on exit.** A process that dies would leave the endpoint billing, and the API has no remote lifetime to enforce. Call `delete()` in a `finally`, as [First endpoint](../quickstarts/first-endpoint.md) does.
 - **A public IP** (`--public`). The managed `https://` URL doesn't need one.
-- **Secret names.** `secrets`, `token_secret` and `registry_secret` take MysteryBox ids, not the names or `ID@VERSION` selectors the CLI resolves.
+- **Secret names.** `secrets`, `token_secret` and `registry_secret` take SecretStash ids, not the names or `ID@VERSION` selectors the CLI resolves.
 - **Scaling and replicas.** One preset is one machine.

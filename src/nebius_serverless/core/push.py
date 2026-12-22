@@ -121,7 +121,7 @@ def mint(profile: str | None, project: str) -> Minted:
         operation=_OPERATION,
         project=project,
         recovery=(
-            f"Ask for mysterybox.payload-viewer on {secret} ({_SETUP}), or "
+            f"Ask for secretstash.payload-viewer on {secret} ({_SETUP}), or "
             "build as an admin."
         ),
     )

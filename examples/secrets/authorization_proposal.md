@@ -27,7 +27,7 @@ each identity may do*, and what ns does when it may not.
 | Access permit | *(group, role, resource)*: tenant, project, or one resource | yes |
 | Default groups | `admins`, `editors`, `viewers`, `auditors`, tenant-wide | yes |
 | General roles | `viewer`, `editor`, `admin` (`auditor` deprecated) | docs |
-| Service roles | narrower: `registry.editor`, `mysterybox.payload-viewer`, `storage.object-editor`, `storage.editor`, … | yes, in use in the tenant |
+| Service roles | narrower: `registry.editor`, `secretstash.payload-viewer`, `storage.object-editor`, `storage.editor`, … | yes, in use in the tenant |
 | Per-resource grants | a permit on one registry, one bucket, or **one secret** | yes: all three exist in the tenant |
 | Impersonation | exchange your token for a service account's | yes; the docs require **admin** in the tenant or project |
 
@@ -38,7 +38,7 @@ Two consequences shape the rest:
   creates jobs gets a project-wide `editor`; narrowing happens through
   *where* it is granted (one project) and through separate service roles
   for secrets.
-- **Secret payloads are a separate right.** `mysterybox.payload-viewer`
+- **Secret payloads are a separate right.** `secretstash.payload-viewer`
   is granted on its own; an account that is denied it cannot read values
   even with other roles (the `image-pusher` token was denied listing
   secrets).
@@ -52,12 +52,12 @@ it.
 | Operation | Needs | Role |
 | --- | --- | --- |
 | `ns.Job(...).create()`, `ns.Endpoint(...)` | create jobs / endpoints in the project | `editor` on the project |
-| … with `secrets={NAME: id}` or `ns.Secret.existing` | read those secrets' payloads | `mysterybox.payload-viewer` on each secret (or the project) |
+| … with `secrets={NAME: id}` or `ns.Secret.existing` | read those secrets' payloads | `secretstash.payload-viewer` on each secret (or the project) |
 | `ns.Task(...).submit()` | jobs, plus the task bucket `ns-workspace-<project>` (create once, read/write objects: over S3 with the identity's own token from your machine, no access key; mounted in jobs) | `editor` on the project, or `storage.object-editor` on the bucket for the objects |
 | `ns.Image(...).build()` | jobs, the `generated-images` registry (create once, list) | `editor` on the project |
 | … the push itself | push to the registry | `image-pusher` with `registry.editor`, or your own rights |
 | … impersonating `image-pusher` | the token exchange | `admin` in the project or tenant |
-| `ns.login(service_account="name")` | read `sa-key-<name>` | `mysterybox.payload-viewer` on that secret |
+| `ns.login(service_account="name")` | read `sa-key-<name>` | `secretstash.payload-viewer` on that secret |
 | a flow job, as the service account | jobs, the task bucket, its own key, its tasks' secrets | `editor` on the project + `payload-viewer` on those secrets |
 | `ns.whoami()` | read your own account | any |
 | `from_file`, `from_value` | nothing beyond creating the job | — |
@@ -73,9 +73,9 @@ All groups live in the project; no tenant-wide grants.
 
 | Group | Members | Permits |
 | --- | --- | --- |
-| `<project>-developers` | people who run ns | `editor` on the project; `mysterybox.payload-viewer` on the shared secrets (`mlflow`, `prefect`, …) |
+| `<project>-developers` | people who run ns | `editor` on the project; `secretstash.payload-viewer` on the shared secrets (`mlflow`, `prefect`, …) |
 | `<project>-admins` | people who manage keys and accounts | `admin` on the project (also allows impersonating `image-pusher`) |
-| `pipeline-runners` | the pipeline service account | `editor` on the project; `mysterybox.payload-viewer` on `sa-key-<name>` and the secrets its tasks use |
+| `pipeline-runners` | the pipeline service account | `editor` on the project; `secretstash.payload-viewer` on `sa-key-<name>` and the secrets its tasks use |
 | `image-pushers` | `image-pusher` | `registry.editor` on the project (or on `generated-images` only) |
 | `ci-runners` | the CI service account | as `pipeline-runners`, with its own key |
 
@@ -86,7 +86,7 @@ nebius iam group-membership create --parent-id group-… --member-id serviceacco
 nebius iam access-permit create --parent-id group-… --resource-id project-… --role editor
 # one secret only
 nebius iam access-permit create --parent-id group-… --resource-id mbsec-… \
-  --role mysterybox.payload-viewer
+  --role secretstash.payload-viewer
 ```
 
 Rules of thumb:
@@ -152,7 +152,7 @@ Proposed:
   `editor` on the **whole tenant**. Its key, handed to every flow job, can
   change any project in the tenant. Recommended: remove it from `editors`
   and give it `pipeline-runners` (section 3).
-- `mysterybox.payload-viewer` is granted on the whole project, so every
+- `secretstash.payload-viewer` is granted on the whole project, so every
   member of that group can read every `sa-key-*` secret. Recommended:
   per-secret grants for keys.
 - `image-pusher` works as intended: `registry.editor` on the project; its

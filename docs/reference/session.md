@@ -52,7 +52,7 @@ The key secret is made once, for example:
 ```bash
 nebius iam auth-public-key generate --service-account-id serviceaccount-… \
   --expires-at 2027-03-31T00:00:00Z --output key.json
-nebius mysterybox secret create --parent-id project-… --name sa-key-perfect-pipeline \
+nebius secretstash secret create --parent-id project-… --name sa-key-perfect-pipeline \
   --secret-version-payload "[{\"key\": \"key\", \"string_value\": $(jq -Rs . key.json)}]"
 rm key.json
 ```

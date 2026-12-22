@@ -69,7 +69,7 @@ The build job gets one short-lived token, injected as kaniko's `config.json`. No
 The token of the service account the process runs as never reaches a build job. The push credentials are yours, or, after `ns.login(service_account=…)`, those of the person who called it.
 
 - **With an `image-pusher` service account** in the project, the token is always that account's, so a build can touch only registries, not jobs, secrets or buckets. ns makes it in one of two ways, in this order:
-  1. From `image-pusher`'s key in the SecretStash secret `sa-key-image-pusher`, read with the push credentials. Anyone with `mysterybox.payload-viewer` on that secret can build; no admin role is needed. The key must sign in as `image-pusher` itself, and it never leaves your machine: only the token (12 hours) goes to the build job.
+  1. From `image-pusher`'s key in the SecretStash secret `sa-key-image-pusher`, read with the push credentials. Anyone with `secretstash.payload-viewer` on that secret can build; no admin role is needed. The key must sign in as `image-pusher` itself, and it never leaves your machine: only the token (12 hours) goes to the build job.
   2. By impersonating `image-pusher`, which needs the admin role in the project or tenant.
 
   When neither works, the build is refused: the person's own token is never used where `image-pusher` exists. So is a build when `image-pusher` cannot be looked up. `ns.login` checks this at once and fails ([`login`](session.md#login)); `ns.login(image_pusher="<name>")` names another push account, and `image_pusher=None` turns builds off.
@@ -88,7 +88,7 @@ nebius iam group-membership create --parent-id <group-id> --member-id <image-pus
 nebius iam access-permit create --parent-id <group-id> --resource-id <project-id> --role registry.editor
 ```
 
-`registry.editor` covers the project's registries only. Check with `nebius iam whoami -I <image-pusher-id>`. To let non-admins build, store its key as `sa-key-image-pusher` and grant `mysterybox.payload-viewer` on that secret to those who build ([Project setup](../guides/project-setup.md)).
+`registry.editor` covers the project's registries only. Check with `nebius iam whoami -I <image-pusher-id>`. To let non-admins build, store its key as `sa-key-image-pusher` and grant `secretstash.payload-viewer` on that secret to those who build ([Project setup](../guides/project-setup.md)).
 
 ## Limits
 

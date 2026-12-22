@@ -47,8 +47,8 @@ RUNNERS=$(group ns-pipeline-runners)
 member "$RUNNERS" "$SA"
 permit "$RUNNERS" "$PROJECT" editor
 SA_KEY=$(key_secret "$SA" "$PIPELINE")
-permit "$RUNNERS" "$SA_KEY" mysterybox.payload-viewer
-permit "$DEVS" "$SA_KEY" mysterybox.payload-viewer
+permit "$RUNNERS" "$SA_KEY" secretstash.payload-viewer
+permit "$DEVS" "$SA_KEY" secretstash.payload-viewer
 
 # 3. The push account: registry.editor on generated-images only
 nebius registry create --parent-id "$PROJECT" --name generated-images >/dev/null
@@ -59,7 +59,7 @@ PUSHERS=$(group ns-image-pushers)
 member "$PUSHERS" "$PUSHER"
 permit "$PUSHERS" "$REGISTRY" registry.editor
 PUSHER_KEY=$(key_secret "$PUSHER" image-pusher)
-permit "$DEVS" "$PUSHER_KEY" mysterybox.payload-viewer
+permit "$DEVS" "$PUSHER_KEY" secretstash.payload-viewer
 
 echo "Done. Keys expire $EXPIRES. Run flows with:"
 echo "  ns.login(service_account=\"$PIPELINE\")"

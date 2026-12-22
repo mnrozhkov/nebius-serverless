@@ -434,7 +434,7 @@ class Endpoint:
         Nebius returns ``spec.auth_token`` to anyone allowed to read the
         endpoint, so a handle from ``endpoints.get`` can recover the
         token after a restart. Also sets ``token``. ``None`` when the
-        endpoint is public or reads its token from MysteryBox
+        endpoint is public or reads its token from SecretStash
         (``token_secret``). One fetch; the value is never logged or
         kept in ``record``.
         """

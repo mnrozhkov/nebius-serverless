@@ -245,8 +245,8 @@ def _raise(exc: object, action: str, project: str | None) -> Any:
             recovery=(
                 "Storing a secret needs the SecretStash editor role on the "
                 "project; reading one, or giving it to a job, the "
-                "payload-viewer role (mysterybox.* in the current SDK, "
-                "secretstash.* after the rename). Run ns.whoami() to see "
+                "payload-viewer role (secretstash.payload-viewer). Run "
+                "ns.whoami() to see "
                 "the account in use."
             ),
             status_code=code,

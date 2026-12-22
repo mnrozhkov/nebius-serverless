@@ -1126,7 +1126,7 @@ def _token_parts(endpoint_id: str) -> list[tuple[str, str]]:
         (plain_text(endpoint_id), "bold cyan"),
         (
             ". It is in endpoint.token; reveal_token() fetches it again. "
-            "Use token_secret= to manage it in MysteryBox.",
+            "Use token_secret= to manage it in SecretStash.",
             "yellow",
         ),
     ]
