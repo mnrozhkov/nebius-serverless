@@ -5,7 +5,16 @@ a service account for pipelines, the shared secrets, and an account for
 image pushes. A project admin runs these steps; afterwards each developer
 only needs to [install and sign in](../quickstarts/install.md).
 
-The commands use the Nebius CLI and `jq`. Set the project once:
+All of steps 1, 2 and 4 in one script, which makes the developers group,
+the pipeline service account and `image-pusher` with their keys and
+grants (shared secrets, step 3, stay yours to add):
+
+```bash
+examples/setup/new_project.sh project-… pipeline useraccount-… useraccount-…
+```
+
+The steps below say what it does, one by one. The commands use the Nebius
+CLI and `jq`. Set the project once:
 
 ```bash
 PROJECT=project-…            # nebius iam project list
