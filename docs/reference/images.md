@@ -66,14 +66,18 @@ The awaited twin of `build`, with the same arguments. Cancelling the await does 
 
 The build job gets one short-lived token, injected as kaniko's `config.json`. Nothing is stored in SecretStash, so there is nothing to delete after the build.
 
-A build always pushes as a person: you, or, after `ns.login(service_account=…)`, the person who called it. The service account the process runs as never pushes, so its token never reaches a build job. A process that signed in with a key only (a flow job, CI) cannot build: build the image first, as you.
+The token of the service account the process runs as never reaches a build job. The push credentials are yours, or, after `ns.login(service_account=…)`, those of the person who called it.
 
-- **With an `image-pusher` service account** in the project, the token is that account's: the person's credentials are exchanged for it (impersonation), so a build can touch only registries, not jobs, secrets or buckets. Impersonating needs the admin role in the project or tenant. When it is refused, so is the build: the person's own token is never used where `image-pusher` exists. `ns.login(service_account=…)` warns at once when your builds would be refused.
-- **Without one**, the token is the person's own.
+- **With an `image-pusher` service account** in the project, the token is always that account's, so a build can touch only registries, not jobs, secrets or buckets. ns makes it in one of two ways, in this order:
+  1. From `image-pusher`'s key in the SecretStash secret `sa-key-image-pusher`, read with the push credentials. Anyone with `mysterybox.payload-viewer` on that secret can build; no admin role is needed. The key must sign in as `image-pusher` itself, and it never leaves your machine: only the token (12 hours) goes to the build job.
+  2. By impersonating `image-pusher`, which needs the admin role in the project or tenant.
 
-The build message says which: `Building <ref> as service account image-pusher (through <you>).` `dry_run()` shows the same under `push_as`, and `ns.whoami()` after `ns.login(service_account=…)` shows the person under `push`.
+  When neither works, the build is refused: the person's own token is never used where `image-pusher` exists. So is a build when `image-pusher` cannot be looked up. `ns.login(service_account=…)` warns at once when your builds would be refused.
+- **Without one**, the token is the person's own. A process that runs as a service account cannot build then.
 
-The CLI token lasts about 12 hours from sign-in. kaniko pushes last, so a build whose `timeout` runs past the push token's end is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
+The build message says which: `Building <ref> as service account image-pusher (key in sa-key-image-pusher).` `dry_run()` shows who would push under `push_as`, and `ns.whoami()` after `ns.login(service_account=…)` shows the person under `push`.
+
+A token lasts about 12 hours. kaniko pushes last, so a build whose `timeout` runs past the push token's end is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
 
 To set up `image-pusher` once (placeholders in `<>`):
 
@@ -84,7 +88,7 @@ nebius iam group-membership create --parent-id <group-id> --member-id <image-pus
 nebius iam access-permit create --parent-id <group-id> --resource-id <project-id> --role registry.editor
 ```
 
-`registry.editor` covers the project's registries only. Check with `nebius iam whoami -I <image-pusher-id>`.
+`registry.editor` covers the project's registries only. Check with `nebius iam whoami -I <image-pusher-id>`. To let non-admins build, store its key as `sa-key-image-pusher` and grant `mysterybox.payload-viewer` on that secret to those who build ([Project setup](../guides/project-setup.md)).
 
 ## Limits
 

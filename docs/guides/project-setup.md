@@ -139,10 +139,27 @@ nebius iam access-permit create --parent-id $PUSHERS --resource-id $PROJECT --ro
 ```
 
 Only an `admin` of the project or tenant may exchange a token for another
-account's (impersonation). Builds by anyone else, including a pipeline
-service account, fall back to the builder's own token and say so. To push
-with `image-pusher` anyway, an admin can build the images once before a
-pipeline runs; the pipeline then reuses them.
+account's (impersonation). To let everyone else build, keep a key of
+`image-pusher` in SecretStash as `sa-key-image-pusher` and grant
+`mysterybox.payload-viewer` on it to those who build. ns makes an
+`image-pusher` token from it (12 hours) on the builder's machine; the key
+never goes to a job. Give the key an expiry and rotate it when a builder
+leaves: whoever copied it may push images until then.
+
+```bash
+nebius iam auth-public-key generate --service-account-id $PUSHER \
+  --expires-at 2027-03-31T00:00:00Z --output key.json
+PUSHKEY=$(nebius secretstash secret create --parent-id $PROJECT --name sa-key-image-pusher \
+  --secret-version-payload "[{\"key\": \"key\", \"string_value\": $(jq -Rs . key.json)}]" \
+  --format json | jq -r .metadata.id)
+rm key.json
+nebius iam access-permit create --parent-id $DEVS --resource-id $PUSHKEY \
+  --role mysterybox.payload-viewer
+```
+
+Where `image-pusher` exists, a build that gets no `image-pusher` token
+(no key to read, and not an admin) is refused; it never falls back to the
+builder's own token.
 
 ## 5. Check it
 
