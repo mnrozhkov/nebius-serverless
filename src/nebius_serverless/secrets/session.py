@@ -25,6 +25,13 @@ from ..errors import AccessError, ValidationError
 from .secret import Secret, _slug
 
 _OP = "login"
+PERSONAL_WARNING = (
+    "Personal token mode: image builds in a project without a push "
+    "account push with your own token, and remote flows carry your token "
+    "in their job until it expires (up to 12 hours). Anyone who can read "
+    "such a job can act as you until then. For team or long runs, use a "
+    "service account and image-pusher (examples/setup/new_project.sh)."
+)
 # Warn when the key has fewer days left than this.
 EXPIRY_WARNING_DAYS = 14
 
@@ -44,6 +51,7 @@ def login(
     profile: str | None = None,
     project: str | None = None,
     image_pusher: str | None = session.DEFAULT_PUSHER,
+    personal_token: bool = False,
     quiet: bool = False,
 ) -> dict[str, object]:
     """Sign in: as you, or as a service account. Returns ``ns.whoami()``.
@@ -72,6 +80,13 @@ def login(
     own token, and a service account's builds are refused.
     ``image_pusher=None`` turns builds off.
 
+    By default your own token never leaves this machine: without a push
+    account, builds are refused, and so are remote flows started as you.
+    ``personal_token=True`` allows both, with one warning: builds push
+    with your token where the project has no push account, and a remote
+    flow job gets your token (as an injected file, until it expires).
+    Not with ``service_account``.
+
     Example::
 
         ns.login(service_account="perfect-pipeline")
@@ -86,13 +101,26 @@ def login(
             "'image-pusher', or None.",
             operation=_OP,
         )
+    if personal_token and service_account is not None:
+        raise ValidationError(
+            "personal_token is for signing in as you; a service account "
+            "renews its own tokens. Pass one of them.",
+            operation=_OP,
+        )
     current = session.settings()
     kept = project if project is not None else current.project
     # You first: the profile, signed in when needed.
-    session.configure(profile=profile, project=kept, image_pusher=image_pusher)
+    session.configure(
+        profile=profile,
+        project=kept,
+        image_pusher=image_pusher,
+        personal_token=bool(personal_token),
+    )
     _ensure_signed_in(profile)
     if service_account is None:
         _check_push()
+        if personal_token:
+            warnings.warn(PERSONAL_WARNING, stacklevel=2)
         from ..core.account import whoami
 
         return whoami(quiet=quiet)
@@ -162,6 +190,7 @@ def configure(
         launcher=current.launcher,
         image_pusher=current.image_pusher,
         push_as=current.push_as,
+        personal_token=current.personal_token,
     )
 
 

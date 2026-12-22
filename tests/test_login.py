@@ -232,10 +232,25 @@ def test_a_key_that_expires_soon_warns(
 # --- handing the identity to a flow job ------------------------------------
 
 
-def _refs(stash: FakeStash | None = None) -> dict[str, str]:
+def _identity(stash: FakeStash | None = None) -> tuple[dict, tuple]:
     driver = SimpleNamespace(operation="PrefectFlow")
     return driver_module.Driver._identity_refs(  # type: ignore[arg-type]
         driver, "project-1", None, None
+    )
+
+
+def _refs(stash: FakeStash | None = None) -> dict[str, str]:
+    return _identity(stash)[0]
+
+
+def _personal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As after ns.login(personal_token=True)."""
+    import dataclasses
+
+    monkeypatch.setattr(
+        session_module,
+        "_settings",
+        dataclasses.replace(session_module.settings(), personal_token=True),
     )
 
 
@@ -264,15 +279,27 @@ def test_a_flow_job_is_refused_when_its_creator_cannot_read_the_key(
         _refs()
 
 
-def test_a_flow_job_started_as_you_gets_a_token_kept_per_account(
+def test_a_flow_job_started_as_you_is_refused_by_default(
     stash: FakeStash, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
-    with pytest.warns(UserWarning, match="cannot renew"):
-        refs = _refs()
-    assert set(refs) == {"NEBIUS_IAM_TOKEN"}
-    names = [item["name"] for item in stash.secrets.values()]
-    assert names == ["ns-flow-token-e00me"]
+    with pytest.raises(ns.ValidationError, match="off by default"):
+        _identity()
+    assert stash.secrets == {}
+
+
+def test_with_personal_token_the_flow_job_gets_your_token_as_a_file(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
+    _personal(monkeypatch)
+    refs, local = _identity()
+    assert refs == {}
+    assert [(item.kind, item.env) for item in local] == [
+        ("value", "NEBIUS_IAM_TOKEN")
+    ]
+    assert "tok" not in repr(local)
+    assert stash.secrets == {}  # no ns-flow-token-* secret any more
 
 
 def test_a_dry_run_says_who_would_create_the_job(stash: FakeStash) -> None:
@@ -391,9 +418,10 @@ def test_a_flow_job_is_refused_when_the_key_expires_before_its_timeout(
     refs = driver_module.Driver._identity_refs  # type: ignore[arg-type]
     with pytest.raises(ns.ValidationError, match="The key in sa-key"):
         refs(driver, "project-1", None, None, 24 * 3600)
-    assert refs(driver, "project-1", None, None, 3600) == {
-        driver_module.KEY_ENV: version
-    }
+    assert refs(driver, "project-1", None, None, 3600) == (
+        {driver_module.KEY_ENV: version},
+        (),
+    )
 
 
 def test_a_flow_job_as_you_is_refused_when_the_token_ends_first(
@@ -404,13 +432,13 @@ def test_a_flow_job_as_you_is_refused_when_the_token_ends_first(
     monkeypatch.setattr(
         driver_module, "access_token_expiry", lambda profile: soon
     )
+    _personal(monkeypatch)
     driver = SimpleNamespace(operation="PrefectFlow")
     refs = driver_module.Driver._identity_refs  # type: ignore[arg-type]
-    with pytest.raises(ns.ValidationError, match="Your access token"):
+    with pytest.raises(ns.ValidationError, match="The access token"):
         refs(driver, "project-1", None, None, 24 * 3600)
-    with pytest.warns(UserWarning, match="token expires: in "):
-        found = refs(driver, "project-1", None, None, 3 * 3600)
-    assert set(found) == {"NEBIUS_IAM_TOKEN"}
+    found, local = refs(driver, "project-1", None, None, 3 * 3600)
+    assert found == {} and [item.env for item in local] == ["NEBIUS_IAM_TOKEN"]
 
 
 def test_a_flow_run_here_as_you_warns(
@@ -420,7 +448,7 @@ def test_a_flow_run_here_as_you_warns(
         driver_module, "access_token_expiry", lambda profile: None
     )
     with pytest.warns(UserWarning) as caught:
-        driver_module.warn_without_service_account(None, remote=False)
+        driver_module.warn_without_service_account(None)
     message = str(caught[0].message)
     assert "runs here as me (useraccount-e00me)" in message
     assert "about 12 hours from sign-in" in message
@@ -434,5 +462,19 @@ def test_flows_run_as_a_service_account_do_not_warn(
     ns.login(service_account="perfect-pipeline", quiet=True)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        driver_module.warn_without_service_account(None, remote=True)
-        driver_module.warn_without_service_account(None, remote=False)
+        driver_module.warn_without_service_account(None)
+
+
+def test_personal_token_warns_once_at_login_and_not_with_a_service_account(
+    stash: FakeStash,
+) -> None:
+    with pytest.warns(UserWarning, match="Personal token mode"):
+        ns.login(personal_token=True, quiet=True)
+    assert session_module.settings().personal_token is True
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        driver_module.warn_without_service_account(None)  # warned already
+    with pytest.raises(ns.ValidationError, match="Pass one of them"):
+        ns.login(service_account="perfect-pipeline", personal_token=True)
+    ns.login(quiet=True)
+    assert session_module.settings().personal_token is False

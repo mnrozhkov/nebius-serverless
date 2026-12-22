@@ -568,6 +568,15 @@ def say(progress: Any, message: str) -> None:
     report(Status(kind="task", message=message), progress)
 
 
+def library_value(value: str, *, env: str) -> Secret:
+    """A value the library itself delivers as one of its own env vars,
+    such as a flow job's ``NEBIUS_IAM_TOKEN``: ``Secret.from_value``
+    without the check that keeps users off those names."""
+    secret = Secret.from_value(value, env="LIBRARY_VALUE")
+    secret.env = secret.name = env
+    return secret
+
+
 def _same(current: Sequence[Entry], wanted: Sequence[Entry]) -> bool:
     def plain(entries: Sequence[Entry]) -> dict[str, bytes]:
         return {

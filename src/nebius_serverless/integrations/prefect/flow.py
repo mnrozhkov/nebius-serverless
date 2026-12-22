@@ -89,17 +89,17 @@ class PrefectFlow:
     your machine, when the flow is submitted. The flow job needs none
     of the tasks' code.
 
-    A flow job starts jobs as the account in use. Its credentials, and
-    the Prefect server's login when there is one, are each kept in a
-    SecretStash secret ``ns-flow-<variable>``, stored once and reused
-    while the value is the same (``ns.Secret``'s storing); they reach the
-    job as environment variables pinned to those versions. After
-    ``ns.login(service_account=...)`` the job gets the key version by
+    A flow job starts jobs as the account in use. After
+    ``ns.login(service_account=...)`` it gets the key version by
     reference and renews its own tokens, so a run may last as long as
-    its timeout. Otherwise it is an access token of yours, which the job
-    cannot renew (a CLI login's token lives 12 hours from when it was
-    issued, not from the submit): ``submit`` warns, and refuses a flow
-    job whose timeout outlives it. A flow run here as you warns too.
+    its timeout. Started as you, it needs ``ns.login(personal_token=
+    True)``: it then gets your access token as an injected file, stored
+    nowhere else, which it cannot renew (a CLI login's token lives 12
+    hours from when it was issued); ``submit`` refuses a flow job whose
+    timeout outlives it. Without ``personal_token`` it is refused. The
+    Prefect server's login, when there is one, is kept in a SecretStash
+    secret ``ns-flow-<variable>``, reused while unchanged, and reaches
+    the job pinned to that version. A flow run here as you warns.
     The login is read from ``PREFECT_API_AUTH_STRING``, from
     your local Prefect settings, or from the file
     ``~/.config/prefect/auth`` (one line, ``user:password``). ``submit``

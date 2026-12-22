@@ -576,6 +576,7 @@
       "profile:KEYWORD_ONLY=None",
       "project:KEYWORD_ONLY=None",
       "image_pusher:KEYWORD_ONLY='image-pusher'",
+      "personal_token:KEYWORD_ONLY=False",
       "quiet:KEYWORD_ONLY=False"
     ]
   },

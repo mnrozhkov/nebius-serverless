@@ -249,10 +249,11 @@ class Driver:
 
         The images are built and the libraries uploaded now, one task
         after another, and not by tasks that start together. A warning
-        when it runs as a person, whose login ends.
+        when it runs as a person, whose login ends (none in personal token
+        mode, which warned at login).
         """
         warn_without_service_account(
-            plain_options(self.options).get("profile"), remote=False
+            plain_options(self.options).get("profile")
         )
         bucket, storage = self.bucket(progress)
         for item in self.tasks.values():
@@ -265,10 +266,13 @@ class Driver:
         profile: str | None,
         progress: Progress,
         timeout: float | None = None,
-    ) -> dict[str, str]:
-        """How the driver job acts as this process's identity, as secret
-        references: the service-account key version ``ns.login`` used, or
-        else the credentials in use, kept in a secret of their own.
+    ) -> tuple[dict[str, str], tuple[Secret, ...]]:
+        """How the driver job acts as this process's identity: secret
+        references and the job's own local secrets. The service-account
+        key version ``ns.login`` used, by reference; else an access token
+        of the account in use, as an injected file (``from_value``), never
+        stored. A person's token is sent only in personal token mode
+        (``ns.login(personal_token=True)``); otherwise the flow is refused.
 
         Refused when what the job signs in with ends before ``timeout``
         (seconds) can: the key's expiry, or an access token's, which the
@@ -309,28 +313,37 @@ class Driver:
                         "as string_value (see ns.login's docs)."
                     ),
                 )
-            return {KEY_ENV: version}
+            return {KEY_ENV: version}, ()
         own = driver_credentials(profile)
-        if TOKEN_ENV in own:
-            _check_lasts(
-                access_token_expiry(profile),
-                timeout,
-                "Your access token",
-                "Sign in as a service account for long runs "
-                "(ns.login(service_account=...)), or pass a shorter timeout.",
-                self.operation,
-            )
         if TOKEN_ENV not in own:
-            return store_credentials(project, profile, own, progress=progress)
-        from ..secrets.secret import _slug
+            refs = store_credentials(project, profile, own, progress=progress)
+            return refs, ()
+        from ..core.account import _account
+        from ..core.session import get_sdk
 
-        account = account_id(profile)
-        name = "ns-flow-token-" + _slug(account.split("-", 1)[-1])
-        refs = store_credentials(
-            project, profile, own, progress=progress, names={TOKEN_ENV: name}
+        person = _account(get_sdk(profile)).get("kind") != "service_account"
+        if person and not settings().personal_token:
+            raise ValidationError(
+                "A remote flow started as you would carry your own token in "
+                "its job, which is off by default.",
+                operation=self.operation,
+                recovery=(
+                    'Sign in as a service account (ns.login(service_account="'
+                    '<name>")), or allow it with ns.login(personal_token=True)'
+                    ", or run the flow here with remote_job=False."
+                ),
+            )
+        _check_lasts(
+            access_token_expiry(profile),
+            timeout,
+            "The access token",
+            "Sign in as a service account for long runs "
+            "(ns.login(service_account=...)), or pass a shorter timeout.",
+            self.operation,
         )
-        warn_without_service_account(profile, remote=True)
-        return refs
+        from ..secrets.secret import library_value
+
+        return {}, (library_value(own[TOKEN_ENV], env=TOKEN_ENV),)
 
     def submit(
         self,
@@ -370,6 +383,13 @@ class Driver:
         options = plain_options(self.options)
         profile = options.get("profile")
         project, region = self.location()
+        # Credentials first: a refused flow builds and uploads nothing.
+        timeout = duration_seconds(
+            options.get("timeout") or submit.DEFAULT_TIMEOUT
+        )
+        refs, identity = self._identity_refs(
+            project, profile, progress, timeout
+        )
         bucket, storage = self.bucket(progress)
         relay: dict[str, bytes] = {}
         records = {
@@ -380,10 +400,6 @@ class Driver:
         package = upload_libs(
             own_package(), storage, bucket, progress, "this package"
         )
-        timeout = duration_seconds(
-            options.get("timeout") or submit.DEFAULT_TIMEOUT
-        )
-        refs = self._identity_refs(project, profile, progress, timeout)
         if secrets:
             refs.update(
                 store_credentials(project, profile, secrets, progress=progress)
@@ -404,7 +420,7 @@ class Driver:
                 for key, content in relay.items()
             )
         )
-        for item in local_secrets:
+        for item in (*identity, *local_secrets):
             own = own.merged(item._resolve(None, project, progress))
         for name in own.variables:
             if name in job_env or name in job_secrets:
@@ -650,14 +666,6 @@ def own_package() -> Libs:
     return pack_files(files)
 
 
-def account_id(profile: str | None) -> str:
-    """The id of the account the credentials in use belong to."""
-    from ..core.account import _account
-    from ..core.session import get_sdk
-
-    return str(_account(get_sdk(profile)).get("id") or "user")
-
-
 def driver_credentials(profile: str | None) -> dict[str, str]:
     """What the driver job authenticates with, as secret values.
 
@@ -687,20 +695,21 @@ def access_token_expiry(profile: str | None) -> datetime | None:
     return expires if isinstance(expires, datetime) else None
 
 
-def warn_without_service_account(profile: str | None, *, remote: bool) -> None:
-    """Warn that a flow runs as a person: what ends it, when, and what
-    to do. Quiet after ``ns.login(service_account=...)``, and for a
-    local flow run by a service account (its tokens renew)."""
+def warn_without_service_account(profile: str | None) -> None:
+    """Warn that a flow run here runs as a person, whose login ends: when,
+    and what to do. Quiet after ``ns.login(service_account=...)``, in
+    personal token mode (it warned at login), and for a service account
+    (its tokens renew)."""
     from ..core.account import _account
     from ..core.session import get_sdk, settings
 
-    if settings().key_version:
+    if settings().key_version or settings().personal_token:
         return
     try:
         account = _account(get_sdk(profile))
     except Exception:
         return
-    if not remote and account.get("kind") == "service_account":
+    if account.get("kind") == "service_account":
         return
     who = account.get("email") or account.get("name") or "you"
     ident = account.get("id") or ""
@@ -710,21 +719,10 @@ def warn_without_service_account(profile: str | None, *, remote: bool) -> None:
         left = (expires - datetime.now(timezone.utc)).total_seconds()
         minutes = max(int(left // 60), 0) * 60
         when = f"in {duration(minutes)}, at {expires:%Y-%m-%d %H:%M} UTC"
-    if remote:
-        what = (
-            f"The flow job runs as {who} ({ident}) with an access token it "
-            f"cannot renew. It stops when that token expires: {when}. The "
-            "token is kept in SecretStash until then, and whoever may read "
-            "the secret may act as you."
-        )
-    else:
-        what = (
-            f"This flow runs here as {who} ({ident}). Tasks it starts after "
-            f"your login ends fail: {when}."
-        )
     warnings.warn(
-        f"{what} Run flows as a service account: "
-        'ns.login(service_account="<name>") before submit '
+        f"This flow runs here as {who} ({ident}). Tasks it starts after "
+        f"your login ends fail: {when}. Run long flows as a service "
+        'account: ns.login(service_account="<name>") before submit '
         "(docs/guides/project-setup.md).",
         stacklevel=4,
     )

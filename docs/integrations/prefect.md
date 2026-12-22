@@ -149,7 +149,8 @@ The flow job starts jobs as the account you signed in as ([`ns.login`](../refere
 | You signed in with | The flow job gets | How long a run may last |
 | --- | --- | --- |
 | `ns.login(service_account="name")` | The key in `sa-key-<name>`, by reference to the version you signed in with: no copy. The job signs in with it as `login` does and renews its own tokens. | Its `timeout`: days are fine. |
-| `ns.login()`, a CLI profile, or `NEBIUS_IAM_TOKEN` | An access token, kept in a SecretStash secret of its own (`ns-flow-token-<account>`, reused while unchanged), which the job cannot renew. `submit` says so. | Until that token expires. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+| `ns.login(personal_token=True)` | Your access token, as an injected file, stored nowhere else. The job cannot renew it. Without `personal_token`, a remote flow started as you is refused. | Until that token expires; `submit` refuses a longer `timeout`. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+| A service-account CLI profile | Its access token, as an injected file. | Until that token expires, as above. |
 
 For long runs, use a service account:
 

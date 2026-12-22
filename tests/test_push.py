@@ -57,8 +57,10 @@ def _world(
     pusher: push.Pusher,
     key: tuple[object, str] = KEY_NONE,
     impersonates: bool = False,
+    personal: bool = False,
 ) -> World:
     world = World(account, pusher, key, impersonates)
+    monkeypatch.setattr(push, "_personal", lambda: personal)
     monkeypatch.setattr(session_module, "push_sdk", lambda profile=None: 1)
     monkeypatch.setattr(push, "_account_of", lambda sdk: world.account)
     monkeypatch.setattr(push, "find_pusher", lambda sdk, p, n: world.pusher)
@@ -76,8 +78,6 @@ def _world(
         (ROBOT, FOUND, KEY_OK, False, "key-token", "key in sa-key"),
         # No key to read: an admin impersonates image-pusher.
         (PERSON, FOUND, KEY_NONE, True, "pusher-token", "through me"),
-        # No image-pusher at all: the person's own token.
-        (PERSON, ABSENT, KEY_NONE, False, "own-token", "me (no image"),
     ],
 )
 def test_a_build_pushes_with(
@@ -107,6 +107,8 @@ def test_a_build_pushes_with(
         (ROBOT, FOUND, True, "a service account may not impersonate"),
         # A service account and no image-pusher: never its own token.
         (ROBOT, ABSENT, True, "not pushed as a service account"),
+        # A person and no image-pusher: not by default.
+        (PERSON, ABSENT, True, "not sent to a build job by default"),
     ],
 )
 def test_a_build_is_refused(
@@ -198,9 +200,21 @@ def test_the_login_check(
     _world(monkeypatch, PERSON, pusher)
     monkeypatch.setattr(push, "pusher_name", lambda: pusher_as)
     if match is None:
-        assert (
-            push.check("project-1") == "me (no image-pusher service account)"
-        )
+        assert push.check("project-1").startswith("nobody: no image-pusher")
     else:
         with pytest.raises(ns.AccessError, match=match):
             push.check("project-1")
+
+
+def test_with_personal_token_a_person_pushes_where_there_is_no_pusher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _world(monkeypatch, PERSON, ABSENT, personal=True)
+    minted = push.mint(None, "project-1")
+    assert minted.token == "own-token"
+    assert minted.who == "me (no image-pusher service account; personal token)"
+    # Where image-pusher exists, the personal token changes nothing.
+    world = _world(monkeypatch, PERSON, FOUND, personal=True)
+    with pytest.raises(ns.AccessError, match="needs the admin role"):
+        push.mint(None, "project-1")
+    assert world.exchanged == 1

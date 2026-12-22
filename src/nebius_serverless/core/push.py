@@ -11,7 +11,9 @@ default. ``mint`` gives the one token a build pushes with, or refuses:
   (``session.push_sdk``: you, or after ``ns.login(service_account=...)``
   the person who called it); else by impersonating it, which needs the
   admin role. Neither: refused.
-- No such account: the person's own token. A service account is refused.
+- No such account: refused, unless the person signed in with
+  ``ns.login(personal_token=True)``; then the person's own token. A
+  service account is always refused.
 - It cannot be looked up: refused, never a fallback.
 
 ``check`` is what ``ns.login`` runs: the same, and also refused when a
@@ -99,8 +101,19 @@ def mint(profile: str | None, project: str) -> Minted:
                 project=project,
                 recovery=f"Set up {pusher_as} and {secret} ({_SETUP}).",
             )
+        if not _personal():
+            raise AccessError(
+                f"{project} has no {pusher_as} to push images as, and your "
+                "own token is not sent to a build job by default.",
+                operation=_OPERATION,
+                project=project,
+                recovery=(
+                    f"Set up {pusher_as} and {secret} ({_SETUP}), or sign "
+                    "in with ns.login(personal_token=True)."
+                ),
+            )
         actor, expires = token(sdk)
-        return Minted(actor, expires, f"{name} ({pusher.why})")
+        return Minted(actor, expires, f"{name} ({pusher.why}; personal token)")
     from_key, why_key = key_token(sdk, project, pusher.id, pusher_as)
     if from_key is not None:
         value, expires = from_key
@@ -175,7 +188,18 @@ def describe(profile: str | None, project: str) -> str:
         )
     if account.get("kind") == "service_account":
         return f"nobody: a service account does not push ({name})"
-    return f"{name} ({pusher.why})"
+    if not _personal():
+        return (
+            f"nobody: {pusher.why} (ns.login(personal_token=True) pushes "
+            "with your own token)"
+        )
+    return f"{name} ({pusher.why}; personal token)"
+
+
+def _personal() -> bool:
+    from .session import settings
+
+    return settings().personal_token
 
 
 def _required_name() -> str:

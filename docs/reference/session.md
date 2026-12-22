@@ -27,7 +27,7 @@ Credentials that Nebius rejects raise `AccessError` with the request id and what
 ## `login`
 
 ```python
-ns.login(service_account=None, *, profile=None, project=None, image_pusher="image-pusher", quiet=False) -> dict
+ns.login(service_account=None, *, profile=None, project=None, image_pusher="image-pusher", personal_token=False, quiet=False) -> dict
 ```
 
 Who the process is. Everything it creates afterwards (jobs, endpoints, flow jobs, image builds) is created as that account. Returns `ns.whoami()` and prints its line.
@@ -40,6 +40,7 @@ Who the process is. Everything it creates afterwards (jobs, endpoints, flow jobs
 | `ns.login(profile="ci", service_account="perfect-pipeline")` | The key is read as profile `ci`, then the process acts as `perfect-pipeline`. |
 | `ns.login(service_account="perfect-pipeline", image_pusher="team-pusher")` | As above; image builds push as the service account `team-pusher` (key in `sa-key-team-pusher`). |
 | `ns.login(image_pusher=None)` | You; image builds are off in this process. |
+| `ns.login(personal_token=True)` | You, and your own token may leave this machine: builds push with it where the project has no push account, and a remote flow job gets it. One warning. Not with `service_account`. |
 
 With `service_account`, the key is checked before anything is created: the secret must hold one entry, a service-account key file; signing in with it must succeed, as a service account with exactly that name. A key that expires within 14 days gives a warning. The project becomes the service account's own, unless `project=` says otherwise; the region is always the project's. A key that does not check out raises, and the process stays signed in as you.
 
@@ -59,7 +60,7 @@ rm key.json
 
 The key must be stored as text (`string_value`): a job gets env vars from text entries only, and a flow job gets the key as one.
 
-A flow job started by a service account gets the same key version by reference, never a copy, and signs in with the same checks; it renews its tokens from the key. Started as you, it gets your access token, kept in a secret of its own (`ns-flow-token-<account>`), which it cannot renew: `submit` warns, with when the token expires and what to do. A flow run in your own process (`remote_job=False`) as you warns too: tasks it starts after your login ends fail. `submit` refuses a flow job that could outlive what it signs in with: a key that expires, or an access token that ends, before the flow job's `timeout`. Rotate the key, sign in as a service account for long runs, or pass a shorter `timeout`.
+A flow job started by a service account gets the same key version by reference, never a copy, and signs in with the same checks; it renews its tokens from the key. Started as you, it is refused, unless you signed in with `ns.login(personal_token=True)`: then it gets your access token as an injected file, stored nowhere else, which it cannot renew. A flow run in your own process (`remote_job=False`) as you warns: tasks it starts after your login ends fail. `submit` refuses a flow job that could outlive what it signs in with: a key that expires, or an access token that ends, before the flow job's `timeout`. Rotate the key, sign in as a service account for long runs, or pass a shorter `timeout`.
 
 ## `configure`
 
