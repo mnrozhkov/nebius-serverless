@@ -114,12 +114,14 @@ def credentials(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
         "_account",
         lambda sdk: {"kind": "user", "id": "useraccount-test"},
     )
-    # Signed in with ns.login(personal_token=True): a remote flow started
+    # Signed in with ns.login(use_personal_token=True): a remote flow started
     # as a person carries the token, as an injected file.
     monkeypatch.setattr(
         session_module,
         "_settings",
-        dataclasses.replace(session_module.settings(), personal_token=True),
+        dataclasses.replace(
+            session_module.settings(), use_personal_token=True
+        ),
     )
     monkeypatch.setattr(login_module, "find_login", lambda: "me:pw")
     monkeypatch.setattr(login_module, "check_server", lambda url, login: None)
@@ -1011,12 +1013,14 @@ def test_a_remote_flow_as_you_is_refused_without_personal_token(
     monkeypatch.setattr(
         session_module,
         "_settings",
-        dataclasses.replace(session_module.settings(), personal_token=False),
+        dataclasses.replace(
+            session_module.settings(), use_personal_token=False
+        ),
     )
     flow = PrefectFlow(pipeline, flow_name="f", api_url=API, timeout="1h")
     with pytest.raises(ns.ValidationError, match="off by default") as caught:
         flow.submit()
-    assert "personal_token=True" in (caught.value.recovery or "")
+    assert "use_personal_token=True" in (caught.value.recovery or "")
     # Refused before anything was built, stored or created.
     assert credentials == []
     assert transport.bodies == []

@@ -162,7 +162,7 @@ def test_image_quickstart_builds_reuses_and_runs(
     logins: list[dict[str, object]] = []
     monkeypatch.setattr(module.ns, "login", lambda **kw: logins.append(kw))
     module.main()
-    assert logins == [{"personal_token": True}]
+    assert logins == [{"use_personal_token": True}]
     assert len(built) == 2
     assert built[0].dockerfile_string == module.DOCKERFILE
     assert len(created) == 1
@@ -235,7 +235,7 @@ def test_flow_quickstart_submits_the_pipeline(
     logins: list[dict[str, object]] = []
     monkeypatch.setattr(module.ns, "login", lambda **kw: logins.append(kw))
     module.main()
-    assert logins == [{"personal_token": True}]
+    assert logins == [{"use_personal_token": True}]
     assert len(submitted) == 1
     assert submitted[0].flow_name == "sum-of-squares"
     assert submitted[0].remote_job is True

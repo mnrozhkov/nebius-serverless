@@ -60,9 +60,9 @@ class Settings:
     # and who a build pushes as, as ns.login found it.
     image_pusher: str | None = DEFAULT_PUSHER
     push_as: str | None = None
-    # ns.login(personal_token=True): a person's own token may push images
+    # ns.login(use_personal_token=True): a person's own token may push images
     # (no push account in the project) and go to remote flow jobs.
-    personal_token: bool = False
+    use_personal_token: bool = False
 
 
 _settings = Settings()
@@ -81,7 +81,7 @@ def configure(
     launcher: Launcher | None = None,
     image_pusher: str | None = DEFAULT_PUSHER,
     push_as: str | None = None,
-    personal_token: bool = False,
+    use_personal_token: bool = False,
 ) -> None:
     """Set how this process authenticates, and default project/region.
 
@@ -129,7 +129,7 @@ def configure(
         launcher=launcher,
         image_pusher=image_pusher,
         push_as=push_as,
-        personal_token=personal_token,
+        use_personal_token=use_personal_token,
     )
 
 

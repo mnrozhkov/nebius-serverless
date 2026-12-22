@@ -92,11 +92,11 @@ class PrefectFlow:
     A flow job starts jobs as the account in use. After
     ``ns.login(service_account=...)`` it gets the key version by
     reference and renews its own tokens, so a run may last as long as
-    its timeout. Started as you, it needs ``ns.login(personal_token=
+    its timeout. Started as you, it needs ``ns.login(use_personal_token=
     True)``: it then gets your access token as an injected file, stored
     nowhere else, which it cannot renew (a CLI login's token lives 12
     hours from when it was issued); ``submit`` refuses a flow job whose
-    timeout outlives it. Without ``personal_token`` it is refused. The
+    timeout outlives it. Without ``use_personal_token`` it is refused. The
     Prefect server's login, when there is one, is kept in a SecretStash
     secret ``ns-flow-<variable>``, reused while unchanged, and reaches
     the job pinned to that version. A flow run here as you warns.

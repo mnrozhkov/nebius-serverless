@@ -12,7 +12,7 @@ default. ``mint`` gives the one token a build pushes with, or refuses:
   the person who called it); else by impersonating it, which needs the
   admin role. Neither: refused.
 - No such account: refused, unless the person signed in with
-  ``ns.login(personal_token=True)``; then the person's own token. A
+  ``ns.login(use_personal_token=True)``; then the person's own token. A
   service account is always refused.
 - It cannot be looked up: refused, never a fallback.
 
@@ -109,7 +109,7 @@ def mint(profile: str | None, project: str) -> Minted:
                 project=project,
                 recovery=(
                     f"Set up {pusher_as} and {secret} ({_SETUP}), or sign "
-                    "in with ns.login(personal_token=True)."
+                    "in with ns.login(use_personal_token=True)."
                 ),
             )
         actor, expires = token(sdk)
@@ -190,7 +190,7 @@ def describe(profile: str | None, project: str) -> str:
         return f"nobody: a service account does not push ({name})"
     if not _personal():
         return (
-            f"nobody: {pusher.why} (ns.login(personal_token=True) pushes "
+            f"nobody: {pusher.why} (ns.login(use_personal_token=True) pushes "
             "with your own token)"
         )
     return f"{name} ({pusher.why}; personal token)"
@@ -199,7 +199,7 @@ def describe(profile: str | None, project: str) -> str:
 def _personal() -> bool:
     from .session import settings
 
-    return settings().personal_token
+    return settings().use_personal_token
 
 
 def _required_name() -> str:

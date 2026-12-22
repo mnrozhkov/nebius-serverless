@@ -18,7 +18,7 @@ RUN pip install --no-cache-dir requests==2.32.3
 def main() -> None:
     """Build (or reuse) the image, then run one CPU job on it."""
     # Your own token may push where the project has no image-pusher.
-    ns.login(personal_token=True)
+    ns.login(use_personal_token=True)
 
     image = ns.Image(dockerfile_string=DOCKERFILE)
 

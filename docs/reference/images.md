@@ -73,7 +73,7 @@ The token of the service account the process runs as never reaches a build job. 
   2. By impersonating `image-pusher`, which needs the admin role in the project or tenant.
 
   When neither works, the build is refused: the person's own token is never used where `image-pusher` exists. So is a build when `image-pusher` cannot be looked up. `ns.login` checks this at once and fails ([`login`](session.md#login)); `ns.login(image_pusher="<name>")` names another push account, and `image_pusher=None` turns builds off.
-- **Without one**, the build is refused, unless the person signed in with `ns.login(personal_token=True)`: then the token is the person's own. A process that runs as a service account cannot build then.
+- **Without one**, the build is refused, unless the person signed in with `ns.login(use_personal_token=True)`: then the token is the person's own. A process that runs as a service account cannot build then.
 
 The build message says which: `Building <ref> as service account image-pusher (key in sa-key-image-pusher).` `dry_run()` shows who would push under `push_as`, and `ns.whoami()` after `ns.login` shows it under `image_pusher`.
 

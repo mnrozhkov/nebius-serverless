@@ -1,7 +1,7 @@
 # Proposal: signing in and service accounts, stage by stage
 
 Status: implemented on `ns==0.4.0` (`ns.login`, `image_pusher=`,
-`personal_token=`, `examples/setup/new_project.sh`). Companion to
+`use_personal_token=`, `examples/setup/new_project.sh`). Companion to
 `secret_proposal.md` and `authorization_proposal.md`.
 
 ## Rules
@@ -11,7 +11,7 @@ Status: implemented on `ns==0.4.0` (`ns.login`, `image_pusher=`,
 2. A service account's token never reaches a build job. Builds push as the
    push account (`image-pusher`), never as the account that runs the jobs.
 3. A person's own token stays on their machine, unless they sign in with
-   `ns.login(personal_token=True)`.
+   `ns.login(use_personal_token=True)`.
 4. Keys live only in SecretStash, as `sa-key-<account>`, with an expiry.
    Read rights are given per secret (`secretstash.payload-viewer`), never
    on the whole project. Project `editor` does not include reading secret
@@ -21,7 +21,7 @@ Status: implemented on `ns==0.4.0` (`ns.login`, `image_pusher=`,
 
 | Stage | Who | Call | Jobs run as | Builds push as | Remote flows |
 | --- | --- | --- | --- | --- | --- |
-| 1. Try it | New user, own project, no setup | `ns.login(personal_token=True)` | You | `image-pusher` if present, else your token | Your token as an injected file, 12 h at most |
+| 1. Try it | New user, own project, no setup | `ns.login(use_personal_token=True)` | You | `image-pusher` if present, else your token | Your token as an injected file, 12 h at most |
 | 2. Set up a project | Admin, once | `examples/setup/new_project.sh <project> pipeline <people>` | — | — | — |
 | 3. Develop | Developer in `ns-developers` | `ns.login()` | You | `image-pusher` (key in `sa-key-image-pusher`) | Refused: use stage 4 |
 | 4. Run pipelines | Developer, for long or shared runs | `ns.login(service_account="pipeline")` | The pipeline account | `image-pusher`, through you, at submit | The account's key by reference; days are fine |

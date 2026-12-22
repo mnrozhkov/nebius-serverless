@@ -244,13 +244,15 @@ def _refs(stash: FakeStash | None = None) -> dict[str, str]:
 
 
 def _personal(monkeypatch: pytest.MonkeyPatch) -> None:
-    """As after ns.login(personal_token=True)."""
+    """As after ns.login(use_personal_token=True)."""
     import dataclasses
 
     monkeypatch.setattr(
         session_module,
         "_settings",
-        dataclasses.replace(session_module.settings(), personal_token=True),
+        dataclasses.replace(
+            session_module.settings(), use_personal_token=True
+        ),
     )
 
 
@@ -469,12 +471,12 @@ def test_personal_token_warns_once_at_login_and_not_with_a_service_account(
     stash: FakeStash,
 ) -> None:
     with pytest.warns(UserWarning, match="Personal token mode"):
-        ns.login(personal_token=True, quiet=True)
-    assert session_module.settings().personal_token is True
+        ns.login(use_personal_token=True, quiet=True)
+    assert session_module.settings().use_personal_token is True
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         driver_module.warn_without_service_account(None)  # warned already
     with pytest.raises(ns.ValidationError, match="Pass one of them"):
-        ns.login(service_account="perfect-pipeline", personal_token=True)
+        ns.login(service_account="perfect-pipeline", use_personal_token=True)
     ns.login(quiet=True)
-    assert session_module.settings().personal_token is False
+    assert session_module.settings().use_personal_token is False

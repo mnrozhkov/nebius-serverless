@@ -272,7 +272,7 @@ class Driver:
         key version ``ns.login`` used, by reference; else an access token
         of the account in use, as an injected file (``from_value``), never
         stored. A person's token is sent only in personal token mode
-        (``ns.login(personal_token=True)``); otherwise the flow is refused.
+        (``ns.login(use_personal_token=True)``); otherwise the flow is refused.
 
         Refused when what the job signs in with ends before ``timeout``
         (seconds) can: the key's expiry, or an access token's, which the
@@ -322,15 +322,16 @@ class Driver:
         from ..core.session import get_sdk
 
         person = _account(get_sdk(profile)).get("kind") != "service_account"
-        if person and not settings().personal_token:
+        if person and not settings().use_personal_token:
             raise ValidationError(
                 "A remote flow started as you would carry your own token in "
                 "its job, which is off by default.",
                 operation=self.operation,
                 recovery=(
                     'Sign in as a service account (ns.login(service_account="'
-                    '<name>")), or allow it with ns.login(personal_token=True)'
-                    ", or run the flow here with remote_job=False."
+                    '<name>")), or allow it with '
+                    "ns.login(use_personal_token=True), or run the flow here "
+                    "with remote_job=False."
                 ),
             )
         _check_lasts(
@@ -703,7 +704,7 @@ def warn_without_service_account(profile: str | None) -> None:
     from ..core.account import _account
     from ..core.session import get_sdk, settings
 
-    if settings().key_version or settings().personal_token:
+    if settings().key_version or settings().use_personal_token:
         return
     try:
         account = _account(get_sdk(profile))

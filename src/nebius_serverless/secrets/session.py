@@ -51,7 +51,7 @@ def login(
     profile: str | None = None,
     project: str | None = None,
     image_pusher: str | None = session.DEFAULT_PUSHER,
-    personal_token: bool = False,
+    use_personal_token: bool = False,
     quiet: bool = False,
 ) -> dict[str, object]:
     """Sign in: as you, or as a service account. Returns ``ns.whoami()``.
@@ -82,7 +82,7 @@ def login(
 
     By default your own token never leaves this machine: without a push
     account, builds are refused, and so are remote flows started as you.
-    ``personal_token=True`` allows both, with one warning: builds push
+    ``use_personal_token=True`` allows both, with one warning: builds push
     with your token where the project has no push account, and a remote
     flow job gets your token (as an injected file, until it expires).
     Not with ``service_account``.
@@ -101,9 +101,9 @@ def login(
             "'image-pusher', or None.",
             operation=_OP,
         )
-    if personal_token and service_account is not None:
+    if use_personal_token and service_account is not None:
         raise ValidationError(
-            "personal_token is for signing in as you; a service account "
+            "use_personal_token is for signing in as you; a service account "
             "renews its own tokens. Pass one of them.",
             operation=_OP,
         )
@@ -114,12 +114,12 @@ def login(
         profile=profile,
         project=kept,
         image_pusher=image_pusher,
-        personal_token=bool(personal_token),
+        use_personal_token=bool(use_personal_token),
     )
     _ensure_signed_in(profile)
     if service_account is None:
         _check_push()
-        if personal_token:
+        if use_personal_token:
             warnings.warn(PERSONAL_WARNING, stacklevel=2)
         from ..core.account import whoami
 
@@ -190,7 +190,7 @@ def configure(
         launcher=current.launcher,
         image_pusher=current.image_pusher,
         push_as=current.push_as,
-        personal_token=current.personal_token,
+        use_personal_token=current.use_personal_token,
     )
 
 

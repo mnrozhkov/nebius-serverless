@@ -30,7 +30,7 @@ The run is named by its launch time, such as `20261125-091833-sum-of-squares`, i
 
 When the server asks for a login, set `PREFECT_API_AUTH_STRING` to `user:password`, or put that line in `~/.config/prefect/auth`. `submit` checks it with the server first, so a wrong login fails at once and not inside the job.
 
-The flow job starts jobs as the account you signed in as. As you, it needs `ns.login(personal_token=True)`, as here: it gets your access token as an injected file, stored nowhere else, and must end before the token expires (`submit` refuses a longer `timeout`). Without `personal_token`, a remote flow started as you is refused. After `ns.login(service_account=…)` it gets the service account's key by reference and may run for days.
+The flow job starts jobs as the account you signed in as. As you, it needs `ns.login(use_personal_token=True)`, as here: it gets your access token as an injected file, stored nowhere else, and must end before the token expires (`submit` refuses a longer `timeout`). Without `use_personal_token`, a remote flow started as you is refused. After `ns.login(service_account=…)` it gets the service account's key by reference and may run for days.
 
 ## Run the flow here
 
