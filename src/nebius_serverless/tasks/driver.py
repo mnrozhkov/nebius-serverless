@@ -82,6 +82,7 @@ __all__ = [
     "console_url",
     "forget_credentials",
     "end_reason",
+    "job_env",
     "job_settings",
     "job_tasks",
     "local_secrets",
@@ -515,6 +516,18 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     if options.get("shm"):
         settings["Shared memory"] = str(options["shm"])
     return settings
+
+
+def job_env(run: TaskRun) -> dict[str, str]:
+    """The ``NS_*`` env vars the run's jobs get, to show: the bucket
+    paths (``NS_TASK_MOUNT``, ``NS_TASK_FOLDER`` in a pipeline,
+    ``NS_OUTPUT_DIR``) and the latest attempt's ``NS_TASK_ATTEMPT``.
+    Empty for a run without attempts."""
+    env = dict(run._definition().get("env") or {})
+    if not env:
+        return {}
+    env[runtime.ATTEMPT_ENV] = str(max(len(run.attempts), 1))
+    return env
 
 
 def run_paths(launch_folder: str, bucket: Bucket) -> tuple[str, str]:

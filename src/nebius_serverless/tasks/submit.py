@@ -63,12 +63,18 @@ def run_key(
     ``NS_TASK_FOLDER``. A task run on its own has no pipeline:
     ``tasks/<task name>/<UTC time>``.
     """
-    if folder is None:
-        folder = os.environ.get(runtime.FOLDER_ENV, "")
-    folder = folder.strip("/")
+    folder = pipeline_folder(folder)
     if folder:
         return f"{folder}/{job_name}"
     return f"tasks/{task}/{run_name}"
+
+
+def pipeline_folder(folder: str | None) -> str:
+    """The pipeline run's folder a task's run goes under: ``folder``,
+    else ``NS_TASK_FOLDER`` (set in a driver job), else none (``""``)."""
+    if folder is None:
+        folder = os.environ.get(runtime.FOLDER_ENV, "")
+    return folder.strip("/")
 
 
 def job_transport() -> Transport | None:

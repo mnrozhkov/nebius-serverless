@@ -77,6 +77,7 @@ class Attempts:
         timeout: int,
         image: str = "",
         options: dict[str, Any] | None = None,
+        env: dict[str, str] | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._make_job = make_job
@@ -86,6 +87,8 @@ class Attempts:
         # What every attempt asks for, to show.
         self.image = image
         self.options = dict(options or {})
+        # The bucket paths every attempt's job gets as env vars.
+        self.env = dict(env or {})
         # Monotonic, so a clock change does not move it; and in UTC, to
         # show.
         self.deadline = poll.monotonic() + timeout

@@ -430,6 +430,7 @@ class Task:
         job_name = job_name or f"{self.name}-{run_name}"
         if key is None:
             key = submit.run_key(self.name, run_name, job_name, folder)
+        paths = runtime.path_env(key, submit.pipeline_folder(folder))
         payload = self._payload(bound, libs_key)
         if payload is not None:
             backend.put(bucket, f"{key}/payload.json", payload)
@@ -471,7 +472,7 @@ class Task:
                     image=image,
                     name=name,
                     volumes=volumes,
-                    env={**env, runtime.ATTEMPT_ENV: str(attempt)},
+                    env={**env, **paths, runtime.ATTEMPT_ENV: str(attempt)},
                     timeout=seconds,
                     inject_files=[
                         f"{staged / item}:{runtime.JOB_DIR}/{item}"
@@ -495,6 +496,7 @@ class Task:
             timeout=timeout,
             image=image,
             options=submit.job_options(self._options),
+            env=paths,
             now=lambda: submit._now(),
         )
         job = attempts.first(progress)

@@ -84,11 +84,13 @@ Reading and writing the task bucket on your machine uses S3 as the identity in u
 
 ### Variables in a task job
 
+All four are in the job's spec, so every process in the container sees them, and so does the job's page in the console.
+
 | Variable | Value |
 | --- | --- |
-| `NS_OUTPUT_DIR` | The run's `files/` folder under `/ns`. |
+| `NS_OUTPUT_DIR` | The run's `files/` folder under `/ns`, such as `/ns/flows/<pipeline>/<run>/<job>/files`. The same for all the run's attempts. |
 | `NS_TASK_MOUNT` | Where the bucket is mounted: `/ns`. |
-| `NS_TASK_FOLDER` | In a flow's driver job: the flow run's folder, where its tasks keep their runs. |
+| `NS_TASK_FOLDER` | In a pipeline: the pipeline run's folder, relative to `/ns`, such as `flows/<pipeline>/<run>`; its driver job has it too. A task called on its own has none. |
 | `NS_TASK_ATTEMPT` | Which attempt of the run the job is: `1`, then `2` and on after a preemption or a lack of capacity. |
 
 ### Pricing, restarts and preemption

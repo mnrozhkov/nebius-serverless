@@ -60,6 +60,22 @@ FOLDER_ENV = "NS_TASK_FOLDER"
 # preemption or a lack of capacity.
 ATTEMPT_ENV = "NS_TASK_ATTEMPT"
 
+# Set in a task's job to its run's file folder, /ns/<run>/files: shared by
+# the run's attempts.
+OUTPUT_ENV = "NS_OUTPUT_DIR"
+
+
+def path_env(key: str, folder: str) -> dict[str, str]:
+    """The bucket paths a task's job gets as env vars, in its job spec:
+    the mount, the run's file folder, and in a pipeline the pipeline
+    run's folder (``folder``, relative to the mount). The runner sets
+    the first two again for the task's process."""
+    env = {MOUNT_ENV: MOUNT, OUTPUT_ENV: f"{MOUNT}/{key}/files"}
+    if folder:
+        env[FOLDER_ENV] = folder
+    return env
+
+
 # Runs a function in the job: ``runner.py`` next to this file, sent as
 # text. Standard library only, so the image needs nothing but python3.
 # ns.Secret.from_value files: the runner and run.sh set them as env vars.

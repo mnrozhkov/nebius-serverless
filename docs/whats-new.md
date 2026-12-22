@@ -12,6 +12,7 @@
 - **Run as the service account, push as the person.** After `ns.login(service_account=…)`, image builds push as you (through `image-pusher`), never as the service account; `whoami()` shows both under `account` and `push`. Where the project has `image-pusher` and you may not impersonate it, a build is refused instead of pushing with your own token, and `login` warns at once.
 - **Runs that would outlive their credentials are refused.** A flow job whose `timeout` ends after the service-account key expires, or after your access token does, is refused at `submit`.
 - **CLI profiles with `federation-id`** use the token the CLI cached for them, as profiles without it do.
+- **Task jobs get their bucket paths in the job spec.** `NS_TASK_MOUNT`, `NS_OUTPUT_DIR` and, in a pipeline, `NS_TASK_FOLDER` (the pipeline run's folder) are set on the job, not only in the task's own process, and the Prefect `details` artifact lists them with `NS_TASK_ATTEMPT`.
 
 Removed, with what to use instead:
 

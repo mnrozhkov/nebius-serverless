@@ -40,6 +40,7 @@ from nebius_serverless.integrations.prefect import login as login_module
 from nebius_serverless.integrations.prefect.adapter import prefect_task
 from nebius_serverless.tasks import driver as driver_module
 from nebius_serverless.tasks import run as run_module
+from nebius_serverless.tasks import runtime
 from nebius_serverless.tasks import task as task_module
 from nebius_serverless.tasks.submit import task_from_record, task_record
 
@@ -785,6 +786,10 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     assert "- Job type: on-demand" in shown
     assert "- Max price" not in shown
     assert f"- Files: `{run.output_uri}`" in shown
+    assert "#### Environment" in shown
+    assert f"- `NS_TASK_MOUNT`: `{runtime.MOUNT}`" in shown
+    assert f"- `NS_OUTPUT_DIR`: `{run.output_path}`" in shown
+    assert "- `NS_TASK_ATTEMPT`: `1`" in shown
     assert shown.splitlines()[-5:] == [
         "#### Attempts",
         "",

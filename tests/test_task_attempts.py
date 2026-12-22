@@ -21,7 +21,7 @@ from nebius_serverless.core.transport import CreateResult
 from nebius_serverless.integrations.prefect import artifacts
 from nebius_serverless.integrations.prefect.adapter import prefect_task
 from nebius_serverless.tasks import attempts as attempts_module
-from nebius_serverless.tasks import driver
+from nebius_serverless.tasks import driver, runtime
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import submit as submit_module
 
@@ -377,3 +377,33 @@ def test_one_rule_decides_a_new_attempt_and_the_artifact_label(
         assert label == reason.replace("-", " ")
     else:
         assert label not in ("preempted", "no capacity")
+
+
+def test_every_attempt_gets_the_bucket_paths_in_its_job_spec(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "preempt"}
+    run = ns.Task(
+        double, image=ns.Image(IMAGE), gpu="h100", timeout="2h"
+    ).submit(21)
+    run.result()
+    for n in (1, 2):
+        env = _env(nebius, n)
+        assert env["NS_TASK_MOUNT"] == runtime.MOUNT
+        # One folder for the run, shared by its attempts.
+        assert env["NS_OUTPUT_DIR"] == run.output_path
+        assert "NS_TASK_FOLDER" not in env  # no pipeline
+
+
+def test_a_task_in_a_pipeline_gets_the_pipeline_runs_folder(
+    backend: FakeBackend, nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NS_TASK_FOLDER", "flows/demo/20261222-0900-demo")
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    run.result()
+    env = _env(nebius, 1)
+    assert env["NS_TASK_FOLDER"] == "flows/demo/20261222-0900-demo"
+    assert env["NS_OUTPUT_DIR"] == (
+        f"{runtime.MOUNT}/flows/demo/20261222-0900-demo/double-{STAMP}/files"
+    )
+    assert env["NS_OUTPUT_DIR"] == run.output_path

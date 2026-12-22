@@ -32,6 +32,7 @@ DRIVER_INTERFACE = [
     "console_url",
     "end_reason",
     "forget_credentials",
+    "job_env",
     "job_settings",
     "job_tasks",
     "local_secrets",
