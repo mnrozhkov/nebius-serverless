@@ -66,7 +66,9 @@ def nebius(monkeypatch: pytest.MonkeyPatch) -> Iterator[Nebius]:
     session_module.configure(project="project-1")
     monkeypatch.setattr(session_module, "get_sdk", _get_sdk_checked)
     monkeypatch.setattr(session_module, "_open", lambda *a: LAUNCHER)
-    monkeypatch.setattr(push_module, "problem", lambda project: None)
+    monkeypatch.setattr(
+        push_module, "check", lambda project: "service account image-pusher"
+    )
     monkeypatch.setattr(account_module, "_account", fake.account)
     monkeypatch.setattr(
         account_module,
@@ -320,17 +322,55 @@ def test_as_you_jobs_and_pushes_are_the_same_account() -> None:
     assert session_module.push_sdk() is not LAUNCHER
 
 
-def test_login_warns_when_your_builds_would_be_refused(
+def test_login_fails_when_images_could_not_be_pushed(
     stash: FakeStash, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        push_module, "problem", lambda project: "you may not impersonate"
-    )
+    def refused(project: str) -> str:
+        raise ns.AccessError("me cannot push as image-pusher")
+
+    monkeypatch.setattr(push_module, "check", refused)
     _key_secret(stash)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    with pytest.raises(ns.AccessError, match="cannot push as image-pusher"):
         ns.login(service_account="perfect-pipeline", quiet=True)
-    assert any("builds will be refused" in str(i.message) for i in caught)
+    # The process stays you, as after a key that does not check out.
+    assert session_module.settings().identity is None
+    with pytest.raises(ns.AccessError, match="cannot push"):
+        ns.login(quiet=True)
+
+
+def test_login_names_the_push_account_and_whoami_shows_it(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str | None] = []
+
+    def check(project: str) -> str:
+        asked.append(push_module.pusher_name())
+        return "service account team-pusher (key in sa-key-team-pusher)"
+
+    monkeypatch.setattr(push_module, "check", check)
+    _key_secret(stash)
+    found = ns.login(
+        service_account="perfect-pipeline",
+        image_pusher="team-pusher",
+        quiet=True,
+    )
+    assert asked == ["team-pusher"]
+    assert found["image_pusher"].startswith("service account team-pusher")
+    ns.configure(project="project-other")  # keeps it
+    assert session_module.settings().image_pusher == "team-pusher"
+
+
+def test_image_pusher_none_turns_builds_off() -> None:
+    ns.login(image_pusher=None, quiet=True)
+    assert push_module.pusher_name() is None
+    with pytest.raises(ns.AccessError, match="builds are off"):
+        push_module.mint(None, "project-1")
+
+
+@pytest.mark.parametrize("bad", ["", "sa-key-image-pusher", 3])
+def test_a_bad_image_pusher_is_refused(bad: object) -> None:
+    with pytest.raises(ns.ValidationError, match="image_pusher"):
+        ns.login(image_pusher=bad, quiet=True)  # type: ignore[arg-type]
 
 
 def test_a_flow_job_is_refused_when_the_key_expires_before_its_timeout(

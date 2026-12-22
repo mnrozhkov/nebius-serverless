@@ -27,7 +27,7 @@ Credentials that Nebius rejects raise `AccessError` with the request id and what
 ## `login`
 
 ```python
-ns.login(service_account=None, *, profile=None, project=None, quiet=False) -> dict
+ns.login(service_account=None, *, profile=None, project=None, image_pusher="image-pusher", quiet=False) -> dict
 ```
 
 Who the process is. Everything it creates afterwards (jobs, endpoints, flow jobs, image builds) is created as that account. Returns `ns.whoami()` and prints its line.
@@ -38,10 +38,14 @@ Who the process is. Everything it creates afterwards (jobs, endpoints, flow jobs
 | `ns.login(profile="ci")` | The CLI profile `ci`. A profile made for a service account (`nebius profile create ci --service-account-file …`) needs no browser. |
 | `ns.login(service_account="perfect-pipeline")` | The service account `perfect-pipeline`. Its key is read, with the login above, from the SecretStash secret `sa-key-perfect-pipeline` in the current project. |
 | `ns.login(profile="ci", service_account="perfect-pipeline")` | The key is read as profile `ci`, then the process acts as `perfect-pipeline`. |
+| `ns.login(service_account="perfect-pipeline", image_pusher="team-pusher")` | As above; image builds push as the service account `team-pusher` (key in `sa-key-team-pusher`). |
+| `ns.login(image_pusher=None)` | You; image builds are off in this process. |
 
 With `service_account`, the key is checked before anything is created: the secret must hold one entry, a service-account key file; signing in with it must succeed, as a service account with exactly that name. A key that expires within 14 days gives a warning. The project becomes the service account's own, unless `project=` says otherwise; the region is always the project's. A key that does not check out raises, and the process stays signed in as you.
 
-After `ns.login(service_account=…)` the process has two identities. Jobs, secrets and the task bucket are the service account's. Image builds push as you, the person who signed in (through `image-pusher` when the project has one; see [Push credentials](images.md#push-credentials)), so the service account's token never reaches a build job. `whoami()` then also returns `push`: your account. `login` warns when your builds would be refused.
+After `ns.login(service_account=…)` the process has two identities. Jobs, secrets and the task bucket are the service account's. Image builds use your credentials, the person who signed in, to get a token of the push account, so the service account's token never reaches a build job. `whoami()` then also returns `push`: your account.
+
+`image_pusher` names the push account, `image-pusher` by default ([Push credentials](images.md#push-credentials)). `login` checks it at once: it makes a token from the account's key in `sa-key-<image_pusher>`, read as you, or by impersonating it (admins), and keeps nothing. The login **fails** when the account exists but gives you no token, when it cannot be looked up, or when a name other than the default names no account; after `service_account=`, the process then stays you. Without the default `image-pusher` in the project the login passes: builds push with your own token, and a service account's builds are refused. `whoami()` returns `image_pusher`: who builds push as.
 
 The key secret is made once, for example:
 

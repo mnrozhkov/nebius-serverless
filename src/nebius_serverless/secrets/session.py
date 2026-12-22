@@ -43,6 +43,7 @@ def login(
     *,
     profile: str | None = None,
     project: str | None = None,
+    image_pusher: str | None = session.DEFAULT_PUSHER,
     quiet: bool = False,
 ) -> dict[str, object]:
     """Sign in: as you, or as a service account. Returns ``ns.whoami()``.
@@ -58,20 +59,40 @@ def login(
     when it expires within 14 days), and from then on everything this
     process creates is created as the service account, in its own
     project unless ``project`` says otherwise. The region is always the
-    project's. Images are still built as you: a build pushes as the
-    project's ``image-pusher``, through you, never as the service
-    account (a warning when you may not).
+    project's.
+
+    ``image_pusher`` names the service account image builds push as
+    (``image-pusher`` by default), never the account the process runs
+    as. Its token is made from its key in ``sa-key-<image_pusher>``, read
+    as you, or by impersonating it, which needs the admin role. The login
+    checks this now and fails when the account exists but gives you no
+    token, cannot be looked up, or (named other than the default) does
+    not exist; a process signed in as a service account then stays you.
+    Without the default account in the project, builds push with your
+    own token, and a service account's builds are refused.
+    ``image_pusher=None`` turns builds off.
 
     Example::
 
         ns.login(service_account="perfect-pipeline")
     """
+    if image_pusher is not None and (
+        not isinstance(image_pusher, str)
+        or not image_pusher.strip()
+        or image_pusher.startswith(KEY_PREFIX)
+    ):
+        raise ValidationError(
+            "image_pusher is a service account's name, such as "
+            "'image-pusher', or None.",
+            operation=_OP,
+        )
     current = session.settings()
     kept = project if project is not None else current.project
     # You first: the profile, signed in when needed.
-    session.configure(profile=profile, project=kept)
+    session.configure(profile=profile, project=kept, image_pusher=image_pusher)
     _ensure_signed_in(profile)
     if service_account is None:
+        _check_push()
         from ..core.account import whoami
 
         return whoami(quiet=quiet)
@@ -98,29 +119,28 @@ def login(
             expected_name=service_account,
             launcher=session.Launcher(profile=profile),
         )
+        _check_push()
     except BaseException:
-        # A key that does not check out leaves the process as you.
+        # A key or a push account that does not check out leaves the
+        # process as you.
         session.configure(
-            profile=you.profile, project=you.project, region=you.region
+            profile=you.profile,
+            project=you.project,
+            region=you.region,
+            image_pusher=image_pusher,
         )
         raise
-    _warn_if_you_cannot_push()
     from ..core.account import whoami
 
     return whoami(quiet=quiet)
 
 
-def _warn_if_you_cannot_push() -> None:
-    """Warn now when your image builds would be refused. Quiet when it
-    cannot be checked: the build says why."""
+def _check_push() -> None:
+    """Who image builds will push as, kept for whoami; raises when they
+    would be refused although the push account is set up."""
     from ..core import push
 
-    try:
-        problem = push.problem(str(session.settings().project or ""))
-    except Exception:
-        return
-    if problem:
-        warnings.warn(f"Image builds will be refused: {problem}", stacklevel=3)
+    session.remember_push(push.check(str(session.settings().project or "")))
 
 
 def configure(
@@ -140,6 +160,8 @@ def configure(
         key_version=current.key_version,
         key_expires=current.key_expires,
         launcher=current.launcher,
+        image_pusher=current.image_pusher,
+        push_as=current.push_as,
     )
 
 
@@ -162,11 +184,13 @@ def sign_in_with_key(
 
     kid, account_id = _key_ids(text, identity[1])
     path = _key_file(text)
+    pusher = session.settings().image_pusher
     session.configure(
         credentials_file=path,
         project=project,
         identity=identity,
         key_version=key_version,
+        image_pusher=pusher,
     )
     try:
         account = _account(get_sdk(None))
@@ -209,6 +233,7 @@ def sign_in_with_key(
         key_version=key_version,
         key_expires=expires,
         launcher=launcher,
+        image_pusher=pusher,
     )
     _warn_if_expiring(kid, expires)
     return account

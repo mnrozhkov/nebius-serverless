@@ -43,9 +43,9 @@ def whoami(
          "project": ..., "region": ..., "problem": None | "..."}
 
     After ``ns.login(service_account=...)`` it also has ``"push"``: the
-    account image builds push as (the person who signed in; through
-    ``image-pusher`` when the project has one). It prints a one-line
-    summary on stderr (``quiet=True`` suppresses it). Failed
+    person whose credentials image builds use. After ``ns.login`` it has
+    ``"image_pusher"``: who builds push as, as the login found it. It
+    prints a one-line summary on stderr (``quiet=True`` suppresses it). Failed
     authentication raises ``AccessError`` with what to do. No token or
     credential appears in the result or the output.
     """
@@ -151,6 +151,8 @@ def _whoami(
     }
     if settings().launcher is not None:
         found["push"] = _account(push_sdk())
+    if settings().push_as is not None:
+        found["image_pusher"] = settings().push_as
     try:
         project_id, region_id = resolve_location(
             profile=chosen, project=project, region=None
@@ -240,10 +242,8 @@ def _summary(found: dict[str, object]) -> str:
         line += f" Jobs go to {found['project']} in {found['region']}."
     else:
         line += f" {found['problem']}"
-    push = found.get("push")
-    if isinstance(push, dict):
-        name = push.get("name") or push.get("email") or push.get("id")
-        line += f" Images are pushed through {name}."
+    if found.get("image_pusher"):
+        line += f" Images are pushed as {found['image_pusher']}."
     return line
 
 

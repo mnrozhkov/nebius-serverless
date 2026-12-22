@@ -7,6 +7,7 @@ closes once at exit, or on ``close()``. A forked child opens its own.
 """
 
 import atexit
+import dataclasses
 import os
 import threading
 from collections.abc import Callable
@@ -18,6 +19,8 @@ from ..errors import ValidationError
 from ..ui.loop import off_loop
 
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
+# The service account image builds push as, unless ns.login names another.
+DEFAULT_PUSHER = "image-pusher"
 CONFIG_FILE = Path("~/.nebius/config.yaml")
 
 _lock = threading.Lock()
@@ -53,6 +56,10 @@ class Settings:
     # images as the launcher.
     key_expires: datetime | None = None
     launcher: Launcher | None = None
+    # The service account image builds push as (None: builds are off),
+    # and who a build pushes as, as ns.login found it.
+    image_pusher: str | None = DEFAULT_PUSHER
+    push_as: str | None = None
 
 
 _settings = Settings()
@@ -69,6 +76,8 @@ def configure(
     key_version: str | None = None,
     key_expires: datetime | None = None,
     launcher: Launcher | None = None,
+    image_pusher: str | None = DEFAULT_PUSHER,
+    push_as: str | None = None,
 ) -> None:
     """Set how this process authenticates, and default project/region.
 
@@ -114,7 +123,16 @@ def configure(
         key_version=key_version,
         key_expires=key_expires,
         launcher=launcher,
+        image_pusher=image_pusher,
+        push_as=push_as,
     )
+
+
+def remember_push(push_as: str | None) -> None:
+    """Keep who image builds push as, as ``ns.login`` found it, without
+    reopening the SDKs."""
+    global _settings
+    _settings = dataclasses.replace(_settings, push_as=push_as)
 
 
 def settings() -> Settings:

@@ -575,6 +575,7 @@
       "service_account:POSITIONAL_OR_KEYWORD=None",
       "profile:KEYWORD_ONLY=None",
       "project:KEYWORD_ONLY=None",
+      "image_pusher:KEYWORD_ONLY='image-pusher'",
       "quiet:KEYWORD_ONLY=False"
     ]
   },

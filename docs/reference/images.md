@@ -72,10 +72,10 @@ The token of the service account the process runs as never reaches a build job. 
   1. From `image-pusher`'s key in the SecretStash secret `sa-key-image-pusher`, read with the push credentials. Anyone with `mysterybox.payload-viewer` on that secret can build; no admin role is needed. The key must sign in as `image-pusher` itself, and it never leaves your machine: only the token (12 hours) goes to the build job.
   2. By impersonating `image-pusher`, which needs the admin role in the project or tenant.
 
-  When neither works, the build is refused: the person's own token is never used where `image-pusher` exists. So is a build when `image-pusher` cannot be looked up. `ns.login(service_account=…)` warns at once when your builds would be refused.
+  When neither works, the build is refused: the person's own token is never used where `image-pusher` exists. So is a build when `image-pusher` cannot be looked up. `ns.login` checks this at once and fails ([`login`](session.md#login)); `ns.login(image_pusher="<name>")` names another push account, and `image_pusher=None` turns builds off.
 - **Without one**, the token is the person's own. A process that runs as a service account cannot build then.
 
-The build message says which: `Building <ref> as service account image-pusher (key in sa-key-image-pusher).` `dry_run()` shows who would push under `push_as`, and `ns.whoami()` after `ns.login(service_account=…)` shows the person under `push`.
+The build message says which: `Building <ref> as service account image-pusher (key in sa-key-image-pusher).` `dry_run()` shows who would push under `push_as`, and `ns.whoami()` after `ns.login` shows it under `image_pusher`.
 
 A token lasts about 12 hours. kaniko pushes last, so a build whose `timeout` runs past the push token's end is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
 

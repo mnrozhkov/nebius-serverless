@@ -61,8 +61,8 @@ def _world(
     world = World(account, pusher, key, impersonates)
     monkeypatch.setattr(session_module, "push_sdk", lambda profile=None: 1)
     monkeypatch.setattr(push, "_account_of", lambda sdk: world.account)
-    monkeypatch.setattr(push, "find_pusher", lambda sdk, p: world.pusher)
-    monkeypatch.setattr(push, "key_token", lambda sdk, p, i: world.key)
+    monkeypatch.setattr(push, "find_pusher", lambda sdk, p, n: world.pusher)
+    monkeypatch.setattr(push, "key_token", lambda sdk, p, i, n: world.key)
     monkeypatch.setattr(push, "token", lambda sdk: ("own-token", WHEN))
     monkeypatch.setattr(push, "impersonate", world.impersonate)
     return world
@@ -121,7 +121,6 @@ def test_a_build_is_refused(
         push.mint(None, "project-1")
     if account is ROBOT:
         assert world.exchanged == 0
-    assert push.problem("project-1") is not None
 
 
 def test_a_dry_run_says_who_would_push(
@@ -153,12 +152,12 @@ def test_a_wrong_key_is_never_used(
     monkeypatch: pytest.MonkeyPatch, text: str, match: str
 ) -> None:
     opened: list[object] = []
-    monkeypatch.setattr(push, "_read_key", lambda sdk, project: (text, ""))
+    monkeypatch.setattr(push, "_read_key", lambda sdk, p, s: (text, ""))
     monkeypatch.setattr(
         "nebius_serverless.core.sdk_transport.open_sdk",
         lambda *a, **k: opened.append(a),
     )
-    found, why = push.key_token(1, "project-1", PUSHER_ID)
+    found, why = push.key_token(1, "project-1", PUSHER_ID, "image-pusher")
     assert found is None and match in why
     assert opened == []  # checked before the key is used
 
@@ -169,9 +168,39 @@ def test_a_missing_key_secret_says_so(
     monkeypatch.setattr(
         push,
         "_read_key",
-        lambda sdk, project: (None, "there is no sa-key-image-pusher"),
+        lambda sdk, p, s: (None, "there is no sa-key-image-pusher"),
     )
-    assert push.key_token(1, "project-1", PUSHER_ID) == (
+    assert push.key_token(1, "project-1", PUSHER_ID, "image-pusher") == (
         None,
         "there is no sa-key-image-pusher",
     )
+
+
+@pytest.mark.parametrize(
+    ("pusher_as", "pusher", "match"),
+    [
+        # The default name and no such account: no failure at login.
+        ("image-pusher", ABSENT, None),
+        # Another name that names no account: a typo, so the login fails.
+        ("team-pusher", ABSENT, "no service account team-pusher"),
+        # The lookup failed: the login fails.
+        ("image-pusher", UNKNOWN, "Could not look up"),
+        # The account exists but gives no token: the login fails.
+        ("image-pusher", FOUND, "needs the admin role"),
+    ],
+)
+def test_the_login_check(
+    monkeypatch: pytest.MonkeyPatch,
+    pusher_as: str,
+    pusher: push.Pusher,
+    match: str | None,
+) -> None:
+    _world(monkeypatch, PERSON, pusher)
+    monkeypatch.setattr(push, "pusher_name", lambda: pusher_as)
+    if match is None:
+        assert (
+            push.check("project-1") == "me (no image-pusher service account)"
+        )
+    else:
+        with pytest.raises(ns.AccessError, match=match):
+            push.check("project-1")
