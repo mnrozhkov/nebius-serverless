@@ -55,7 +55,7 @@ rm key.json
 
 The key must be stored as text (`string_value`): a job gets env vars from text entries only, and a flow job gets the key as one.
 
-A flow job started by a service account gets the same key version by reference, never a copy, and signs in with the same checks; it renews its tokens from the key. Started as you, it gets your access token, kept in a secret of its own, which it cannot renew. `submit` refuses a flow job that could outlive what it signs in with: a key that expires, or an access token that ends, before the flow job's `timeout`. Rotate the key, sign in as a service account for long runs, or pass a shorter `timeout`.
+A flow job started by a service account gets the same key version by reference, never a copy, and signs in with the same checks; it renews its tokens from the key. Started as you, it gets your access token, kept in a secret of its own (`ns-flow-token-<account>`), which it cannot renew: `submit` warns, with when the token expires and what to do. A flow run in your own process (`remote_job=False`) as you warns too: tasks it starts after your login ends fail. `submit` refuses a flow job that could outlive what it signs in with: a key that expires, or an access token that ends, before the flow job's `timeout`. Rotate the key, sign in as a service account for long runs, or pass a shorter `timeout`.
 
 ## `configure`
 

@@ -266,7 +266,8 @@ def test_a_flow_job_started_as_you_gets_a_token_kept_per_account(
     stash: FakeStash, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
-    refs = _refs()
+    with pytest.warns(UserWarning, match="cannot renew"):
+        refs = _refs()
     assert set(refs) == {"NEBIUS_IAM_TOKEN"}
     names = [item["name"] for item in stash.secrets.values()]
     assert names == ["ns-flow-token-e00me"]
@@ -367,6 +368,31 @@ def test_a_flow_job_as_you_is_refused_when_the_token_ends_first(
     refs = driver_module.Driver._identity_refs  # type: ignore[arg-type]
     with pytest.raises(ns.ValidationError, match="Your access token"):
         refs(driver, "project-1", None, None, 24 * 3600)
-    assert set(refs(driver, "project-1", None, None, 3 * 3600)) == {
-        "NEBIUS_IAM_TOKEN"
-    }
+    with pytest.warns(UserWarning, match="token expires: in "):
+        found = refs(driver, "project-1", None, None, 3 * 3600)
+    assert set(found) == {"NEBIUS_IAM_TOKEN"}
+
+
+def test_a_flow_run_here_as_you_warns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        driver_module, "access_token_expiry", lambda profile: None
+    )
+    with pytest.warns(UserWarning) as caught:
+        driver_module.warn_without_service_account(None, remote=False)
+    message = str(caught[0].message)
+    assert "runs here as me (useraccount-e00me)" in message
+    assert "about 12 hours from sign-in" in message
+    assert 'ns.login(service_account="<name>")' in message
+
+
+def test_flows_run_as_a_service_account_do_not_warn(
+    stash: FakeStash,
+) -> None:
+    _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        driver_module.warn_without_service_account(None, remote=True)
+        driver_module.warn_without_service_account(None, remote=False)

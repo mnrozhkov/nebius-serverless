@@ -29,6 +29,7 @@ import inspect
 import json
 import os
 import threading
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -247,8 +248,12 @@ class Driver:
         """Get the tasks ready to run the function in this process.
 
         The images are built and the libraries uploaded now, one task
-        after another, and not by tasks that start together.
+        after another, and not by tasks that start together. A warning
+        when it runs as a person, whose login ends.
         """
+        warn_without_service_account(
+            plain_options(self.options).get("profile"), remote=False
+        )
         bucket, storage = self.bucket(progress)
         for item in self.tasks.values():
             prepare_task(item, progress, storage, bucket)
@@ -317,20 +322,14 @@ class Driver:
             )
         if TOKEN_ENV not in own:
             return store_credentials(project, profile, own, progress=progress)
-        from ..secrets.secret import _slug, say
+        from ..secrets.secret import _slug
 
         account = account_id(profile)
         name = "ns-flow-token-" + _slug(account.split("-", 1)[-1])
         refs = store_credentials(
             project, profile, own, progress=progress, names={TOKEN_ENV: name}
         )
-        say(
-            progress,
-            f"The flow job runs as {account} with an access token, which "
-            "it cannot renew: the run must end before the token expires "
-            "(about 12 hours from sign-in). For longer runs, "
-            "ns.login(service_account=...).",
-        )
+        warn_without_service_account(profile, remote=True)
         return refs
 
     def submit(
@@ -686,6 +685,49 @@ def access_token_expiry(profile: str | None) -> datetime | None:
     except Exception:
         return None
     return expires if isinstance(expires, datetime) else None
+
+
+def warn_without_service_account(profile: str | None, *, remote: bool) -> None:
+    """Warn that a flow runs as a person: what ends it, when, and what
+    to do. Quiet after ``ns.login(service_account=...)``, and for a
+    local flow run by a service account (its tokens renew)."""
+    from ..core.account import _account
+    from ..core.session import get_sdk, settings
+
+    if settings().key_version:
+        return
+    try:
+        account = _account(get_sdk(profile))
+    except Exception:
+        return
+    if not remote and account.get("kind") == "service_account":
+        return
+    who = account.get("email") or account.get("name") or "you"
+    ident = account.get("id") or ""
+    expires = access_token_expiry(profile)
+    when = "about 12 hours from sign-in"
+    if expires is not None:
+        left = (expires - datetime.now(timezone.utc)).total_seconds()
+        minutes = max(int(left // 60), 0) * 60
+        when = f"in {duration(minutes)}, at {expires:%Y-%m-%d %H:%M} UTC"
+    if remote:
+        what = (
+            f"The flow job runs as {who} ({ident}) with an access token it "
+            f"cannot renew. It stops when that token expires: {when}. The "
+            "token is kept in SecretStash until then, and whoever may read "
+            "the secret may act as you."
+        )
+    else:
+        what = (
+            f"This flow runs here as {who} ({ident}). Tasks it starts after "
+            f"your login ends fail: {when}."
+        )
+    warnings.warn(
+        f"{what} Run flows as a service account: "
+        'ns.login(service_account="<name>") before submit '
+        "(docs/guides/project-setup.md).",
+        stacklevel=4,
+    )
 
 
 def _check_lasts(
