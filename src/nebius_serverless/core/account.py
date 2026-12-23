@@ -42,7 +42,7 @@ def whoami(
                   "detail": ...},
          "project": ..., "region": ..., "problem": None | "..."}
 
-    After ``ns.login(service_account=...)`` it also has ``"push"``: the
+    After ``ns.login()`` it also has ``"push"``: the
     person whose credentials image builds use. After ``ns.login`` it has
     ``"image_pusher"``: who builds push as, as the login found it. It
     prints a one-line summary on stderr (``quiet=True`` suppresses it). Failed

@@ -1,7 +1,7 @@
 # Proposal: signing in and service accounts, stage by stage
 
-Status: implemented on `ns==0.4.0` (`ns.login`, `image_pusher=`,
-`use_personal_token=`, `examples/setup/new_project.sh`). Companion to
+Status: implemented on `ns==0.4.0` (`ns.login`, `use_personal_token=`,
+`examples/setup/new_project.sh`). Companion to
 `secret_proposal.md` and `authorization_proposal.md`.
 
 ## Rules
@@ -12,7 +12,10 @@ Status: implemented on `ns==0.4.0` (`ns.login`, `image_pusher=`,
    push account (`image-pusher`), never as the account that runs the jobs.
 3. A person's own token stays on their machine, unless they sign in with
    `ns.login(use_personal_token=True)`.
-4. Keys live only in SecretStash, as `sa-key-<account>`, with an expiry.
+4. The account names are the same in every project: `ns-pipeline` runs
+   jobs, `image-pusher` pushes images. `ns.login` takes no account name,
+   so code changes only its project.
+5. Keys live only in SecretStash, as `sa-key-<account>`, with an expiry.
    Read rights are given per secret (`secretstash.payload-viewer`), never
    on the whole project. Project `editor` does not include reading secret
    values.
@@ -23,10 +26,9 @@ Status: implemented on `ns==0.4.0` (`ns.login`, `image_pusher=`,
 | --- | --- | --- | --- | --- | --- |
 | 1. Try it | New user, own project, no setup | `ns.login(use_personal_token=True)` | You | `image-pusher` if present, else your token | Your token as an injected file, 12 h at most |
 | 2. Set up a project | Admin, once | `examples/setup/new_project.sh <project> <people>` | — | — | — |
-| 3. Develop | Developer in `ns-developers` | `ns.login()` | You | `image-pusher` (key in `sa-key-image-pusher`) | Refused: use stage 4 |
-| 4. Run pipelines | Developer, for long or shared runs | `ns.login(service_account="ns-pipeline")` | The pipeline account | `image-pusher`, through you, at submit | The account's key by reference; days are fine |
-| 5. CI | CI system | Its own account, as in stage 4 (`ci`, key in `sa-key-ci`) | The CI account | `image-pusher`, if the CI group may read its key; else prebuilt images | As stage 4 |
-| 6. Rotate, offboard | Admin | CLI | — | — | — |
+| 3. Work in the project | Developer in `ns-developers` | `ns.login()` | `ns-pipeline` | `image-pusher`, through you, at submit | The account's key by reference; days are fine |
+| 4. CI | CI system | `ns.login(profile="ci")` | `ns-pipeline` | `image-pusher`, if the CI account may read its key; else prebuilt images | As stage 3 |
+| 5. Rotate, offboard | Admin | CLI | — | — | — |
 
 ### 1. Try it
 
@@ -44,27 +46,29 @@ person's token (12 hours at most). Good for a first look, not for a team.
 - `image-pusher`, group `ns-image-pushers`: `registry.editor` on
   `generated-images` only.
 
-### 3. Develop
+### 3. Work in the project
 
-Tasks and local flows run as you. Images push through `image-pusher`'s key,
-so no admin role is needed. A local flow warns that its later tasks fail
-when your login ends (about 12 hours).
-
-### 4. Run pipelines
-
-`ns.login(service_account=...)` reads the key as you, checks it, and checks
-the push account (it fails when builds would be refused). Images are built
-at submit, through you. The flow job gets the key version by reference,
+`ns.login()` signs you in, reads the key of `ns-pipeline` as you, checks
+it, and checks the push account (it fails when builds would be refused).
+Tasks, local flows and remote flows are all created as `ns-pipeline`.
+Images are built at submit, through you, with `image-pusher`'s key, so no
+admin role is needed. A flow job gets the key version by reference,
 renews its own tokens, and is refused at submit when the key would expire
 before the flow's `timeout`.
 
-### 5. CI
+A process that never calls `ns.login` runs as you, with your token kept
+on your machine: jobs, tasks and local flows work, remote flows are
+refused.
 
-Give CI its own account and key, with the grants of `ns-pipeline-runners`.
-Either let the CI group read `sa-key-image-pusher`, or build images in a
-separate step and let CI only reuse them.
+### 4. CI
 
-### 6. Rotate and offboard
+Give CI its own small account with a CLI profile, and let it read the two
+key secrets (`sa-key-ns-pipeline`, and `sa-key-image-pusher` if CI builds
+images). `ns.login(profile="ci")` then runs as `ns-pipeline`, so rotating
+that key needs no change in CI. Or build images in a separate step and let
+CI only reuse them.
+
+### 5. Rotate and offboard
 
 - Rotate a key: generate a new one, store it as a new version of
   `sa-key-<account>`, revoke the old one. Nothing changes for users. ns warns

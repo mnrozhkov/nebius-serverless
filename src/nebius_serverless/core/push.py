@@ -1,23 +1,22 @@
 """Who image builds push as: the push account (``image-pusher``).
 
-The process may run as a service account (``ns.login(service_account=
-...)``), but its token never reaches a build job. Builds push as the push
-account that ``ns.login(image_pusher=...)`` names, ``image-pusher`` by
-default. ``mint`` gives the one token a build pushes with, or refuses:
+The process runs as the pipeline service account after ``ns.login()``,
+but that account's token never reaches a build job. Builds push as the
+push account, ``image-pusher`` in every project. ``mint`` gives the one
+token a build pushes with, or refuses:
 
 - The project has the push account: its token, so the build can touch
   only registries. Made from its key in the SecretStash secret
   ``sa-key-<name>``, read with the push credentials
-  (``session.push_sdk``: you, or after ``ns.login(service_account=...)``
-  the person who called it); else by impersonating it, which needs the
-  admin role. Neither: refused.
+  (``session.push_sdk``: the person who called ``ns.login``); else by
+  impersonating it, which needs the admin role. Neither: refused.
 - No such account: refused, unless the person signed in with
   ``ns.login(use_personal_token=True)``; then the person's own token. A
   service account is always refused.
 - It cannot be looked up: refused, never a fallback.
 
-``check`` is what ``ns.login`` runs: the same, and also refused when a
-name other than the default names no account.
+``check`` is what ``ns.login`` runs: the same, without a refusal where
+the project has no push account at all.
 
 Tokens and keys pass through here and are never logged or put in errors.
 """
@@ -32,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..errors import AccessError
-from .session import DEFAULT_PUSHER
+from .session import PUSHER_ACCOUNT
 
 _OPERATION = "build"
 _TOKEN_TIMEOUT = 30.0
@@ -64,15 +63,13 @@ class Pusher:
 def key_secret(account: str) -> str:
     """The secret that holds a service account's key: ``sa-key-<name>``,
     the name in lower case with other characters as ``-``. The one rule,
-    for ``ns.login(service_account=...)`` and the push account alike."""
+    for the pipeline account and the push account alike."""
     return "sa-key-" + re.sub(r"[^a-z0-9]+", "-", account.lower()).strip("-")
 
 
-def pusher_name() -> str | None:
-    """The push account of this process; ``None`` when builds are off."""
-    from .session import settings
-
-    return settings().image_pusher
+def pusher_name() -> str:
+    """The push account: the same name in every project."""
+    return PUSHER_ACCOUNT
 
 
 def mint(profile: str | None, project: str) -> Minted:
@@ -80,7 +77,7 @@ def mint(profile: str | None, project: str) -> Minted:
     ``AccessError`` when the build must not push."""
     from .session import push_sdk
 
-    pusher_as = _required_name()
+    pusher_as = pusher_name()
     secret = key_secret(pusher_as)
     sdk = push_sdk(profile)
     account = _account_of(sdk)
@@ -145,26 +142,11 @@ def mint(profile: str | None, project: str) -> Minted:
 def check(project: str) -> str:
     """Who builds in ``project`` will push as, for ``ns.login``; raises
     ``AccessError`` when they would be refused although the push account
-    is set up, or when a name other than the default names no account.
-    Mints a token to find out, and keeps nothing."""
+    is set up. Mints a token to find out, and keeps nothing."""
     from .session import push_sdk
 
-    pusher_as = pusher_name()
-    if pusher_as is None:
-        return "nobody: image builds are off (image_pusher=None)"
-    pusher = find_pusher(push_sdk(None), project, pusher_as)
+    pusher = find_pusher(push_sdk(None), project, pusher_name())
     if pusher.known and pusher.id is None:
-        if pusher_as != DEFAULT_PUSHER:
-            raise AccessError(
-                f"There is no service account {pusher_as} in {project} to "
-                "push images as.",
-                operation="login",
-                project=project,
-                recovery=(
-                    "Check image_pusher=, or pass image_pusher=None for a "
-                    "process that builds no images."
-                ),
-            )
         return describe(None, project)
     return mint(None, project).who
 
@@ -175,8 +157,6 @@ def describe(profile: str | None, project: str) -> str:
     from .session import push_sdk
 
     pusher_as = pusher_name()
-    if pusher_as is None:
-        return "nobody: image builds are off (image_pusher=None)"
     sdk = push_sdk(profile)
     account = _account_of(sdk)
     name = _name(account)
@@ -213,18 +193,6 @@ def _personal() -> bool:
     from .session import settings
 
     return settings().use_personal_token
-
-
-def _required_name() -> str:
-    pusher_as = pusher_name()
-    if pusher_as is None:
-        raise AccessError(
-            "Image builds are off in this process "
-            "(ns.login(image_pusher=None)).",
-            operation=_OPERATION,
-            recovery="Sign in with image_pusher= naming the push account.",
-        )
-    return pusher_as
 
 
 def token(sdk: Any) -> tuple[str, datetime | None]:

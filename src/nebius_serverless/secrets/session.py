@@ -1,14 +1,17 @@
 """``ns.login``: who this process is. ``ns.configure``: its defaults.
 
-``ns.login()`` is you, through the Nebius CLI. ``ns.login(service_account=
-"name")`` reads that service account's key from the SecretStash secret
-``sa-key-<name>`` (as you), checks it, and from then on the process acts
-as the service account. A flow job it starts gets the same key version
-by reference and signs in through ``sign_in_with_key``, as here.
+``ns.login()`` runs the process as the project's pipeline service account,
+``ns-pipeline``: its key is read from the SecretStash secret
+``sa-key-ns-pipeline`` as you (through the Nebius CLI) and checked. A flow
+job it starts gets the same key version by reference and signs in through
+``sign_in_with_key``, as here. ``ns.login(use_personal_token=True)`` is
+you instead. The names are the same in every project
+(``session.PIPELINE_ACCOUNT``, ``session.PUSHER_ACCOUNT``).
 
 Two identities, then: jobs, secrets and the task bucket are the service
-account's; image builds push as you, the launcher (``session.push_sdk``),
-so the service account's token never reaches a build job.
+account's; image builds get ``image-pusher``'s token with your
+credentials, the launcher's (``session.push_sdk``), so the service
+account's token never reaches a build job.
 """
 
 import atexit
@@ -29,15 +32,11 @@ PERSONAL_WARNING = (
     "Personal token mode: image builds in a project without a push "
     "account push with your own token, and remote flows carry your token "
     "in their job until it expires (up to 12 hours). Anyone who can read "
-    "such a job can act as you until then. For team or long runs, use a "
-    "service account and image-pusher (examples/setup/new_project.sh)."
+    "such a job can act as you until then. For team or long runs, set "
+    "the project up (examples/setup/new_project.sh) and use ns.login()."
 )
 # Warn when the key has fewer days left than this.
 EXPIRY_WARNING_DAYS = 14
-
-
-# The secret that holds a service account's key: sa-key-<name>.
-KEY_PREFIX = "sa-key-"
 
 
 def key_secret_name(service_account: str) -> str:
@@ -48,68 +47,43 @@ def key_secret_name(service_account: str) -> str:
 
 
 def login(
-    service_account: str | None = None,
     *,
     profile: str | None = None,
     project: str | None = None,
-    image_pusher: str | None = session.DEFAULT_PUSHER,
     use_personal_token: bool = False,
     quiet: bool = False,
 ) -> dict[str, object]:
-    """Sign in: as you, or as a service account. Returns ``ns.whoami()``.
+    """Sign in. Returns ``ns.whoami()``.
 
-    ``ns.login()`` is you, through the active Nebius CLI profile (or
-    ``profile``); the CLI opens the browser only when the login is
-    missing or expired, and only where a person can answer. A profile
-    made for a service account works the same way, with no browser.
+    ``ns.login()`` runs this process as the project's pipeline service
+    account, ``ns-pipeline``. You sign in first, through the active Nebius
+    CLI profile (or ``profile``; the CLI opens the browser only when the
+    login is missing or expired, and only where a person can answer). The
+    account's key is then read from the SecretStash secret
+    ``sa-key-ns-pipeline`` in ``project`` (default: your profile's) and
+    checked: it must sign in as ``ns-pipeline`` (a warning when it
+    expires within 14 days). From then on everything this process creates
+    is created as that account. The region is always the project's.
 
-    ``ns.login(service_account="name")`` reads the service account's key
-    from the SecretStash secret ``sa-key-<name>`` with that login, checks
-    it (it must sign in as a service account of that name; a warning
-    when it expires within 14 days), and from then on everything this
-    process creates is created as the service account, in its own
-    project unless ``project`` says otherwise. The region is always the
-    project's.
+    Image builds push as the service account ``image-pusher``, never as
+    ``ns-pipeline``: its token is made from its key in
+    ``sa-key-image-pusher``, read as you, or by impersonating it, which
+    needs the admin role. The login checks this now and fails when
+    ``image-pusher`` exists but gives you no token, or cannot be looked
+    up.
 
-    ``image_pusher`` names the service account image builds push as
-    (``image-pusher`` by default), never the account the process runs
-    as. Its token is made from its key in ``sa-key-<image_pusher>``, read
-    as you, or by impersonating it, which needs the admin role. The login
-    checks this now and fails when the account exists but gives you no
-    token, cannot be looked up, or (named other than the default) does
-    not exist; a process signed in as a service account then stays you.
-    Without the default account in the project the login passes, but
-    builds are refused (with ``use_personal_token=True`` a person's push
-    with their own token).
-    ``image_pusher=None`` turns builds off.
+    ``ns.login(use_personal_token=True)`` is you instead, for a project
+    without these accounts: with one warning, builds push with your own
+    token where the project has no ``image-pusher``, and a remote flow
+    job gets your token (as an injected file, until it expires).
 
-    By default your own token never leaves this machine: without a push
-    account, builds are refused, and so are remote flows started as you.
-    ``use_personal_token=True`` allows both, with one warning: builds push
-    with your token where the project has no push account, and a remote
-    flow job gets your token (as an injected file, until it expires).
-    Not with ``service_account``.
+    The two accounts and their keys are made once for a project by
+    ``examples/setup/new_project.sh``. A login that fails changes nothing.
 
     Example::
 
-        ns.login(service_account="perfect-pipeline")
+        ns.login(project="project-...")
     """
-    if image_pusher is not None and (
-        not isinstance(image_pusher, str)
-        or not image_pusher.strip()
-        or image_pusher.startswith(KEY_PREFIX)
-    ):
-        raise ValidationError(
-            "image_pusher is a service account's name, such as "
-            "'image-pusher', or None.",
-            operation=_OP,
-        )
-    if use_personal_token and service_account is not None:
-        raise ValidationError(
-            "use_personal_token is for signing in as you; a service account "
-            "renews its own tokens. Pass one of them.",
-            operation=_OP,
-        )
     before = session.settings()
     # As a service account the project is the account's: go back to yours.
     base = before.person_project if before.identity else before.project
@@ -118,53 +92,30 @@ def login(
     session.configure(
         profile=profile,
         project=kept,
-        image_pusher=image_pusher,
         use_personal_token=bool(use_personal_token),
     )
     try:
         _ensure_signed_in(profile)
-        if service_account is None:
-            _check_push()
+        if not use_personal_token:
+            name = key_secret_name(session.PIPELINE_ACCOUNT)
+            text, version = _read_key(name)
+            sign_in_with_key(
+                text,
+                identity=("service_account", name),
+                key_version=version,
+                project=project,
+                expected_name=session.PIPELINE_ACCOUNT,
+                launcher=session.Launcher(profile=profile),
+            )
+        _check_push()
     except BaseException:
         # A login that fails changes nothing.
         session.restore(before)
         raise
-    if service_account is None:
-        if use_personal_token:
-            warnings.warn(PERSONAL_WARNING, stacklevel=2)
-        from ..core.account import whoami
-
-        return whoami(quiet=quiet)
-    if not isinstance(service_account, str) or not service_account.strip():
-        raise ValidationError(
-            "service_account is a service account's name.", operation=_OP
-        )
-    if service_account.startswith(KEY_PREFIX):
-        raise ValidationError(
-            "service_account is the account's name, such as "
-            f"'{service_account[len(KEY_PREFIX) :]}'; '{service_account}' "
-            "is the name of its key secret.",
-            operation=_OP,
-        )
-    name = key_secret_name(service_account)
-    text, version = _read_key(name)
-    you = session.settings()
-    try:
-        sign_in_with_key(
-            text,
-            identity=("service_account", name),
-            key_version=version,
-            project=project,
-            expected_name=service_account,
-            launcher=session.Launcher(profile=profile),
-        )
-        _check_push()
-    except BaseException:
-        # A key or a push account that does not check out leaves the
-        # process as you.
-        session.restore(you)
-        raise
-    session.update(person_project=kept)
+    if use_personal_token:
+        warnings.warn(PERSONAL_WARNING, stacklevel=2)
+    else:
+        session.update(person_project=kept)
     from ..core.account import whoami
 
     return whoami(quiet=quiet)
@@ -204,7 +155,6 @@ def configure(
         key_version=current.key_version,
         key_expires=current.key_expires,
         launcher=current.launcher,
-        image_pusher=current.image_pusher,
         push_as=current.push_as,
         use_personal_token=current.use_personal_token,
         person_project=current.person_project,
@@ -259,13 +209,11 @@ def _sign_in(
     from ..core.account import _account
     from ..core.session import get_sdk
 
-    pusher = session.settings().image_pusher
     session.configure(
         credentials_file=path,
         project=project,
         identity=identity,
         key_version=key_version,
-        image_pusher=pusher,
     )
     try:
         account = _account(get_sdk(None))
@@ -308,7 +256,6 @@ def _sign_in(
         key_version=key_version,
         key_expires=expires,
         launcher=launcher,
-        image_pusher=pusher,
     )
     if known:
         _warn_if_expiring(kid, expires)
@@ -355,10 +302,9 @@ def _read_key(name: str) -> tuple[str, str]:
             operation=_OP,
             project=where,
             recovery=(
-                "Generate a key and store it there: nebius iam "
-                "auth-public-key generate --service-account-id <id> "
-                "--output key.json, then nebius secretstash secret create "
-                f"--name {name} with the file's text as its one entry."
+                "Set the project up once (examples/setup/new_project.sh "
+                f"{where}), or sign in as yourself: "
+                "ns.login(use_personal_token=True)."
             ),
         ) from None
     if len(entries) != 1:

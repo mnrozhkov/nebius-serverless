@@ -44,7 +44,7 @@ def pipeline(n: int = 3) -> int:
 def main() -> None:
     """Start the flow on a Nebius job and wait for its result."""
     # The flow job may carry your own token (a quickstart). Long or team
-    # runs sign in as a service account: ns.login(service_account="<name>").
+    # runs sign in as the project's pipeline service account: ns.login().
     ns.login(use_personal_token=True)
     flow = PrefectFlow(
         pipeline,

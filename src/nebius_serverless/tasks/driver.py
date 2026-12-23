@@ -333,8 +333,8 @@ class Driver:
             access_token_expiry(profile),
             timeout,
             "The access token",
-            "Sign in as a service account for long runs "
-            "(ns.login(service_account=...)), or pass a shorter timeout.",
+            "Run long flows as the pipeline service account (ns.login()), "
+            "or pass a shorter timeout.",
             self.operation,
         )
         from ..secrets.secret import library_value
@@ -696,7 +696,7 @@ def access_token_expiry(profile: str | None) -> datetime | None:
 
 def identity_env() -> dict[str, str]:
     """Plain env vars a flow job gets about its identity: the key's
-    version id after ``ns.login(service_account=...)`` (not a secret)."""
+    version id after ``ns.login()`` (not a secret)."""
     from ..core.session import settings
 
     version = settings().key_version
@@ -724,16 +724,16 @@ def _refuse_a_person_without_the_flag(
         "job, which is off by default.",
         operation=operation,
         recovery=(
-            'Sign in as a service account (ns.login(service_account="<name>"'
-            ")), or allow it with ns.login(use_personal_token=True), or run "
-            "the flow here with remote_job=False."
+            "Sign in as the pipeline service account (ns.login()), or allow "
+            "it with ns.login(use_personal_token=True), or run the flow here "
+            "with remote_job=False."
         ),
     )
 
 
 def warn_without_service_account(profile: str | None) -> None:
     """Warn that a flow run here runs as a person, whose login ends: when,
-    and what to do. Quiet after ``ns.login(service_account=...)`` and for
+    and what to do. Quiet after ``ns.login()`` and for
     a service account (its tokens renew)."""
     from ..core.account import _account
     from ..core.session import get_sdk, settings
@@ -756,8 +756,8 @@ def warn_without_service_account(profile: str | None) -> None:
         when = f"in {duration(minutes)}, at {expires:%Y-%m-%d %H:%M} UTC"
     warnings.warn(
         f"This flow runs here as {who} ({ident}). Tasks it starts after "
-        f"your login ends fail: {when}. Run long flows as a service "
-        'account: ns.login(service_account="<name>") before submit '
+        f"your login ends fail: {when}. Run long flows as the pipeline "
+        "service account: ns.login() before submit "
         "(docs/guides/project-setup.md).",
         stacklevel=4,
     )

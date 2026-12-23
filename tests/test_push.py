@@ -179,31 +179,32 @@ def test_a_missing_key_secret_says_so(
 
 
 @pytest.mark.parametrize(
-    ("pusher_as", "pusher", "match"),
+    ("pusher", "match"),
     [
-        # The default name and no such account: no failure at login.
-        ("image-pusher", ABSENT, None),
-        # Another name that names no account: a typo, so the login fails.
-        ("team-pusher", ABSENT, "no service account team-pusher"),
+        # No image-pusher in the project: no failure at login.
+        (ABSENT, None),
         # The lookup failed: the login fails.
-        ("image-pusher", UNKNOWN, "Could not look up"),
+        (UNKNOWN, "Could not look up"),
         # The account exists but gives no token: the login fails.
-        ("image-pusher", FOUND, "needs the admin role"),
+        (FOUND, "needs the admin role"),
     ],
 )
 def test_the_login_check(
     monkeypatch: pytest.MonkeyPatch,
-    pusher_as: str,
     pusher: push.Pusher,
     match: str | None,
 ) -> None:
     _world(monkeypatch, PERSON, pusher)
-    monkeypatch.setattr(push, "pusher_name", lambda: pusher_as)
     if match is None:
         assert push.check("project-1").startswith("nobody: no image-pusher")
     else:
         with pytest.raises(ns.AccessError, match=match):
             push.check("project-1")
+
+
+def test_the_push_account_has_one_name() -> None:
+    assert push.pusher_name() == "image-pusher"
+    assert session_module.PIPELINE_ACCOUNT == "ns-pipeline"
 
 
 def test_with_personal_token_a_person_pushes_where_there_is_no_pusher(

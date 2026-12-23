@@ -52,9 +52,10 @@ In both Prefect modes:
   ``NS_CONSOLE_JOB_URL`` (a job's address, with ``{project}`` and
   ``{job}`` in it) to link elsewhere.
 
-Everything runs as the service account ``perfect-pipeline``: the script
-signs you in, reads the account's key from the SecretStash secret
-``sa-key-perfect-pipeline``, and acts as the account from then on. Its
+Everything runs as the project's pipeline service account,
+``ns-pipeline``: ``ns.login()`` signs you in, reads the account's key from
+the SecretStash secret ``sa-key-ns-pipeline``, and acts as the account
+from then on. Its
 jobs, and a remote flow job, are created as that account, so a run may
 last days.
 
@@ -138,7 +139,7 @@ def main() -> None:
     )
     mode = parser.parse_args().mode
 
-    ns.login(service_account="perfect-pipeline")
+    ns.login()
 
     if mode == "local":
         result = pipeline()

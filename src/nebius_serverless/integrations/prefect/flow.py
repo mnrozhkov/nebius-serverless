@@ -90,7 +90,7 @@ class PrefectFlow:
     of the tasks' code.
 
     A flow job starts jobs as the account in use. After
-    ``ns.login(service_account=...)`` it gets the key version by
+    ``ns.login()`` it gets the key version by
     reference and renews its own tokens, so a run may last as long as
     its timeout. Started as you, it needs ``ns.login(use_personal_token=
     True)``: it then gets your access token as an injected file, stored

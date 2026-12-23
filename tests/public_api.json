@@ -572,10 +572,8 @@
   "login": {
     "kind": "function",
     "parameters": [
-      "service_account:POSITIONAL_OR_KEYWORD=None",
       "profile:KEYWORD_ONLY=None",
       "project:KEYWORD_ONLY=None",
-      "image_pusher:KEYWORD_ONLY='image-pusher'",
       "use_personal_token:KEYWORD_ONLY=False",
       "quiet:KEYWORD_ONLY=False"
     ]

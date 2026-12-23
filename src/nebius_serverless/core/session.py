@@ -19,8 +19,11 @@ from ..errors import ValidationError
 from ..ui.loop import off_loop
 
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
-# The service account image builds push as, unless ns.login names another.
-DEFAULT_PUSHER = "image-pusher"
+# The standard names, the same in every project (examples/setup/
+# new_project.sh makes them): the service account ns.login() runs as, and
+# the one image builds push as.
+PIPELINE_ACCOUNT = "ns-pipeline"
+PUSHER_ACCOUNT = "image-pusher"
 CONFIG_FILE = Path("~/.nebius/config.yaml")
 
 _lock = threading.Lock()
@@ -31,7 +34,7 @@ _hooked = False
 
 @dataclass(frozen=True)
 class Launcher:
-    """The person who called ``ns.login(service_account=...)``: their
+    """The person who called ``ns.login()``: their
     CLI profile (``None``: the active one). Image builds push as them."""
 
     profile: str | None = None
@@ -46,7 +49,7 @@ class Settings:
     profile: str | None = None
     project: str | None = None
     region: str | None = None
-    # Set by ``ns.login(service_account=...)``: how whoami names the
+    # Set by ``ns.login()``: how whoami names the
     # credentials, ("service_account", "sa-key-<name>"), and the secret
     # version that holds the key, which a flow job is handed.
     identity: tuple[str, str] | None = None
@@ -56,16 +59,13 @@ class Settings:
     # images as the launcher.
     key_expires: datetime | None = None
     launcher: Launcher | None = None
-    # The service account image builds push as (None: builds are off),
-    # and who a build pushes as, as ns.login found it.
-    image_pusher: str | None = DEFAULT_PUSHER
+    # Who a build pushes as, as ns.login found it.
     push_as: str | None = None
     # ns.login(use_personal_token=True): a person's own token may push images
     # (no push account in the project) and go to remote flow jobs.
     use_personal_token: bool = False
     # The project of the person who signed in, kept while the process
-    # acts as a service account: the next ns.login() as the person goes
-    # back to it.
+    # acts as a service account: the next login goes back to it.
     person_project: str | None = None
 
 
@@ -83,7 +83,6 @@ def configure(
     key_version: str | None = None,
     key_expires: datetime | None = None,
     launcher: Launcher | None = None,
-    image_pusher: str | None = DEFAULT_PUSHER,
     push_as: str | None = None,
     use_personal_token: bool = False,
     person_project: str | None = None,
@@ -132,7 +131,6 @@ def configure(
         key_version=key_version,
         key_expires=key_expires,
         launcher=launcher,
-        image_pusher=image_pusher,
         push_as=push_as,
         use_personal_token=use_personal_token,
         person_project=person_project,
@@ -217,7 +215,7 @@ def get_sdk(profile: str | None) -> object:
 
 def push_sdk(profile: str | None = None) -> object:
     """The SDK image builds push with: the launcher's after
-    ``ns.login(service_account=...)``, else the one in use.
+    ``ns.login()``, else the one in use.
 
     A build gets a registry token from it (``images.registry``), so the
     service account the process runs as never pushes."""

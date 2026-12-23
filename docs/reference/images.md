@@ -66,13 +66,13 @@ The awaited twin of `build`, with the same arguments. Cancelling the await does 
 
 The build job gets one short-lived token, injected as kaniko's `config.json`. Nothing is stored in SecretStash, so there is nothing to delete after the build.
 
-The token of the service account the process runs as never reaches a build job. The push credentials are yours, or, after `ns.login(service_account=…)`, those of the person who called it.
+The token of the service account the process runs as never reaches a build job. The push credentials are yours: after `ns.login()`, those of the person who called it.
 
 - **With an `image-pusher` service account** in the project, the token is always that account's, so a build can touch only registries, not jobs, secrets or buckets. ns makes it in one of two ways, in this order:
   1. From `image-pusher`'s key in the SecretStash secret `sa-key-image-pusher`, read with the push credentials. Anyone with `secretstash.payload-viewer` on that secret can build; no admin role is needed. The key must sign in as `image-pusher` itself, and it never leaves your machine: only the token (12 hours) goes to the build job.
   2. By impersonating `image-pusher`, which needs the admin role in the project or tenant.
 
-  When neither works, the build is refused: the person's own token is never used where `image-pusher` exists. So is a build when `image-pusher` cannot be looked up. `ns.login` checks this at once and fails ([`login`](session.md#login)); `ns.login(image_pusher="<name>")` names another push account, and `image_pusher=None` turns builds off.
+  When neither works, the build is refused: the person's own token is never used where `image-pusher` exists. So is a build when `image-pusher` cannot be looked up. `ns.login` checks this at once and fails ([`login`](session.md#login)).
 - **Without one**, the build is refused, unless the person signed in with `ns.login(use_personal_token=True)`: then the token is the person's own. A process that runs as a service account cannot build then.
 
 The build message says which: `Building <ref> as service account image-pusher (key in sa-key-image-pusher).` `dry_run()` shows who would push under `push_as`, and `ns.whoami()` after `ns.login` shows it under `image_pusher`.

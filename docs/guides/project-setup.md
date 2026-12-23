@@ -36,7 +36,7 @@ PROJECT=project-…            # nebius iam project list
 | Step | What | Needed for |
 | --- | --- | --- |
 | 1 | Developers can create jobs | everything |
-| 2 | A pipeline service account, its key in `sa-key-<name>` | `ns.login(service_account=...)`, remote flows, CI |
+| 2 | The pipeline service account `ns-pipeline`, its key in `sa-key-ns-pipeline` | `ns.login()`, remote flows, CI |
 | 3 | Shared secrets, readable per secret | MLflow, Prefect, tokens your tasks use |
 | 4 | `image-pusher` | image builds (without it they are refused, unless `use_personal_token=True`) |
 | 5 | Check it | — |
@@ -91,7 +91,7 @@ rm key.json
 
 Who may read the key may act as the account, so grant it **per secret**:
 the account itself (a flow job reads its own key) and the developers who
-start pipelines with `ns.login(service_account="ns-pipeline")`.
+start pipelines with `ns.login()`.
 
 ```bash
 for group in $RUNNERS $DEVS; do
@@ -188,7 +188,7 @@ nebius iam whoami -I $PUSHER        # an admin may impersonate image-pusher
 import nebius_serverless as ns
 
 ns.whoami()                                   # you, and where jobs go
-ns.login(service_account="ns-pipeline")          # reads sa-key-ns-pipeline, checks it
+ns.login()                                    # ns-pipeline: reads sa-key-ns-pipeline, checks it
 mlflow = ns.Secret.existing(name="mlflow")
 print(mlflow.resolve())                       # {ENV: version id}, no values
 
@@ -220,7 +220,7 @@ import os
 import nebius_serverless as ns
 from nebius_serverless.integrations.prefect import PrefectFlow
 
-ns.login(service_account="ns-pipeline")
+ns.login()
 
 train = ns.Task(train_fn, image=ns.Image(dockerfile="Dockerfile"), gpu="h100",
                 secrets=[ns.Secret.existing(name="mlflow")])
@@ -255,4 +255,4 @@ flow.submit()
 - [ ] `sa-key-ns-pipeline` as text, with an expiry; `payload-viewer` on it for `ns-pipeline-runners` and the developers
 - [ ] Shared secrets as text; `payload-viewer` per secret for whoever creates jobs that use them
 - [ ] `image-pusher` with `registry.editor` on `generated-images`; `sa-key-image-pusher` readable by the developers
-- [ ] `ns.login(service_account="ns-pipeline")` and a small task succeed
+- [ ] `ns.login()` and a small task succeed
