@@ -22,9 +22,9 @@ Status: implemented on `ns==0.4.0` (`ns.login`, `image_pusher=`,
 | Stage | Who | Call | Jobs run as | Builds push as | Remote flows |
 | --- | --- | --- | --- | --- | --- |
 | 1. Try it | New user, own project, no setup | `ns.login(use_personal_token=True)` | You | `image-pusher` if present, else your token | Your token as an injected file, 12 h at most |
-| 2. Set up a project | Admin, once | `examples/setup/new_project.sh <project> pipeline <people>` | — | — | — |
+| 2. Set up a project | Admin, once | `examples/setup/new_project.sh <project> <people>` | — | — | — |
 | 3. Develop | Developer in `ns-developers` | `ns.login()` | You | `image-pusher` (key in `sa-key-image-pusher`) | Refused: use stage 4 |
-| 4. Run pipelines | Developer, for long or shared runs | `ns.login(service_account="pipeline")` | The pipeline account | `image-pusher`, through you, at submit | The account's key by reference; days are fine |
+| 4. Run pipelines | Developer, for long or shared runs | `ns.login(service_account="ns-pipeline")` | The pipeline account | `image-pusher`, through you, at submit | The account's key by reference; days are fine |
 | 5. CI | CI system | Its own account, as in stage 4 (`ci`, key in `sa-key-ci`) | The CI account | `image-pusher`, if the CI group may read its key; else prebuilt images | As stage 4 |
 | 6. Rotate, offboard | Admin | CLI | — | — | — |
 
@@ -38,7 +38,7 @@ person's token (12 hours at most). Good for a first look, not for a team.
 `new_project.sh` makes, with keys that expire in 90 days:
 
 - `ns-developers`: `editor` on the project; reads both key secrets.
-- The pipeline account, group `ns-pipeline-runners`: `editor`; reads only
+- The pipeline account `ns-pipeline`, group `ns-pipeline-runners`: `editor`; reads only
   its own key. Add `payload-viewer` on each shared secret its tasks use
   (`mlflow`, `prefect`).
 - `image-pusher`, group `ns-image-pushers`: `registry.editor` on

@@ -10,10 +10,12 @@ the pipeline service account and `image-pusher` with their keys and
 grants (shared secrets, step 3, stay yours to add):
 
 ```bash
-examples/setup/new_project.sh project-… pipeline useraccount-… useraccount-…
+examples/setup/new_project.sh project-… useraccount-… useraccount-…
 ```
 
 Run it once, on a new project: it stops at the first name that exists.
+The names it gives are the same in every project (`ns-pipeline`,
+`image-pusher`), so code changes only its project.
 The steps below say what it does, one by one. The commands use the Nebius
 CLI and `jq`. Set the project once:
 
@@ -67,7 +69,7 @@ started as a person is refused, unless they sign in with
 which expires about 12 hours after their sign-in.
 
 ```bash
-SA=$(nebius iam service-account create --parent-id $PROJECT --name pipeline \
+SA=$(nebius iam service-account create --parent-id $PROJECT --name ns-pipeline \
   --format json | jq -r .metadata.id)
 RUNNERS=$(nebius iam group create --parent-id $PROJECT --name ns-pipeline-runners \
   --format json | jq -r .metadata.id)
@@ -81,7 +83,7 @@ expiry; ns warns 14 days before it.
 ```bash
 nebius iam auth-public-key generate --service-account-id $SA \
   --expires-at 2027-12-31T00:00:00Z --output key.json
-KEY=$(nebius secretstash secret create --parent-id $PROJECT --name sa-key-pipeline \
+KEY=$(nebius secretstash secret create --parent-id $PROJECT --name sa-key-ns-pipeline \
   --secret-version-payload "[{\"key\": \"key\", \"string_value\": $(jq -Rs . key.json)}]" \
   --format json | jq -r .metadata.id)
 rm key.json
@@ -89,7 +91,7 @@ rm key.json
 
 Who may read the key may act as the account, so grant it **per secret**:
 the account itself (a flow job reads its own key) and the developers who
-start pipelines with `ns.login(service_account="pipeline")`.
+start pipelines with `ns.login(service_account="ns-pipeline")`.
 
 ```bash
 for group in $RUNNERS $DEVS; do
@@ -186,7 +188,7 @@ nebius iam whoami -I $PUSHER        # an admin may impersonate image-pusher
 import nebius_serverless as ns
 
 ns.whoami()                                   # you, and where jobs go
-ns.login(service_account="pipeline")          # reads sa-key-pipeline, checks it
+ns.login(service_account="ns-pipeline")          # reads sa-key-ns-pipeline, checks it
 mlflow = ns.Secret.existing(name="mlflow")
 print(mlflow.resolve())                       # {ENV: version id}, no values
 
@@ -198,14 +200,14 @@ print(hello.submit().result())                # a small CPU job, as the account
 `login` prints the account and its project:
 
 ```text
-Signed in as service account pipeline (serviceaccount-…) via the key in sa-key-pipeline. Jobs go to project-… in eu-north1.
+Signed in as service account ns-pipeline (serviceaccount-…) via the key in sa-key-ns-pipeline. Jobs go to project-… in eu-north1.
 ```
 
 What each failure means:
 
 | Error | Fix |
 | --- | --- |
-| `There is no key secret sa-key-pipeline` | step 2; the name must be `sa-key-` plus the account's name |
+| `There is no key secret sa-key-ns-pipeline` | step 2; the name must be `sa-key-` plus the account's name |
 | `stores … as binary` | re-create the version with `string_value` |
 | `AccessError` reading a secret | step 2 or 3: `secretstash.payload-viewer` on that secret |
 | `may not use the task bucket` | step 1 or 2: `editor` on the project |
@@ -218,7 +220,7 @@ import os
 import nebius_serverless as ns
 from nebius_serverless.integrations.prefect import PrefectFlow
 
-ns.login(service_account="pipeline")
+ns.login(service_account="ns-pipeline")
 
 train = ns.Task(train_fn, image=ns.Image(dockerfile="Dockerfile"), gpu="h100",
                 secrets=[ns.Secret.existing(name="mlflow")])
@@ -231,7 +233,7 @@ flow.submit()
 ## Keeping it healthy
 
 - **Rotate the key before it expires**: generate a new one, add it as a new
-  version of `sa-key-pipeline` (`nebius secretstash secret-version create
+  version of `sa-key-ns-pipeline` (`nebius secretstash secret-version create
   --parent-id $KEY --set-primary --payload …`), then deactivate the old key
   in IAM. Running flows keep the version they started with.
 - **Revoke, then delete.** A deleted secret version is gone at once but can
@@ -249,8 +251,8 @@ flow.submit()
 ## Checklist
 
 - [ ] Developers have `editor` on the project
-- [ ] `pipeline` service account in `ns-pipeline-runners` (`editor` on the project)
-- [ ] `sa-key-pipeline` as text, with an expiry; `payload-viewer` on it for `ns-pipeline-runners` and the developers
+- [ ] `ns-pipeline` service account in `ns-pipeline-runners` (`editor` on the project)
+- [ ] `sa-key-ns-pipeline` as text, with an expiry; `payload-viewer` on it for `ns-pipeline-runners` and the developers
 - [ ] Shared secrets as text; `payload-viewer` per secret for whoever creates jobs that use them
 - [ ] `image-pusher` with `registry.editor` on `generated-images`; `sa-key-image-pusher` readable by the developers
-- [ ] `ns.login(service_account="pipeline")` and a small task succeed
+- [ ] `ns.login(service_account="ns-pipeline")` and a small task succeed

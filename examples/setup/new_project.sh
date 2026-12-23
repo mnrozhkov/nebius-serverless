@@ -2,19 +2,22 @@
 # Set up a Nebius project for nebius_serverless, once, as an admin of it:
 #
 #   ns-developers       people who run ns: editor on the project
-#   <pipeline>          service account flows run as (ns.login(service_account=...)),
-#                       key in sa-key-<pipeline>, group ns-pipeline-runners
+#   ns-pipeline         service account flows run as
+#                       (ns.login(service_account="ns-pipeline")), key in
+#                       sa-key-ns-pipeline, group ns-pipeline-runners
 #   image-pusher        service account image builds push as, registry.editor on
 #                       generated-images only, key in sa-key-image-pusher
 #
-# Usage: new_project.sh <project-id> [pipeline-name] [member-id ...]
+# Usage: new_project.sh <project-id> [member-id ...]
 #   member-id: useraccount-... of each developer. Keys expire after KEY_DAYS (90).
+#   The names are the same in every project; PIPELINE=<name> gives the
+#   pipeline account another one.
 # Details: docs/guides/project-setup.md
 set -euo pipefail
 
-PROJECT=${1:?usage: new_project.sh <project-id> [pipeline-name] [member-id ...]}
-PIPELINE=${2:-pipeline}
-shift $(($# < 2 ? $# : 2))
+PROJECT=${1:?usage: new_project.sh <project-id> [member-id ...]}
+PIPELINE=${PIPELINE:-ns-pipeline}
+shift
 DAYS=${KEY_DAYS:-90}
 EXPIRES=$(date -u -v+"${DAYS}"d +%Y-%m-%dT00:00:00Z 2>/dev/null ||
   date -u -d "+${DAYS} days" +%Y-%m-%dT00:00:00Z)
