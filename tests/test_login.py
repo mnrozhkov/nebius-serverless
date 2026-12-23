@@ -1,10 +1,12 @@
 """ns.login: you, or a service account whose key is in sa-key-<name>."""
 
 import json
+import os
 import stat
 import warnings
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,10 +16,12 @@ import nebius_serverless as ns
 from nebius_serverless.core import account as account_module
 from nebius_serverless.core import push as push_module
 from nebius_serverless.core import session as session_module
+from nebius_serverless.secrets import session as secret_session
 from nebius_serverless.secrets import stash as stash_module
 from nebius_serverless.secrets.stash import Entry
 from nebius_serverless.tasks import driver as driver_module
 
+REAL_KEY_EXPIRY = secret_session._key_expiry
 SA_ID = "serviceaccount-e00pipeline"
 KEY = json.dumps(
     {
@@ -66,6 +70,10 @@ def nebius(monkeypatch: pytest.MonkeyPatch) -> Iterator[Nebius]:
     session_module.configure(project="project-1")
     monkeypatch.setattr(session_module, "get_sdk", _get_sdk_checked)
     monkeypatch.setattr(session_module, "_open", lambda *a: LAUNCHER)
+    # The fakes cannot read a key: say it has no expiry.
+    monkeypatch.setattr(
+        secret_session, "_key_expiry", lambda kid: (None, True)
+    )
     monkeypatch.setattr(
         push_module, "check", lambda project: "service account image-pusher"
     )
@@ -222,6 +230,7 @@ def test_a_key_that_expires_soon_warns(
             return SimpleNamespace(wait=lambda: key)
 
     monkeypatch.setattr(iam, "AuthPublicKeyServiceClient", Keys)
+    monkeypatch.setattr(secret_session, "_key_expiry", REAL_KEY_EXPIRY)
     _key_secret(stash)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -522,3 +531,69 @@ def test_without_any_project_the_login_skips_the_push_check(
     found = ns.login(quiet=True)
     assert asked == []
     assert "image_pusher" not in found
+
+
+def test_a_key_whose_expiry_cannot_be_read_warns(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        secret_session, "_key_expiry", lambda kid: (None, False)
+    )
+    _key_secret(stash)
+    with pytest.warns(UserWarning, match="Could not read when"):
+        ns.login(service_account="perfect-pipeline", quiet=True)
+
+
+def test_a_failed_login_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(project: str) -> str:
+        raise ns.AccessError("cannot push")
+
+    monkeypatch.setattr(push_module, "check", refused)
+    before = session_module.settings()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # and no personal-token warning
+        with pytest.raises(ns.AccessError, match="cannot push"):
+            ns.login(use_personal_token=True, quiet=True)
+    assert session_module.settings() == before
+    assert session_module.settings().use_personal_token is False
+
+
+def test_after_a_service_account_your_login_goes_back_to_your_project(
+    stash: FakeStash,
+) -> None:
+    _key_secret(stash)
+    assert session_module.settings().project == "project-1"
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    assert session_module.settings().project == "project-sa"
+    ns.login(quiet=True)
+    assert session_module.settings().project == "project-1"
+
+
+def test_key_files_do_not_pile_up_or_outlive_a_refused_key(
+    stash: FakeStash, nebius: Nebius
+) -> None:
+    before = list(secret_session._key_folders)
+    _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    # Only the key in use is on disk.
+    mine = [f for f in secret_session._key_folders if f not in before]
+    assert len(mine) == 1 and mine[0].exists()
+    nebius.sa["id"] = "serviceaccount-e00other"
+    with pytest.raises(ns.AccessError, match="does not sign in as"):
+        ns.login(service_account="perfect-pipeline", quiet=True)
+    # The refused key's file is gone; the process is you again.
+    assert [f for f in secret_session._key_folders if f not in before] == mine
+
+
+def test_a_forked_child_does_not_remove_its_parents_key_file(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "ns-key-x"
+    folder.mkdir()
+    secret_session._remove_if_mine(folder, owner=-1)  # another process
+    assert folder.exists()
+    secret_session._remove_if_mine(folder, owner=os.getpid())
+    assert not folder.exists()

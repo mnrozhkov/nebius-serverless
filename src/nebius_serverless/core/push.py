@@ -24,6 +24,7 @@ Tokens and keys pass through here and are never logged or put in errors.
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -60,9 +61,11 @@ class Pusher:
     known: bool = True
 
 
-def key_secret(pusher: str) -> str:
-    """The secret that holds the push account's key: ``sa-key-<name>``."""
-    return f"sa-key-{pusher}"
+def key_secret(account: str) -> str:
+    """The secret that holds a service account's key: ``sa-key-<name>``,
+    the name in lower case with other characters as ``-``. The one rule,
+    for ``ns.login(service_account=...)`` and the push account alike."""
+    return "sa-key-" + re.sub(r"[^a-z0-9]+", "-", account.lower()).strip("-")
 
 
 def pusher_name() -> str | None:
@@ -107,10 +110,9 @@ def mint(profile: str | None, project: str) -> Minted:
                 "own token is not sent to a build job by default.",
                 operation=_OPERATION,
                 project=project,
-                recovery=(
-                    f"Set up {pusher_as} and {secret} ({_SETUP}), or sign "
-                    "in with ns.login(use_personal_token=True)."
-                ),
+                recovery=f"Set up {pusher_as} and {secret} ({_SETUP})"
+                + _personal_hint()
+                + ".",
             )
         actor, expires = token(sdk)
         return Minted(actor, expires, f"{name} ({pusher.why}; personal token)")
@@ -189,11 +191,22 @@ def describe(profile: str | None, project: str) -> str:
     if account.get("kind") == "service_account":
         return f"nobody: a service account does not push ({name})"
     if not _personal():
-        return (
-            f"nobody: {pusher.why} (ns.login(use_personal_token=True) pushes "
-            "with your own token)"
+        return f"nobody: {pusher.why}" + (
+            " (ns.login(use_personal_token=True) pushes with your own token)"
+            if _personal_hint()
+            else ""
         )
     return f"{name} ({pusher.why}; personal token)"
+
+
+def _personal_hint() -> str:
+    """``use_personal_token`` as a way out, unless the process signed in
+    as a service account, where ``ns.login`` refuses it."""
+    from .session import settings
+
+    if settings().key_version:
+        return ""
+    return ", or sign in with ns.login(use_personal_token=True)"
 
 
 def _personal() -> bool:

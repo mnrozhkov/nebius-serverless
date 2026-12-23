@@ -218,3 +218,27 @@ def test_with_personal_token_a_person_pushes_where_there_is_no_pusher(
     with pytest.raises(ns.AccessError, match="needs the admin role"):
         push.mint(None, "project-1")
     assert world.exchanged == 1
+
+
+def test_one_rule_names_every_key_secret() -> None:
+    from nebius_serverless.secrets.session import key_secret_name
+
+    assert push.key_secret("Team_Pusher") == "sa-key-team-pusher"
+    assert key_secret_name("Team_Pusher") == push.key_secret("Team_Pusher")
+
+
+def test_after_a_service_account_login_the_advice_is_the_pusher_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dataclasses
+
+    _world(monkeypatch, PERSON, ABSENT)
+    monkeypatch.setattr(
+        session_module,
+        "_settings",
+        dataclasses.replace(session_module.settings(), key_version="v1"),
+    )
+    with pytest.raises(ns.AccessError) as caught:
+        push.mint(None, "project-1")
+    assert "use_personal_token" not in (caught.value.recovery or "")
+    assert "use_personal_token" not in push.describe(None, "project-1")

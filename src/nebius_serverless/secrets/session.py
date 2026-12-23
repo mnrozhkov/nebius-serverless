@@ -22,7 +22,7 @@ from pathlib import Path
 
 from ..core import session
 from ..errors import AccessError, ValidationError
-from .secret import Secret, _slug
+from .secret import Secret
 
 _OP = "login"
 PERSONAL_WARNING = (
@@ -42,7 +42,9 @@ KEY_PREFIX = "sa-key-"
 
 def key_secret_name(service_account: str) -> str:
     """The secret that holds a service account's key: ``sa-key-<name>``."""
-    return KEY_PREFIX + _slug(service_account)
+    from ..core.push import key_secret
+
+    return key_secret(service_account)
 
 
 def login(
@@ -107,8 +109,10 @@ def login(
             "renews its own tokens. Pass one of them.",
             operation=_OP,
         )
-    current = session.settings()
-    kept = project if project is not None else current.project
+    before = session.settings()
+    # As a service account the project is the account's: go back to yours.
+    base = before.person_project if before.identity else before.project
+    kept = project if project is not None else base
     # You first: the profile, signed in when needed.
     session.configure(
         profile=profile,
@@ -116,9 +120,15 @@ def login(
         image_pusher=image_pusher,
         use_personal_token=bool(use_personal_token),
     )
-    _ensure_signed_in(profile)
+    try:
+        _ensure_signed_in(profile)
+        if service_account is None:
+            _check_push()
+    except BaseException:
+        # A login that fails changes nothing.
+        session.restore(before)
+        raise
     if service_account is None:
-        _check_push()
         if use_personal_token:
             warnings.warn(PERSONAL_WARNING, stacklevel=2)
         from ..core.account import whoami
@@ -151,13 +161,9 @@ def login(
     except BaseException:
         # A key or a push account that does not check out leaves the
         # process as you.
-        session.configure(
-            profile=you.profile,
-            project=you.project,
-            region=you.region,
-            image_pusher=image_pusher,
-        )
+        session.restore(you)
         raise
+    session.update(person_project=kept)
     from ..core.account import whoami
 
     return whoami(quiet=quiet)
@@ -200,6 +206,7 @@ def configure(
         image_pusher=current.image_pusher,
         push_as=current.push_as,
         use_personal_token=current.use_personal_token,
+        person_project=current.person_project,
     )
 
 
@@ -217,11 +224,40 @@ def sign_in_with_key(
     ``expected_name``). The project is ``project``, else the account's
     own. ``launcher`` is who pushes images (none in a flow job, where
     nothing is built). Returns the account."""
-    from ..core.account import _account
-    from ..core.session import get_sdk
 
     kid, account_id = _key_ids(text, identity[1])
     path = _key_file(text)
+    try:
+        return _sign_in(
+            text,
+            path,
+            kid,
+            account_id,
+            identity,
+            key_version,
+            project,
+            expected_name,
+            launcher,
+        )
+    except BaseException:
+        _forget_key_file(path)
+        raise
+
+
+def _sign_in(
+    text: str,
+    path: Path,
+    kid: str,
+    account_id: str,
+    identity: tuple[str, str],
+    key_version: str | None,
+    project: str | None,
+    expected_name: str | None,
+    launcher: "session.Launcher | None",
+) -> dict[str, object]:
+    from ..core.account import _account
+    from ..core.session import get_sdk
+
     pusher = session.settings().image_pusher
     session.configure(
         credentials_file=path,
@@ -260,7 +296,7 @@ def sign_in_with_key(
                 f"{key_secret_name(str(account.get('name')))}."
             ),
         )
-    expires = _key_expiry(kid)
+    expires, known = _key_expiry(kid)
     own = account.get("project")
     if project is None and own:
         project = str(own)
@@ -273,7 +309,15 @@ def sign_in_with_key(
         launcher=launcher,
         image_pusher=pusher,
     )
-    _warn_if_expiring(kid, expires)
+    if known:
+        _warn_if_expiring(kid, expires)
+    else:
+        warnings.warn(
+            f"Could not read when the service-account key {kid} expires, so "
+            "runs are not checked against it.",
+            stacklevel=5,
+        )
+    _forget_other_key_files(path)
     return account
 
 
@@ -339,8 +383,9 @@ def _key_ids(text: str, where: str) -> tuple[str, str]:
         ) from None
 
 
-def _key_expiry(kid: str) -> datetime | None:
-    """When the key expires; ``None`` when never, or it cannot be read."""
+def _key_expiry(kid: str) -> tuple[datetime | None, bool]:
+    """When the key expires (``None``: never), and whether that could be
+    read at all."""
     try:
         from nebius.api.nebius.iam.v1 import (
             AuthPublicKeyServiceClient,
@@ -356,10 +401,10 @@ def _key_expiry(kid: str) -> datetime | None:
         )
         expires = key.spec.expires_at
     except Exception:
-        return None
+        return None, False
     if not isinstance(expires, datetime) or expires.year < 2000:
-        return None  # no expiry
-    return expires
+        return None, True  # no expiry
+    return expires, True
 
 
 def _warn_if_expiring(kid: str, expires: datetime | None) -> None:
@@ -385,12 +430,34 @@ def forget_key_files() -> None:
         shutil.rmtree(_key_folders.pop(), ignore_errors=True)
 
 
+def _forget_key_file(path: Path) -> None:
+    """Remove one key file and its folder now."""
+    folder = path.parent
+    if folder in _key_folders:
+        _key_folders.remove(folder)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def _forget_other_key_files(path: Path) -> None:
+    """Remove the key files of earlier sign-ins: only ``path`` is in use."""
+    for folder in [f for f in _key_folders if f != path.parent]:
+        _key_folders.remove(folder)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _remove_if_mine(folder: Path, owner: int) -> None:
+    """At exit, remove the folder in the process that wrote it, not in a
+    forked child that inherited the exit hook."""
+    if os.getpid() == owner:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def _key_file(text: str) -> Path:
     """The key in a file only this user can read, removed when the
     process ends: the SDK reads a key from a file."""
     folder = Path(tempfile.mkdtemp(prefix="ns-key-"))
     _key_folders.append(folder)
-    atexit.register(shutil.rmtree, folder, True)
+    atexit.register(_remove_if_mine, folder, os.getpid())
     path = folder / "key.json"
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w") as handle:

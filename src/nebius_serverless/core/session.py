@@ -63,6 +63,10 @@ class Settings:
     # ns.login(use_personal_token=True): a person's own token may push images
     # (no push account in the project) and go to remote flow jobs.
     use_personal_token: bool = False
+    # The project of the person who signed in, kept while the process
+    # acts as a service account: the next ns.login() as the person goes
+    # back to it.
+    person_project: str | None = None
 
 
 _settings = Settings()
@@ -82,6 +86,7 @@ def configure(
     image_pusher: str | None = DEFAULT_PUSHER,
     push_as: str | None = None,
     use_personal_token: bool = False,
+    person_project: str | None = None,
 ) -> None:
     """Set how this process authenticates, and default project/region.
 
@@ -130,14 +135,28 @@ def configure(
         image_pusher=image_pusher,
         push_as=push_as,
         use_personal_token=use_personal_token,
+        person_project=person_project,
     )
 
 
-def remember_push(push_as: str | None) -> None:
-    """Keep who image builds push as, as ``ns.login`` found it, without
-    reopening the SDKs."""
+def update(**changes: object) -> None:
+    """Change fields that do not decide who the process is (what
+    ``ns.login`` found), without reopening the SDKs."""
     global _settings
-    _settings = dataclasses.replace(_settings, push_as=push_as)
+    _settings = dataclasses.replace(_settings, **changes)  # type: ignore[arg-type]
+
+
+def remember_push(push_as: str | None) -> None:
+    """Keep who image builds push as, as ``ns.login`` found it."""
+    update(push_as=push_as)
+
+
+def restore(saved: Settings) -> None:
+    """Put back settings taken with ``settings()`` before a change that
+    failed. SDKs opened since are closed."""
+    global _settings
+    close()
+    _settings = saved
 
 
 def settings() -> Settings:

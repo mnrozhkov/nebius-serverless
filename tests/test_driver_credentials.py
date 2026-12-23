@@ -62,6 +62,10 @@ def _signs_in_as(monkeypatch: pytest.MonkeyPatch, account_id: str) -> None:
     """Nebius, as the flow job's sign-in sees it: the key's account."""
     monkeypatch.setattr(session_module, "get_sdk", lambda profile: object())
     monkeypatch.setattr(
+        "nebius_serverless.secrets.session._key_expiry",
+        lambda kid: (None, True),
+    )
+    monkeypatch.setattr(
         "nebius_serverless.core.account._account",
         lambda sdk: {
             "kind": "service_account",
