@@ -78,8 +78,9 @@ def login(
     checks this now and fails when the account exists but gives you no
     token, cannot be looked up, or (named other than the default) does
     not exist; a process signed in as a service account then stays you.
-    Without the default account in the project, builds push with your
-    own token, and a service account's builds are refused.
+    Without the default account in the project the login passes, but
+    builds are refused (with ``use_personal_token=True`` a person's push
+    with their own token).
     ``image_pusher=None`` turns builds off.
 
     By default your own token never leaves this machine: without a push

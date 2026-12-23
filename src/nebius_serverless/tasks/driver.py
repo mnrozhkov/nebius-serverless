@@ -358,13 +358,14 @@ class Driver:
         The job runs ``entrypoint(program)``, a module-level function of
         this package, with the task records, the project and the region
         added to ``program``. ``env`` is added to the job's environment.
-        ``secrets`` and the job's own credentials (``driver_credentials``)
-        are each kept in a secret ``ns-flow-<variable>``, reused while
-        unchanged, and reach the job as environment variables pinned to
-        those versions. ``secret_refs`` are environment variables already
-        in SecretStash, ``{name: version id}`` (``secret_env``), passed
-        as they are. ``local_secrets`` (``from_file``, ``from_value``)
-        are the job's own.
+        ``secrets`` are each kept in a secret ``ns-flow-<variable>``,
+        reused while unchanged, and reach the job as environment
+        variables pinned to those versions. The job's own credentials
+        are the service-account key by reference, or an access token as
+        an injected file (``_identity_refs``). ``secret_refs`` are
+        environment variables already in SecretStash, ``{name: version
+        id}`` (``secret_env``), passed as they are. ``local_secrets``
+        (``from_file``, ``from_value``) are the job's own.
 
         The tasks' local secrets are read now and become injected files
         of the driver job (``RELAY_DIR``), which passes them on to the

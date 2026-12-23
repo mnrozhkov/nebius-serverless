@@ -13,6 +13,7 @@ grants (shared secrets, step 3, stay yours to add):
 examples/setup/new_project.sh project-… pipeline useraccount-… useraccount-…
 ```
 
+Run it once, on a new project: it stops at the first name that exists.
 The steps below say what it does, one by one. The commands use the Nebius
 CLI and `jq`. Set the project once:
 
@@ -35,7 +36,7 @@ PROJECT=project-…            # nebius iam project list
 | 1 | Developers can create jobs | everything |
 | 2 | A pipeline service account, its key in `sa-key-<name>` | `ns.login(service_account=...)`, remote flows, CI |
 | 3 | Shared secrets, readable per secret | MLflow, Prefect, tokens your tasks use |
-| 4 | `image-pusher` (optional) | image builds that can push and nothing else |
+| 4 | `image-pusher` | image builds (without it they are refused, unless `use_personal_token=True`) |
 | 5 | Check it | — |
 
 Grant everything **on the project or on one resource, never the tenant**.
@@ -60,14 +61,15 @@ key.
 
 ## 2. A service account for pipelines
 
-Remote flows, long runs and CI should run as a service account, not as a
-person: a flow job started by a person gets that person's token, which
-expires about 12 hours after their sign-in.
+Remote flows, long runs and CI run as a service account. A remote flow
+started as a person is refused, unless they sign in with
+`ns.login(use_personal_token=True)`; its job then carries their token,
+which expires about 12 hours after their sign-in.
 
 ```bash
 SA=$(nebius iam service-account create --parent-id $PROJECT --name pipeline \
   --format json | jq -r .metadata.id)
-RUNNERS=$(nebius iam group create --parent-id $PROJECT --name pipeline-runners \
+RUNNERS=$(nebius iam group create --parent-id $PROJECT --name ns-pipeline-runners \
   --format json | jq -r .metadata.id)
 nebius iam group-membership create --parent-id $RUNNERS --member-id $SA
 nebius iam access-permit create --parent-id $RUNNERS --resource-id $PROJECT --role editor
@@ -131,20 +133,24 @@ Personal or short-lived values do not need SecretStash at all:
 `ns.Secret.from_value(...)` and `ns.Secret.from_file(...)` send them with
 the job. See [Secrets](secrets.md#tasks-nssecret).
 
-## 4. `image-pusher` (optional)
+## 4. `image-pusher`
 
 `Image.build()` runs kaniko on a job, which needs a registry login. With
-an `image-pusher` service account in the project, ns exchanges your token
-for its token, which can push images and nothing else. Without it, a build
-pushes with the builder's own token.
+an `image-pusher` service account in the project, the build gets its
+token, which can push images to `generated-images` and nothing else.
+Without it, a build is refused, unless the builder signed in with
+`ns.login(use_personal_token=True)`; then it pushes with their own token.
 
 ```bash
 PUSHER=$(nebius iam service-account create --parent-id $PROJECT --name image-pusher \
   --format json | jq -r .metadata.id)
-PUSHERS=$(nebius iam group create --parent-id $PROJECT --name image-pushers \
+PUSHERS=$(nebius iam group create --parent-id $PROJECT --name ns-image-pushers \
   --format json | jq -r .metadata.id)
 nebius iam group-membership create --parent-id $PUSHERS --member-id $PUSHER
-nebius iam access-permit create --parent-id $PUSHERS --resource-id $PROJECT --role registry.editor
+nebius registry create --parent-id $PROJECT --name generated-images
+REGISTRY=$(nebius registry get-by-name --parent-id $PROJECT --name generated-images \
+  --format json | jq -r .metadata.id)
+nebius iam access-permit create --parent-id $PUSHERS --resource-id $REGISTRY --role registry.editor
 ```
 
 Only an `admin` of the project or tenant may exchange a token for another
@@ -203,7 +209,7 @@ What each failure means:
 | `stores … as binary` | re-create the version with `string_value` |
 | `AccessError` reading a secret | step 2 or 3: `secretstash.payload-viewer` on that secret |
 | `may not use the task bucket` | step 1 or 2: `editor` on the project |
-| `cannot read its own key` (flow submit) | step 2: the payload permit for `pipeline-runners` |
+| `cannot read its own key` (flow submit) | step 2: the payload permit for `ns-pipeline-runners` |
 
 ## Using it
 
@@ -235,14 +241,16 @@ flow.submit()
   `secretstash.payload-viewer`: either lets one leaked key reach far more
   than it needs.
 - **Upgrading from 0.3**: the secrets `generated-images-push`,
-  `generated-tasks-credentials` and `ns-flow-*` are no longer written and
-  can be deleted. Revoke any service-account keys copied into them.
+  `generated-tasks-credentials` and `ns-flow-token-*` are no longer
+  written and can be deleted, and so can an `ns-flow-ns-service-account-key`
+  secret: revoke the key copied into it. `ns-flow-*` secrets for a
+  Prefect login and `secrets=` values are still written and reused.
 
 ## Checklist
 
 - [ ] Developers have `editor` on the project
-- [ ] `pipeline` service account in `pipeline-runners` (`editor` on the project)
-- [ ] `sa-key-pipeline` as text, with an expiry; `payload-viewer` on it for `pipeline-runners` and the developers
+- [ ] `pipeline` service account in `ns-pipeline-runners` (`editor` on the project)
+- [ ] `sa-key-pipeline` as text, with an expiry; `payload-viewer` on it for `ns-pipeline-runners` and the developers
 - [ ] Shared secrets as text; `payload-viewer` per secret for whoever creates jobs that use them
-- [ ] Optional: `image-pusher` with `registry.editor`
+- [ ] `image-pusher` with `registry.editor` on `generated-images`; `sa-key-image-pusher` readable by the developers
 - [ ] `ns.login(service_account="pipeline")` and a small task succeed

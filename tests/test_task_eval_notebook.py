@@ -89,6 +89,8 @@ def jobs(
         return f"cr.test/registry/image:{self.tag}"
 
     monkeypatch.setattr(Image, "_build", build)
+    # The notebook signs in first; here nobody signs in.
+    monkeypatch.setattr(ns, "login", lambda **kwargs: None)
     submit_module._stamps.clear()
     yield fake
     ns.configure()

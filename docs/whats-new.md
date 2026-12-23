@@ -13,6 +13,8 @@
 - **Runs that would outlive their credentials are refused.** A flow job whose `timeout` ends after the service-account key expires, or after your access token does, is refused at `submit`.
 - **Your own token stays on your machine by default.** A remote flow started as you, and an image build in a project without a push account, are refused. `ns.login(use_personal_token=True)` allows both, with one warning: a remote flow job then gets your token as an injected file (no more `ns-flow-token-<account>` secret), and builds push with it. A flow run in your own process as you warns that its later tasks fail when your login ends. The quickstarts sign in with `use_personal_token=True`.
 - **CLI profiles with `federation-id`** use the token the CLI cached for them, as profiles without it do.
+- **A job that ends in `ERROR` before it starts, with no code, gets another attempt**, like a lack of capacity: it ran nothing.
+- **Fixes:** a failed `ns.login` changes nothing; a person's login after a service account's goes back to the person's project; a flow started inside a flow job passes the key by reference; a refused remote flow leaves no Prefect run; Ctrl-C in a notebook cancels a build; command tasks keep `from_value`'s trailing newlines; the region of a project not from the profile is its own.
 - **Task jobs get their bucket paths in the job spec.** `NS_TASK_MOUNT`, `NS_OUTPUT_DIR` and, in a pipeline, `NS_TASK_FOLDER` (the pipeline run's folder) are set on the job, not only in the task's own process, and the Prefect `details` artifact lists them with `NS_TASK_ATTEMPT`.
 
 Removed, with what to use instead:
