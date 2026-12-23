@@ -165,10 +165,19 @@ def login(
 
 def _check_push() -> None:
     """Who image builds will push as, kept for whoami; raises when they
-    would be refused although the push account is set up."""
+    would be refused although the push account is set up. The project is
+    found as builds find it (the CLI profile when none is set); without
+    one there is nothing to check, and whoami says so."""
     from ..core import push
+    from ..core.profile import resolve_location
 
-    session.remember_push(push.check(str(session.settings().project or "")))
+    try:
+        project, _region = resolve_location(
+            profile=None, project=None, region=None
+        )
+    except ValidationError:
+        return
+    session.remember_push(push.check(project))
 
 
 def configure(

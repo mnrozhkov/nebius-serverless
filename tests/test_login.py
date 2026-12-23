@@ -480,3 +480,45 @@ def test_personal_token_warns_once_at_login_and_not_with_a_service_account(
         ns.login(service_account="perfect-pipeline", use_personal_token=True)
     ns.login(quiet=True)
     assert session_module.settings().use_personal_token is False
+
+
+def test_the_push_check_uses_the_project_builds_would_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No project set: the check asks about the CLI profile's project,
+    never an empty one."""
+    from nebius_serverless.core import profile as profile_module
+
+    asked: list[str] = []
+    monkeypatch.setattr(
+        push_module, "check", lambda project: asked.append(project) or "ok"
+    )
+    monkeypatch.setattr(
+        profile_module,
+        "resolve_location",
+        lambda **kw: (kw["project"] or "project-from-profile", "eu-north1"),
+    )
+    session_module.configure()  # no project anywhere in the session
+    found = ns.login(quiet=True)
+    assert asked == ["project-from-profile"]
+    assert session_module.settings().project is None  # not pinned
+    assert found["image_pusher"] == "ok"
+
+
+def test_without_any_project_the_login_skips_the_push_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from nebius_serverless.core import profile as profile_module
+
+    def no_project(**kw: object) -> tuple[str, str]:
+        raise ns.ValidationError("No project: pass project=.")
+
+    asked: list[str] = []
+    monkeypatch.setattr(
+        push_module, "check", lambda p: asked.append(p) or "ok"
+    )
+    monkeypatch.setattr(profile_module, "resolve_location", no_project)
+    session_module.configure()
+    found = ns.login(quiet=True)
+    assert asked == []
+    assert "image_pusher" not in found
