@@ -1018,9 +1018,15 @@ def test_a_remote_flow_as_you_is_refused_without_personal_token(
         ),
     )
     flow = PrefectFlow(pipeline, flow_name="f", api_url=API, timeout="1h")
+    runs: list[object] = []
+    monkeypatch.setattr(
+        login_module, "create_flow_run", lambda *args: runs.append(args)
+    )
     with pytest.raises(ns.ValidationError, match="off by default") as caught:
         flow.submit()
     assert "use_personal_token=True" in (caught.value.recovery or "")
-    # Refused before anything was built, stored or created.
+    # Refused before anything was built, stored or created: no Prefect
+    # flow run either.
     assert credentials == []
     assert transport.bodies == []
+    assert runs == []

@@ -73,6 +73,7 @@ class RunningTransport(FakeTransport):
         self.folder = folder
         self.run = True
         self.ended: dict[str, str] = {}
+        self.executed: set[str] = set()
         self._guard = threading.Lock()
 
     def create(
@@ -85,12 +86,16 @@ class RunningTransport(FakeTransport):
             if self.run:
                 self._execute(body["spec"])
                 self.ended[str(result.resource_id)] = self.states[0]
+                self.executed.add(str(result.resource_id))
             return result
 
     def get(self, job_id: str) -> dict[str, object]:
         record = super().get(job_id)
         if job_id in self.ended:
-            record["status"] = {"state": self.ended[job_id]}
+            status: dict[str, object] = {"state": self.ended[job_id]}
+            if job_id in self.executed:  # it ran, as Nebius would show
+                status["started_at"] = "2026-11-24T15:40:00Z"
+            record["status"] = status
         return record
 
     def _execute(self, spec: object) -> None:

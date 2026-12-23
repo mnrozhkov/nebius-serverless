@@ -62,8 +62,20 @@ def end_reason(state: object, code: object) -> str | None:
 
 
 def retry_reason(record: dict[str, object]) -> str | None:
-    """``end_reason`` of a job record."""
-    return end_reason(state_of(record), _details(record).get("code"))
+    """``end_reason`` of a job record. A job that Nebius ended in
+    ``ERROR`` before it started, with no code, ran nothing: like a lack
+    of capacity, another attempt is safe (``"no-capacity"``)."""
+    state = state_of(record)
+    code = _details(record).get("code")
+    reason = end_reason(state, code)
+    if reason is None and state == "ERROR" and not code:
+        status = record.get("status")
+        started = (
+            status.get("started_at") if isinstance(status, dict) else None
+        )
+        if not started:
+            return "no-capacity"
+    return reason
 
 
 class Attempts:

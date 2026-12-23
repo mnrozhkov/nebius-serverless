@@ -482,9 +482,9 @@ def test_personal_token_warns_once_at_login_and_not_with_a_service_account(
     with pytest.warns(UserWarning, match="Personal token mode"):
         ns.login(use_personal_token=True, quiet=True)
     assert session_module.settings().use_personal_token is True
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        driver_module.warn_without_service_account(None)  # warned already
+    # A flow run here still warns: its later tasks fail when the login ends.
+    with pytest.warns(UserWarning, match="runs here as"):
+        driver_module.warn_without_service_account(None)
     with pytest.raises(ns.ValidationError, match="Pass one of them"):
         ns.login(service_account="perfect-pipeline", use_personal_token=True)
     ns.login(quiet=True)
@@ -597,3 +597,14 @@ def test_a_forked_child_does_not_remove_its_parents_key_file(
     assert folder.exists()
     secret_session._remove_if_mine(folder, owner=os.getpid())
     assert not folder.exists()
+
+
+def test_a_flow_job_is_told_the_key_version_only_as_a_service_account(
+    stash: FakeStash,
+) -> None:
+    assert driver_module.identity_env() == {}
+    version = _key_secret(stash)
+    ns.login(service_account="perfect-pipeline", quiet=True)
+    assert driver_module.identity_env() == {
+        driver_module.KEY_VERSION_ENV: version
+    }

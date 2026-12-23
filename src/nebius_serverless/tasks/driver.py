@@ -119,6 +119,9 @@ TOKEN_ENV = "NEBIUS_IAM_TOKEN"
 # A service-account key file's text, sent instead of a token when one is
 # configured: the job's SDK then renews its own tokens.
 KEY_ENV = "NS_SERVICE_ACCOUNT_KEY"
+# The version id of that key, so a flow the job starts hands the key on by
+# reference too, never as a copy.
+KEY_VERSION_ENV = "NS_SERVICE_ACCOUNT_KEY_VERSION"
 _TOKEN_TIMEOUT = 30.0
 
 
@@ -249,8 +252,7 @@ class Driver:
 
         The images are built and the libraries uploaded now, one task
         after another, and not by tasks that start together. A warning
-        when it runs as a person, whose login ends (none in personal token
-        mode, which warned at login).
+        when it runs as a person, whose login ends.
         """
         warn_without_service_account(
             plain_options(self.options).get("profile")
@@ -259,6 +261,14 @@ class Driver:
         for item in self.tasks.values():
             prepare_task(item, progress, storage, bucket)
         return bucket
+
+    def check_identity(self) -> None:
+        """Refuse a remote flow that could not start as the identity in
+        use, before anything is made for it (an integration's run record,
+        images, uploads): one started as a person without
+        ``ns.login(use_personal_token=True)``."""
+        profile = plain_options(self.options).get("profile")
+        _refuse_a_person_without_the_flag(profile, self.operation)
 
     def _identity_refs(
         self,
@@ -318,22 +328,7 @@ class Driver:
         if TOKEN_ENV not in own:
             refs = store_credentials(project, profile, own, progress=progress)
             return refs, ()
-        from ..core.account import _account
-        from ..core.session import get_sdk
-
-        person = _account(get_sdk(profile)).get("kind") != "service_account"
-        if person and not settings().use_personal_token:
-            raise ValidationError(
-                "A remote flow started as you would carry your own token in "
-                "its job, which is off by default.",
-                operation=self.operation,
-                recovery=(
-                    'Sign in as a service account (ns.login(service_account="'
-                    '<name>")), or allow it with '
-                    "ns.login(use_personal_token=True), or run the flow here "
-                    "with remote_job=False."
-                ),
-            )
+        _refuse_a_person_without_the_flag(profile, self.operation)
         _check_lasts(
             access_token_expiry(profile),
             timeout,
@@ -412,6 +407,7 @@ class Driver:
         job_env.update(env or {})
         # The driver job tells its tasks where the run's folder is.
         job_env[runtime.FOLDER_ENV] = launch.folder
+        job_env.update(identity_env())
         template = os.environ.get(CONSOLE_ENV)
         if template:
             job_env.setdefault(CONSOLE_ENV, template)
@@ -567,13 +563,14 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
 
     location = {"project": program["project"], "region": program["region"]}
     key = os.environ.pop(KEY_ENV, None)
+    version = os.environ.pop(KEY_VERSION_ENV, None) or None
     if key:
         from ..secrets.session import sign_in_with_key
 
         sign_in_with_key(
             key,
             identity=("service_account", "the key handed to this job"),
-            key_version=None,
+            key_version=version,
             project=program["project"],
         )
     else:
@@ -696,15 +693,51 @@ def access_token_expiry(profile: str | None) -> datetime | None:
     return expires if isinstance(expires, datetime) else None
 
 
-def warn_without_service_account(profile: str | None) -> None:
-    """Warn that a flow run here runs as a person, whose login ends: when,
-    and what to do. Quiet after ``ns.login(service_account=...)``, in
-    personal token mode (it warned at login), and for a service account
-    (its tokens renew)."""
+def identity_env() -> dict[str, str]:
+    """Plain env vars a flow job gets about its identity: the key's
+    version id after ``ns.login(service_account=...)`` (not a secret)."""
+    from ..core.session import settings
+
+    version = settings().key_version
+    return {KEY_VERSION_ENV: version} if version else {}
+
+
+def _refuse_a_person_without_the_flag(
+    profile: str | None, operation: str
+) -> None:
+    """A remote flow started as a person would carry their token: only
+    after ``ns.login(use_personal_token=True)``. A service account (by key
+    or by CLI profile) passes."""
     from ..core.account import _account
     from ..core.session import get_sdk, settings
 
-    if settings().key_version or settings().use_personal_token:
+    current = settings()
+    if current.key_version or current.credentials_file:
+        return
+    if current.use_personal_token:
+        return
+    if _account(get_sdk(profile)).get("kind") == "service_account":
+        return
+    raise ValidationError(
+        "A remote flow started as you would carry your own token in its "
+        "job, which is off by default.",
+        operation=operation,
+        recovery=(
+            'Sign in as a service account (ns.login(service_account="<name>"'
+            ")), or allow it with ns.login(use_personal_token=True), or run "
+            "the flow here with remote_job=False."
+        ),
+    )
+
+
+def warn_without_service_account(profile: str | None) -> None:
+    """Warn that a flow run here runs as a person, whose login ends: when,
+    and what to do. Quiet after ``ns.login(service_account=...)`` and for
+    a service account (its tokens renew)."""
+    from ..core.account import _account
+    from ..core.session import get_sdk, settings
+
+    if settings().key_version:
         return
     try:
         account = _account(get_sdk(profile))

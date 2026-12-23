@@ -458,6 +458,8 @@ class PrefectFlow:
         launch, secret = self._launch(
             args, kwargs, version, "in the flow job's image"
         )
+        # A flow that may not start is refused before its Prefect run.
+        self._driver.check_identity()
         run_id = self._flow_run(launch, secret, progress)
         # What the secrets give reaches the job by reference or as its
         # own files; the address and the login from this machine are sent

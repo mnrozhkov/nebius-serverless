@@ -45,7 +45,9 @@ class Nebius(RunningTransport):
     ``late-preempt``: runs and writes its result, then ends ``ERROR``
     with ``Preempted``. ``failed-preempt``: not run, ends ``FAILED``
     with ``Preempted``. ``refuse``: not run, ends ``ERROR`` with
-    ``NotEnoughResources``. ``fail``: not run, ends ``FAILED``. Any
+    ``NotEnoughResources``. ``fail``: not run, ends ``FAILED``. ``lost``:
+    not run, ends ``ERROR`` with no code. ``late-error``: runs, then ends
+    ``ERROR`` with no code. Any
     other number runs. ``every`` applies to every create. Each ``get``
     takes a minute on ``clock``.
     """
@@ -55,13 +57,17 @@ class Nebius(RunningTransport):
         self.clock = clock
         self.plan: dict[int, str] = {}
         self.every: str | None = None
+        self.started: set[int] = set()
+        self.ids: list[str] = []
         self.machine: dict[str, str] = {}
 
     def create(
         self, body: Mapping[str, object], idempotency_key: str = ""
     ) -> CreateResult:
         kind = self.every or self.plan.get(len(self.bodies) + 1)
-        self.run = kind in (None, "late-preempt")
+        self.run = kind in (None, "late-preempt", "late-error")
+        if self.run:
+            self.started.add(len(self.bodies) + 1)
         result = super().create(body, idempotency_key)
         ended = {
             "preempt": "ERROR:Preempted",
@@ -70,9 +76,12 @@ class Nebius(RunningTransport):
             "refuse": "ERROR:NotEnoughResources",
             "failed-refuse": "FAILED:NotEnoughResources",
             "fail": "FAILED",
+            "lost": "ERROR",
+            "late-error": "ERROR",
         }.get(kind or "")
         if ended is not None:
             self.ended[str(result.resource_id)] = ended
+        self.ids.append(str(result.resource_id))
         return result
 
     def get(self, job_id: str) -> dict[str, object]:
@@ -85,6 +94,8 @@ class Nebius(RunningTransport):
             if code == "NotEnoughResources":
                 details["message"] = REFUSAL
             status["state_details"] = details
+        if self.ids.index(job_id) + 1 in self.started:
+            status["started_at"] = "2026-11-24T15:40:00Z"
         record["status"] = status
         record["spec"] = dict(self.machine)
         return record
@@ -407,3 +418,22 @@ def test_a_task_in_a_pipeline_gets_the_pipeline_runs_folder(
         f"{runtime.MOUNT}/flows/demo/20261222-0900-demo/double-{STAMP}/files"
     )
     assert env["NS_OUTPUT_DIR"] == run.output_path
+
+
+def test_a_job_ended_in_error_before_it_started_gets_another_attempt(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "lost"}  # ERROR, no code, never started
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    assert run.result() == 42
+    assert [a["reason"] for a in run.attempts] == ["first", "no-capacity"]
+
+
+def test_an_error_after_the_job_started_is_not_retried(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "late-error"}  # it ran: maybe the code failed
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    with pytest.raises(ns.TaskFailed):
+        run.result()
+    assert len(nebius.bodies) == 1
