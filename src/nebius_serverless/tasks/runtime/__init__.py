@@ -130,12 +130,7 @@ def bash_script(
         '    exit "$code"',
         "}",
         "trap __ns_finish EXIT",
-        # ns.Secret.from_value: one file per env var, injected.
-        f"for __ns_f in {ENV_DIR}/*; do",
-        '    if [ -f "$__ns_f" ]; then',
-        '        export "${__ns_f##*/}=$(<"$__ns_f")"',
-        "    fi",
-        "done",
+        *env_load_lines(),
     ]
     if libs_key is not None:
         folder = shlex.quote(LIBS_DIR)
@@ -145,6 +140,20 @@ def bash_script(
             f'export PYTHONPATH={folder}"${{PYTHONPATH:+:$PYTHONPATH}}"',
         ]
     return "\n".join([*lines, "", command, ""])
+
+
+def env_load_lines(folder: str = ENV_DIR) -> list[str]:
+    """Bash that sets ``ns.Secret.from_value``'s env vars from their files,
+    byte for byte as the Python runner does (trailing newlines kept)."""
+    return [
+        "# ns.Secret.from_value: one file per env var, injected.",
+        f"for __ns_f in {shlex.quote(folder)}/*; do",
+        '    if [ -f "$__ns_f" ]; then',
+        '        IFS= read -r -d "" __ns_v < "$__ns_f" || true',
+        '        export "${__ns_f##*/}=$__ns_v"',
+        "    fi",
+        "done",
+    ]
 
 
 def _shell_text(value: object) -> str:

@@ -28,7 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..core.recipe import INJECT_FILE_MAX_BYTES
-from ..errors import ValidationError
+from ..errors import TransportError, ValidationError
 from .stash import Entry, Stash
 
 _OP = "Secret"
@@ -517,11 +517,21 @@ def _store(
     Returns the secret id and that version's id."""
     found = store.find(project, name)
     if found is None:
-        secret_id, version = store.create(
-            project, name, "Managed by nebius_serverless (ns.Secret).", entries
-        )
-        say(progress, f"Stored secret {name}.")
-        return secret_id, version
+        try:
+            secret_id, version = store.create(
+                project,
+                name,
+                "Managed by nebius_serverless (ns.Secret).",
+                entries,
+            )
+        except TransportError as exc:
+            # Another submit created it first: use that one, as below.
+            found = store.find(project, name)
+            if exc.status_code != "ALREADY_EXISTS" or found is None:
+                raise
+        else:
+            say(progress, f"Stored secret {name}.")
+            return secret_id, version
     secret_id, primary = found
     if primary:
         primary, current = store.payload(secret_id, primary)

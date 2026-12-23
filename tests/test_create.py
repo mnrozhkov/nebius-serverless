@@ -467,3 +467,34 @@ def test_finished_operation_without_an_id_is_uncertain() -> None:
     assert result.failure == "uncertain"
     assert operation.updates == 0
     assert operation.waited is False
+
+
+def test_a_project_not_from_the_profile_gets_its_own_region(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A service account's own project, set by ns.login, is not in the
+    person's profile: its region is looked up, not the profile's."""
+    from nebius_serverless.core import session as session_module
+
+    def load(
+        profile: str | None = None,
+        **kwargs: object,
+    ) -> tuple[str, str | None]:
+        return ("project-profile", "eu-west1")
+
+    def region(profile: str | None, project_id: str) -> str:
+        assert project_id == "project-sa"
+        return "eu-north1"
+
+    monkeypatch.setattr("nebius_serverless.core.session.has_cli_config", _yes)
+    monkeypatch.setattr("nebius_serverless.core.profile.load_profile", load)
+    monkeypatch.setattr(
+        "nebius_serverless.core.sdk_transport.project_region", region
+    )
+    session_module.configure(project="project-sa")
+    try:
+        described = ns.Job(_job()).dry_run()
+    finally:
+        session_module.configure()
+    assert isinstance(described, dict)
+    assert described["region"] == "eu-north1"

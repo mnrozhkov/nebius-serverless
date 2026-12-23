@@ -16,7 +16,13 @@ from ..core.recipe import INJECT_FILE_MAX_BYTES, validate_image
 from ..core.transport import Transport
 from ..errors import AccessError, BuildFailed, ValidationError
 from ..jobs.job import Job
-from ..ui.output import Progress, call_progress, call_progress_async, report
+from ..ui.output import (
+    Abandoned,
+    Progress,
+    call_progress,
+    call_progress_async,
+    report,
+)
 from ..ui.status import Status
 
 if TYPE_CHECKING:
@@ -385,7 +391,9 @@ class Image:
             )
         try:
             record = job._wait(None, progress)
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Abandoned):
+            # Abandoned: Ctrl-C in a notebook, where the build waits on a
+            # worker thread.
             _cancel_quietly(job)
             raise
         state = _state(record)

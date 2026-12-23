@@ -80,10 +80,12 @@ def resolve_location(
     if project_id is None or region_id is None:
         if has_cli_config():
             loaded_project, loaded_region = load_profile(profile)
+            # The profile's region goes with the profile's project only:
+            # another project (a service account's own) has its own.
             if project_id is None:
                 project_id = loaded_project
-            if region_id is None:
-                region_id = loaded_region
+                if region_id is None:
+                    region_id = loaded_region
         elif project_id is None:
             raise ValidationError(_NO_PROJECT, operation="create")
     if region_id is None:

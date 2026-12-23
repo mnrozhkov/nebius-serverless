@@ -363,6 +363,9 @@ def scrub_result(
     return replace(result, message=message)
 
 
+_JSON_VALUE = re.compile(r'"\s*:\s*"((?:[^"\\]|\\.)+)"')
+
+
 def _secret_values(body: Mapping[str, object]) -> list[str]:
     spec = body.get("spec")
     if not isinstance(spec, Mapping):
@@ -381,8 +384,10 @@ def _secret_values(body: Mapping[str, object]) -> list[str]:
                 content = content.decode("utf-8", errors="ignore")
             if isinstance(content, str):
                 values.append(content)
-                # A server may echo one line of a file, such as a key.
+                # A server may echo one line of a file, such as a key, or
+                # one value of a JSON file (a token in a login file).
                 values.extend(line.strip() for line in content.splitlines())
+                values.extend(_JSON_VALUE.findall(content))
     # Longest first, so a value that contains another is hidden whole.
     return sorted((v for v in values if len(v) >= 3), key=len, reverse=True)
 

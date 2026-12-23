@@ -317,6 +317,24 @@ def test_ctrl_c_while_waiting_cancels_the_build(backend: FakeBackend) -> None:
     assert transport.cancels == ["job-1"]
 
 
+class _Abandoned(FakeTransport):
+    def get(self, job_id: str) -> dict[str, object]:
+        from nebius_serverless.ui.output import Abandoned
+
+        raise Abandoned  # Ctrl-C in a notebook, seen by the worker thread
+
+
+def test_ctrl_c_in_a_notebook_cancels_the_build(backend: FakeBackend) -> None:
+    from nebius_serverless.ui.output import Abandoned
+
+    transport = _Abandoned()
+    with pytest.raises(Abandoned):
+        ns.Image(dockerfile_string=DOCKERFILE).build(
+            transport=transport, quiet=True
+        )
+    assert transport.cancels == ["job-1"]
+
+
 def test_build_options_reach_the_job(
     backend: FakeBackend, transport: FakeTransport
 ) -> None:

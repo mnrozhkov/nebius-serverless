@@ -557,3 +557,54 @@ def test_the_job_runner_and_script_set_values_as_env_vars(
         env={},
     )
     assert shown.stdout == f"{TOKEN}|a b\nc\n"
+
+
+def test_a_token_inside_a_json_login_file_is_hidden_in_errors() -> None:
+    login = {
+        "auths": {"cr.test": {"username": "iam", "password": "TOK-123456"}}
+    }
+    body = {
+        "spec": {
+            "injected_files": [
+                {
+                    "container_path": "/kaniko/.docker/config.json",
+                    "content": json.dumps(login, indent=2).encode(),
+                }
+            ]
+        }
+    }
+    assert "TOK-123456" in _secret_values(body)
+
+
+def test_a_secret_another_submit_created_first_is_reused() -> None:
+    from nebius_serverless.errors import TransportError
+    from nebius_serverless.secrets.secret import _store
+
+    stash = FakeStash()
+    created = stash.create
+
+    def racing(project, name, description, entries):  # type: ignore[no-untyped-def]
+        created(project, name, description, entries)  # the other submit
+        raise TransportError("exists", status_code="ALREADY_EXISTS")
+
+    stash.create = racing  # type: ignore[method-assign]
+    secret_id, version = _store(
+        stash, "project-1", "ns-flow-x", [Entry("X", "1")], None
+    )
+    assert stash.secrets[secret_id]["primary"] == version  # the same value
+
+
+def test_command_tasks_get_a_value_byte_for_byte(tmp_path: Path) -> None:
+    """Like the Python runner: trailing newlines are kept."""
+    import subprocess
+
+    from nebius_serverless.tasks.runtime import env_load_lines
+
+    (tmp_path / "MY_VALUE").write_bytes(b"a\nb\n\n")
+    script = "\n".join(
+        ["set -e", *env_load_lines(str(tmp_path)), 'printf "%s" "$MY_VALUE"']
+    )
+    done = subprocess.run(
+        ["bash", "-c", script], capture_output=True, check=True
+    )
+    assert done.stdout == b"a\nb\n\n"
