@@ -13,7 +13,9 @@ grants (shared secrets, step 3, stay yours to add):
 examples/setup/new_project.sh project-… useraccount-… useraccount-…
 ```
 
-Run it once, on a new project: it stops at the first name that exists.
+It is safe to run again, also on a project that is set up in part: it
+keeps what exists and makes only what is missing (a key secret that
+exists is not replaced), so run it again to add people.
 The names it gives are the same in every project (`ns-pipeline`,
 `image-pusher`), so code changes only its project.
 The steps below say what it does, one by one. The commands use the Nebius
