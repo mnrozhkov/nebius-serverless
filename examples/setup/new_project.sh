@@ -2,14 +2,14 @@
 # Set up a Nebius project for nebius_serverless, as an admin of it:
 #
 #   ns-developers       people who run ns: editor on the project
-#   ns-pipeline         service account ns.login() runs as, key in
+#   ns-pipeline         service account ns.login(project=...) runs as, key in
 #                       sa-key-ns-pipeline, group ns-pipeline-runners
 #   image-pusher        service account image builds push as, registry.editor on
 #                       generated-images only, key in sa-key-image-pusher
 #
 # Usage: new_project.sh <project-id> [member-id ...]
 #   member-id: useraccount-... of each developer. Keys expire after KEY_DAYS (90).
-#   The names are the same in every project: ns.login() needs them.
+#   The names are the same in every project: ns.login(project=...) needs them.
 #
 # Safe to run again: what exists is kept, and only what is missing is made. A
 # key secret that exists is not replaced (rotate keys by hand).

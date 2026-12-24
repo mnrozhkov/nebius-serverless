@@ -148,8 +148,8 @@ The flow job starts jobs as the account you signed in as ([`ns.login`](../refere
 
 | You signed in with | The flow job gets | How long a run may last |
 | --- | --- | --- |
-| `ns.login()` | The key in `sa-key-ns-pipeline`, by reference to the version you signed in with: no copy. The job signs in with it as `login` does and renews its own tokens. | Its `timeout`: days are fine. |
-| `ns.login(use_personal_token=True)` | Your access token, as an injected file, stored nowhere else. The job cannot renew it. Without `use_personal_token`, a remote flow started as you is refused. | Until that token expires; `submit` refuses a longer `timeout`. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+| `ns.login(project=…)` | The key in `sa-key-ns-pipeline`, by reference to the version you signed in with: no copy. The job signs in with it as `login` does and renews its own tokens. | Its `timeout`: days are fine. |
+| `ns.login(project=…, use_personal_token=True)` | Your access token, as an injected file, stored nowhere else. The job cannot renew it. Without `use_personal_token`, a remote flow started as you is refused. | Until that token expires; `submit` refuses a longer `timeout`. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
 | A service-account CLI profile | Its access token, as an injected file. | Until that token expires, as above. |
 
 For long runs, sign in as the pipeline service account:
@@ -158,7 +158,7 @@ For long runs, sign in as the pipeline service account:
 import nebius_serverless as ns
 from nebius_serverless.integrations.prefect import PrefectFlow
 
-ns.login()
+ns.login(project="project-…")
 flow = PrefectFlow(
     pipeline,
     flow_name="training",

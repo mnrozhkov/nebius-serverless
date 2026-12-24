@@ -565,8 +565,8 @@
   "login": {
     "kind": "function",
     "parameters": [
+      "project:POSITIONAL_OR_KEYWORD",
       "profile:KEYWORD_ONLY=None",
-      "project:KEYWORD_ONLY=None",
       "use_personal_token:KEYWORD_ONLY=False",
       "quiet:KEYWORD_ONLY=False"
     ]

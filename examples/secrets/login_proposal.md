@@ -11,7 +11,7 @@ Status: implemented on `ns==0.4.0` (`ns.login`, `use_personal_token=`,
 2. A service account's token never reaches a build job. Builds push as the
    push account (`image-pusher`), never as the account that runs the jobs.
 3. A person's own token stays on their machine, unless they sign in with
-   `ns.login(use_personal_token=True)`.
+   `ns.login(project=…, use_personal_token=True)`.
 4. The account names are the same in every project: `ns-pipeline` runs
    jobs, `image-pusher` pushes images. `ns.login` takes no account name,
    so code changes only its project.
@@ -24,10 +24,10 @@ Status: implemented on `ns==0.4.0` (`ns.login`, `use_personal_token=`,
 
 | Stage | Who | Call | Jobs run as | Builds push as | Remote flows |
 | --- | --- | --- | --- | --- | --- |
-| 1. Try it | New user, own project, no setup | `ns.login(use_personal_token=True)` | You | `image-pusher` if present, else your token | Your token as an injected file, 12 h at most |
+| 1. Try it | New user, own project, no setup | `ns.login(project=…, use_personal_token=True)` | You | `image-pusher` if present, else your token | Your token as an injected file, 12 h at most |
 | 2. Set up a project | Admin, once | `examples/setup/new_project.sh <project> <people>` | — | — | — |
-| 3. Work in the project | Developer in `ns-developers` | `ns.login()` | `ns-pipeline` | `image-pusher`, through you, at submit | The account's key by reference; days are fine |
-| 4. CI | CI system | `ns.login(profile="ci")` | `ns-pipeline` | `image-pusher`, if the CI account may read its key; else prebuilt images | As stage 3 |
+| 3. Work in the project | Developer in `ns-developers` | `ns.login(project=…)` | `ns-pipeline` | `image-pusher`, through you, at submit | The account's key by reference; days are fine |
+| 4. CI | CI system | `ns.login(project=…, profile="ci")` | `ns-pipeline` | `image-pusher`, if the CI account may read its key; else prebuilt images | As stage 3 |
 | 5. Rotate, offboard | Admin | CLI | — | — | — |
 
 ### 1. Try it
@@ -48,7 +48,7 @@ person's token (12 hours at most). Good for a first look, not for a team.
 
 ### 3. Work in the project
 
-`ns.login()` signs you in, reads the key of `ns-pipeline` as you, checks
+`ns.login(project=…)` signs you in, reads the key of `ns-pipeline` as you, checks
 it, and checks the push account (it fails when builds would be refused).
 Tasks, local flows and remote flows are all created as `ns-pipeline`.
 Images are built at submit, through you, with `image-pusher`'s key, so no
@@ -64,7 +64,7 @@ refused.
 
 Give CI its own small account with a CLI profile, and let it read the two
 key secrets (`sa-key-ns-pipeline`, and `sa-key-image-pusher` if CI builds
-images). `ns.login(profile="ci")` then runs as `ns-pipeline`, so rotating
+images). `ns.login(project=…, profile="ci")` then runs as `ns-pipeline`, so rotating
 that key needs no change in CI. Or build images in a separate step and let
 CI only reuse them.
 

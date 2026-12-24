@@ -1,11 +1,12 @@
 """``ns.login``: who this process is, and in which project it works.
 
-``ns.login()`` runs the process as the project's pipeline service account,
-``ns-pipeline``: its key is read from the SecretStash secret
-``sa-key-ns-pipeline`` as you (through the Nebius CLI) and checked. A flow
-job it starts gets the same key version by reference and signs in through
-``sign_in_with_key``, as here. ``ns.login(use_personal_token=True)`` is
-you instead. The names are the same in every project
+``ns.login(project=...)`` runs the process as that project's pipeline
+service account, ``ns-pipeline``: its key is read from the SecretStash
+secret ``sa-key-ns-pipeline`` as you (through the Nebius CLI) and checked.
+A flow job it starts gets the same key version by reference and signs in
+through ``sign_in_with_key``, as here.
+``ns.login(project=..., use_personal_token=True)`` is you instead. The
+project is always named. The account names are the same in every project
 (``session.PIPELINE_ACCOUNT``, ``session.PUSHER_ACCOUNT``).
 
 Two identities, then: jobs, secrets and the task bucket are the service
@@ -33,7 +34,8 @@ PERSONAL_WARNING = (
     "account push with your own token, and remote flows carry your token "
     "in their job until it expires (up to 12 hours). Anyone who can read "
     "such a job can act as you until then. For team or long runs, set "
-    "the project up (examples/setup/new_project.sh) and use ns.login()."
+    "the project up (examples/setup/new_project.sh) and sign in without "
+    "use_personal_token."
 )
 # Warn when the key has fewer days left than this.
 EXPIRY_WARNING_DAYS = 14
@@ -47,23 +49,25 @@ def key_secret_name(service_account: str) -> str:
 
 
 def login(
+    project: str,
     *,
     profile: str | None = None,
-    project: str | None = None,
     use_personal_token: bool = False,
     quiet: bool = False,
 ) -> dict[str, object]:
-    """Sign in. Returns ``ns.whoami()``.
+    """Sign in to work in ``project``. Returns ``ns.whoami()``.
 
-    ``ns.login()`` runs this process as the project's pipeline service
+    The project is always named: ``ns.login(project="project-...")``.
+
+    By default the process then runs as that project's pipeline service
     account, ``ns-pipeline``. You sign in first, through the active Nebius
     CLI profile (or ``profile``; the CLI opens the browser only when the
     login is missing or expired, and only where a person can answer). The
     account's key is then read from the SecretStash secret
-    ``sa-key-ns-pipeline`` in ``project`` (default: your profile's) and
-    checked: it must sign in as ``ns-pipeline`` (a warning when it
-    expires within 14 days). From then on everything this process creates
-    is created as that account. The region is always the project's.
+    ``sa-key-ns-pipeline`` in ``project`` and checked: it must sign in as
+    ``ns-pipeline`` (a warning when it expires within 14 days). From then
+    on everything this process creates is created as that account, in
+    ``project``. The region is always the project's.
 
     Image builds push as the service account ``image-pusher``, never as
     ``ns-pipeline``: its token is made from its key in
@@ -72,21 +76,21 @@ def login(
     ``image-pusher`` exists but gives you no token, or cannot be looked
     up.
 
-    ``ns.login(use_personal_token=True)`` is you instead, for a project
-    without these accounts: with one warning, builds push with your own
-    token where the project has no ``image-pusher``, and a remote flow
-    job gets your token (as an injected file, until it expires).
+    ``ns.login(project=..., use_personal_token=True)`` is you instead,
+    for a project without these accounts: with one warning, builds push
+    with your own token where the project has no ``image-pusher``, and a
+    remote flow job gets your token (as an injected file, until it
+    expires).
 
     The two accounts and their keys are made once for a project by
     ``examples/setup/new_project.sh``.
 
     ``ns.login`` can be called again, to be another account or to work in
-    another project: the new login replaces the old one, and starts from
-    your profile again (the old login's project is not kept). The same
-    call again does nothing and returns ``ns.whoami()`` (a notebook cell
-    run twice). A login that fails changes nothing: the process stays as
-    it was. A new login closes the connections of the old one, so let
-    runs you are waiting on finish first.
+    another project: the new login replaces the old one. The same call
+    again does nothing and returns ``ns.whoami()`` (a notebook cell run
+    twice). A login that fails changes nothing: the process stays as it
+    was. A new login closes the connections of the old one, so let runs
+    you are waiting on finish first.
 
     Example::
 
@@ -94,19 +98,25 @@ def login(
     """
     from ..core.account import whoami
 
+    if not isinstance(project, str) or not project.strip():
+        raise ValidationError(
+            "ns.login needs the project to work in.",
+            operation=_OP,
+            recovery=(
+                'Name it: ns.login(project="project-..."). Add '
+                "use_personal_token=True to run as yourself, not as the "
+                "project's ns-pipeline."
+            ),
+        )
     before = session.settings()
     asked = (profile, project, bool(use_personal_token))
     if before.login == asked:
         return whoami(quiet=quiet)
-    # A new login starts from the profile: an old login's project (a
-    # service account's own) is not carried over.
-    carried = None if before.login is not None else before.project
-    kept = project if project is not None else carried
     had = list(_key_folders)
     # You first: the profile, signed in when needed.
     session.configure(
         profile=profile,
-        project=kept,
+        project=project,
         use_personal_token=bool(use_personal_token),
     )
     try:
@@ -122,7 +132,11 @@ def login(
                 expected_name=session.PIPELINE_ACCOUNT,
                 launcher=session.Launcher(profile=profile),
             )
-        _check_push()
+        # Who image builds will push as, kept for whoami; raises when they
+        # would be refused although the push account is set up.
+        from ..core import push
+
+        session.remember_push(push.check(project))
         found = whoami(quiet=quiet)
         if use_personal_token:
             warnings.warn(PERSONAL_WARNING, stacklevel=2)
@@ -138,23 +152,6 @@ def login(
     for folder in had:
         _forget_key_file(folder / "key.json")
     return found
-
-
-def _check_push() -> None:
-    """Who image builds will push as, kept for whoami; raises when they
-    would be refused although the push account is set up. The project is
-    found as builds find it (the CLI profile when none is set); without
-    one there is nothing to check, and whoami says so."""
-    from ..core import push
-    from ..core.profile import resolve_location
-
-    try:
-        project, _region = resolve_location(
-            profile=None, project=None, region=None
-        )
-    except ValidationError:
-        return
-    session.remember_push(push.check(project))
 
 
 def sign_in_with_key(
@@ -301,7 +298,7 @@ def _read_key(name: str) -> tuple[str, str]:
             recovery=(
                 "Set the project up once (examples/setup/new_project.sh "
                 f"{where}), or sign in as yourself: "
-                "ns.login(use_personal_token=True)."
+                "ns.login(project=..., use_personal_token=True)."
             ),
         ) from None
     if len(entries) != 1:

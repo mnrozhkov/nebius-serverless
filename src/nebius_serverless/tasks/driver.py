@@ -266,7 +266,7 @@ class Driver:
         """Refuse a remote flow that could not start as the identity in
         use, before anything is made for it (an integration's run record,
         images, uploads): one started as a person without
-        ``ns.login(use_personal_token=True)``."""
+        ``ns.login(project=..., use_personal_token=True)``."""
         profile = plain_options(self.options).get("profile")
         _refuse_a_person_without_the_flag(profile, self.operation)
 
@@ -282,7 +282,8 @@ class Driver:
         key version ``ns.login`` used, by reference; else an access token
         of the account in use, as an injected file (``from_value``), never
         stored. A person's token is sent only in personal token mode
-        (``ns.login(use_personal_token=True)``); otherwise the flow is refused.
+        (``ns.login(project=..., use_personal_token=True)``); otherwise
+        the flow is refused.
 
         Refused when what the job signs in with ends before ``timeout``
         (seconds) can: the key's expiry, or an access token's, which the
@@ -333,8 +334,8 @@ class Driver:
             access_token_expiry(profile),
             timeout,
             "The access token",
-            "Run long flows as the pipeline service account (ns.login()), "
-            "or pass a shorter timeout.",
+            "Run long flows as the pipeline service account "
+            "(ns.login(project=...)), or pass a shorter timeout.",
             self.operation,
         )
         from ..secrets.secret import library_value
@@ -696,7 +697,7 @@ def access_token_expiry(profile: str | None) -> datetime | None:
 
 def identity_env() -> dict[str, str]:
     """Plain env vars a flow job gets about its identity: the key's
-    version id after ``ns.login()`` (not a secret)."""
+    version id after ``ns.login(project=...)`` (not a secret)."""
     from ..core.session import settings
 
     version = settings().key_version
@@ -707,8 +708,8 @@ def _refuse_a_person_without_the_flag(
     profile: str | None, operation: str
 ) -> None:
     """A remote flow started as a person would carry their token: only
-    after ``ns.login(use_personal_token=True)``. A service account (by key
-    or by CLI profile) passes."""
+    after ``ns.login(project=..., use_personal_token=True)``. A service
+    account (by key or by CLI profile) passes."""
     from ..core.account import _account
     from ..core.session import get_sdk, settings
 
@@ -724,16 +725,17 @@ def _refuse_a_person_without_the_flag(
         "job, which is off by default.",
         operation=operation,
         recovery=(
-            "Sign in as the pipeline service account (ns.login()), or allow "
-            "it with ns.login(use_personal_token=True), or run the flow here "
-            "with remote_job=False."
+            "Sign in as the pipeline service account "
+            "(ns.login(project=...)), or allow it with "
+            "ns.login(project=..., use_personal_token=True), or run the flow "
+            "here with remote_job=False."
         ),
     )
 
 
 def warn_without_service_account(profile: str | None) -> None:
     """Warn that a flow run here runs as a person, whose login ends: when,
-    and what to do. Quiet after ``ns.login()`` and for
+    and what to do. Quiet after ``ns.login(project=...)`` and for
     a service account (its tokens renew)."""
     from ..core.account import _account
     from ..core.session import get_sdk, settings
@@ -757,7 +759,7 @@ def warn_without_service_account(profile: str | None) -> None:
     warnings.warn(
         f"This flow runs here as {who} ({ident}). Tasks it starts after "
         f"your login ends fail: {when}. Run long flows as the pipeline "
-        "service account: ns.login() before submit "
+        "service account: ns.login(project=...) before submit "
         "(docs/guides/project-setup.md).",
         stacklevel=4,
     )

@@ -42,7 +42,7 @@ def whoami(
                   "detail": ...},
          "project": ..., "region": ..., "problem": None | "..."}
 
-    After ``ns.login()`` it also has ``"push"``: the
+    After ``ns.login(project=...)`` it also has ``"push"``: the
     person whose credentials image builds use. After ``ns.login`` it has
     ``"image_pusher"``: who builds push as, as the login found it. It
     prints a one-line summary on stderr (``quiet=True`` suppresses it). Failed
@@ -100,7 +100,8 @@ def cli_sign_in(profile: str | None) -> None:
             operation="login",
             recovery=(
                 "Sign in where you can (`nebius iam whoami`), or use a "
-                "service-account CLI profile: ns.login(profile=...)."
+                "service-account CLI profile: "
+                "ns.login(project=..., profile=...)."
             ),
         )
     command = [cli, "iam", "whoami"]

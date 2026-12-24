@@ -1,8 +1,9 @@
 """Who image builds push as: the push account (``image-pusher``).
 
-The process runs as the pipeline service account after ``ns.login()``,
-but that account's token never reaches a build job. Builds push as the
-push account, ``image-pusher`` in every project. ``mint`` gives the one
+The process runs as the pipeline service account after
+``ns.login(project=...)``, but that account's token never reaches a build
+job. Builds push as the push account, ``image-pusher`` in every project.
+``mint`` gives the one
 token a build pushes with, or refuses:
 
 - The project has the push account: its token, so the build can touch
@@ -11,8 +12,8 @@ token a build pushes with, or refuses:
   (``session.push_sdk``: the person who called ``ns.login``); else by
   impersonating it, which needs the admin role. Neither: refused.
 - No such account: refused, unless the person signed in with
-  ``ns.login(use_personal_token=True)``; then the person's own token. A
-  service account is always refused.
+  ``ns.login(project=..., use_personal_token=True)``; then the person's
+  own token. A service account is always refused.
 - It cannot be looked up: refused, never a fallback.
 
 ``check`` is what ``ns.login`` runs: the same, without a refusal where
@@ -172,7 +173,8 @@ def describe(profile: str | None, project: str) -> str:
         return f"nobody: a service account does not push ({name})"
     if not _personal():
         return f"nobody: {pusher.why}" + (
-            " (ns.login(use_personal_token=True) pushes with your own token)"
+            " (ns.login(project=..., use_personal_token=True) pushes with "
+            "your own token)"
             if _personal_hint()
             else ""
         )
@@ -186,7 +188,7 @@ def _personal_hint() -> str:
 
     if settings().key_version:
         return ""
-    return ", or sign in with ns.login(use_personal_token=True)"
+    return ", or sign in with ns.login(project=..., use_personal_token=True)"
 
 
 def _personal() -> bool:

@@ -38,7 +38,7 @@ PROJECT=project-…            # nebius iam project list
 | Step | What | Needed for |
 | --- | --- | --- |
 | 1 | Developers can create jobs | everything |
-| 2 | The pipeline service account `ns-pipeline`, its key in `sa-key-ns-pipeline` | `ns.login()`, remote flows, CI |
+| 2 | The pipeline service account `ns-pipeline`, its key in `sa-key-ns-pipeline` | `ns.login(project=…)`, remote flows, CI |
 | 3 | Shared secrets, readable per secret | MLflow, Prefect, tokens your tasks use |
 | 4 | `image-pusher` | image builds (without it they are refused, unless `use_personal_token=True`) |
 | 5 | Check it | — |
@@ -67,7 +67,7 @@ key.
 
 Remote flows, long runs and CI run as a service account. A remote flow
 started as a person is refused, unless they sign in with
-`ns.login(use_personal_token=True)`; its job then carries their token,
+`ns.login(project=…, use_personal_token=True)`; its job then carries their token,
 which expires about 12 hours after their sign-in.
 
 ```bash
@@ -93,7 +93,7 @@ rm key.json
 
 Who may read the key may act as the account, so grant it **per secret**:
 the account itself (a flow job reads its own key) and the developers who
-start pipelines with `ns.login()`.
+start pipelines with `ns.login(project=…)`.
 
 ```bash
 for group in $RUNNERS $DEVS; do
@@ -143,7 +143,7 @@ the job. See [Secrets](secrets.md#tasks-nssecret).
 an `image-pusher` service account in the project, the build gets its
 token, which can push images to `generated-images` and nothing else.
 Without it, a build is refused, unless the builder signed in with
-`ns.login(use_personal_token=True)`; then it pushes with their own token.
+`ns.login(project=…, use_personal_token=True)`; then it pushes with their own token.
 
 ```bash
 PUSHER=$(nebius iam service-account create --parent-id $PROJECT --name image-pusher \
@@ -190,7 +190,7 @@ nebius iam whoami -I $PUSHER        # an admin may impersonate image-pusher
 import nebius_serverless as ns
 
 ns.whoami()                                   # you, and where jobs go
-ns.login()                                    # ns-pipeline: reads sa-key-ns-pipeline, checks it
+ns.login(project="project-…")                 # ns-pipeline: reads sa-key-ns-pipeline, checks it
 mlflow = ns.Secret.existing(name="mlflow")
 print(mlflow.resolve())                       # {ENV: version id}, no values
 
@@ -222,7 +222,7 @@ import os
 import nebius_serverless as ns
 from nebius_serverless.integrations.prefect import PrefectFlow
 
-ns.login()
+ns.login(project="project-…")
 
 train = ns.Task(train_fn, image=ns.Image(dockerfile="Dockerfile"), gpu="h100",
                 secrets=[ns.Secret.existing(name="mlflow")])
@@ -257,4 +257,4 @@ flow.submit()
 - [ ] `sa-key-ns-pipeline` as text, with an expiry; `payload-viewer` on it for `ns-pipeline-runners` and the developers
 - [ ] Shared secrets as text; `payload-viewer` per secret for whoever creates jobs that use them
 - [ ] `image-pusher` with `registry.editor` on `generated-images`; `sa-key-image-pusher` readable by the developers
-- [ ] `ns.login()` and a small task succeed
+- [ ] `ns.login(project=…)` and a small task succeed

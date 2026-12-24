@@ -25,7 +25,7 @@ The code is in [`examples/tasks/mnist/`](https://github.com/mnrozhkov/nebius-ser
 
 ## Run it
 
-From `examples/tasks/mnist/`, with [Object Storage credentials](../reference/tasks.md#files-and-the-task-bucket) set:
+From `examples/tasks/mnist/`, in a project that is [set up](../guides/project-setup.md) (the script signs in as its `ns-pipeline`). Name the project first: `export NEBIUS_PROJECT=$(nebius config get parent-id)`.
 
 === "Plain Python"
 

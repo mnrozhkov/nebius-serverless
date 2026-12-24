@@ -27,29 +27,28 @@ Credentials that Nebius rejects raise `AccessError` with the request id and what
 ## `login`
 
 ```python
-ns.login(*, profile=None, project=None, use_personal_token=False, quiet=False) -> dict
+ns.login(project, *, profile=None, use_personal_token=False, quiet=False) -> dict
 ```
 
-Who the process is. Everything it creates afterwards (jobs, endpoints, flow jobs) is created as that account. Returns `ns.whoami()` and prints its line.
+Who the process is, and in which project it works. The project is always named: there is no `ns.login()` without it. Everything the process creates afterwards (jobs, endpoints, flow jobs) is created as that account, in that project. Returns `ns.whoami()` and prints its line.
 
 | Call | Acts as |
 | --- | --- |
-| `ns.login()` | The project's pipeline service account, `ns-pipeline`. You sign in first, through the active Nebius CLI profile (the CLI opens the browser only when the login is missing or expired, and only where a person can answer); then its key is read from the SecretStash secret `sa-key-ns-pipeline`. |
-| `ns.login(project="project-…")` | `ns-pipeline` of that project. Without `project=`, your profile's project. |
-| `ns.login(profile="ci")` | `ns-pipeline`; the key is read as the CLI profile `ci`. A profile made for a service account (`nebius profile create ci --service-account-file …`) needs no browser. |
-| `ns.login(use_personal_token=True)` | You, and your own token may leave this machine: builds push with it where the project has no `image-pusher`, and a remote flow job gets it. One warning. For a project without the accounts below. |
+| `ns.login(project="project-…")` | That project's pipeline service account, `ns-pipeline`. You sign in first, through the active Nebius CLI profile (the CLI opens the browser only when the login is missing or expired, and only where a person can answer); then its key is read from the SecretStash secret `sa-key-ns-pipeline` in the project. |
+| `ns.login(project=…, profile="ci")` | `ns-pipeline`; the key is read as the CLI profile `ci`. A profile made for a service account (`nebius profile create ci --service-account-file …`) needs no browser. |
+| `ns.login(project=…, use_personal_token=True)` | You, in that project, and your own token may leave this machine: builds push with it where the project has no `image-pusher`, and a remote flow job gets it. One warning. For a project without the accounts below. |
 
 The account names are the same in every project: `ns-pipeline` runs jobs, and `image-pusher` pushes images. [`examples/setup/new_project.sh`](../guides/project-setup.md) makes both, with their keys, once per project. There is no argument for another name.
 
-The key is checked before anything is created: the secret must hold one entry, a service-account key file; signing in with it must succeed, as a service account named `ns-pipeline`. A key that expires within 14 days gives a warning. The project becomes the service account's own, unless `project=` says otherwise; the region is always the project's. Without `sa-key-ns-pipeline` the login raises, and says to run the setup script or to use `use_personal_token=True`. A login that fails changes nothing, and can be tried again.
+The key is checked before anything is created: the secret must hold one entry, a service-account key file; signing in with it must succeed, as a service account named `ns-pipeline`. A key that expires within 14 days gives a warning. The process works in the project you named; the region is always the project's. Without `sa-key-ns-pipeline` the login raises, and says to run the setup script or to use `use_personal_token=True`. A login that fails changes nothing, and can be tried again.
 
-**`ns.login` can be called again**, to be another account or to work in another project: the new login replaces the old one, and starts from your profile again (the old login's project is not kept). The same call again does nothing and returns `ns.whoami()` (a notebook cell run twice). A login that fails leaves the process as it was. A new login closes the connections of the old one, so let runs you are waiting on finish first. There is no `ns.configure`: the project comes from `ns.login(project=…)`, from `project=` on a call, or from the CLI profile.
+**`ns.login` can be called again**, to be another account or to work in another project: the new login replaces the old one. The same call again does nothing and returns `ns.whoami()` (a notebook cell run twice). A login that fails leaves the process as it was. A new login closes the connections of the old one, so let runs you are waiting on finish first. There is no `ns.configure`: the project comes from `ns.login(project=…)`.
 
-After `ns.login()` the process has two identities. Jobs, secrets and the task bucket are the service account's. Image builds use your credentials, the person who signed in, to get a token of `image-pusher` ([Push credentials](images.md#push-credentials)), so the service account's token never reaches a build job. `whoami()` then also returns `push`: your account, and `image_pusher`: who builds push as.
+After `ns.login(project=…)` the process has two identities. Jobs, secrets and the task bucket are the service account's. Image builds use your credentials, the person who signed in, to get a token of `image-pusher` ([Push credentials](images.md#push-credentials)), so the service account's token never reaches a build job. `whoami()` then also returns `push`: your account, and `image_pusher`: who builds push as.
 
 `login` checks the push account at once: it makes a token from the key in `sa-key-image-pusher`, read as you, or by impersonating `image-pusher` (admins), and keeps nothing. The login **fails** when `image-pusher` exists but gives you no token, or when it cannot be looked up. Without `image-pusher` in the project the login passes, but builds are refused, unless you signed in with `use_personal_token=True`: then they push with your own token.
 
-A process that never calls `ns.login` runs as the active CLI profile (or `NEBIUS_IAM_TOKEN`): as you, with your token kept on your machine. It can run jobs, tasks and local flows; remote flows are refused.
+A process that never calls `ns.login` runs as the active CLI profile (or `NEBIUS_IAM_TOKEN`): as you, with your token kept on your machine, in the profile's project or the `project=` of a call. It can run jobs, tasks and local flows; remote flows are refused.
 
 The key secret is made once, for example:
 
@@ -63,7 +62,7 @@ rm key.json
 
 The key must be stored as text (`string_value`): a job gets env vars from text entries only, and a flow job gets the key as one.
 
-A flow job started by a service account gets the same key version by reference, never a copy, and signs in with the same checks; it renews its tokens from the key. Started as you, it is refused, unless you signed in with `ns.login(use_personal_token=True)`: then it gets your access token as an injected file, stored nowhere else, which it cannot renew. A flow run in your own process (`remote_job=False`) as you warns: tasks it starts after your login ends fail. `submit` refuses a flow job that could outlive what it signs in with: a key that expires, or an access token that ends, before the flow job's `timeout`. Rotate the key, sign in as a service account for long runs, or pass a shorter `timeout`.
+A flow job started by a service account gets the same key version by reference, never a copy, and signs in with the same checks; it renews its tokens from the key. Started as you, it is refused, unless you signed in with `ns.login(project=…, use_personal_token=True)`: then it gets your access token as an injected file, stored nowhere else, which it cannot renew. A flow run in your own process (`remote_job=False`) as you warns: tasks it starts after your login ends fail. `submit` refuses a flow job that could outlive what it signs in with: a key that expires, or an access token that ends, before the flow job's `timeout`. Rotate the key, sign in as a service account for long runs, or pass a shorter `timeout`.
 
 ## Which credentials a call uses
 
@@ -71,9 +70,9 @@ The first that applies:
 
 | Source | Set by |
 | --- | --- |
-| The pipeline service account `ns-pipeline` | `ns.login()` |
+| The pipeline service account `ns-pipeline` | `ns.login(project=…)` |
 | `NEBIUS_IAM_TOKEN` | the environment. With no CLI config file it is the only credential; with one, it still comes before the profile's own login, as in the CLI |
-| A CLI profile (you) | `ns.login(use_personal_token=True)`, or no `login` call: `NEBIUS_PROFILE`, or the active profile in `~/.nebius/config.yaml` |
+| A CLI profile (you) | `ns.login(project=…, use_personal_token=True)`, or no `login` call: `NEBIUS_PROFILE`, or the active profile in `~/.nebius/config.yaml` |
 
 A per-call `profile=` (on a job, task or spec) picks a CLI profile, and raises `ValidationError` while the process acts as a service account. Without a CLI config file there is no profile to read a project from, so `create()` raises `ValidationError` until `project=` on the call, or `ns.login(project=…)`, names one. No credential value appears in errors, logs, `repr`, or `diagnostics()`. `job.dry_run()` shows the credentials a create would use, under `created_as`.
 

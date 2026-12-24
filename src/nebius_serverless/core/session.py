@@ -20,8 +20,8 @@ from ..ui.loop import off_loop
 
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
 # The standard names, the same in every project (examples/setup/
-# new_project.sh makes them): the service account ns.login() runs as, and
-# the one image builds push as.
+# new_project.sh makes them): the service account ns.login(project=...)
+# runs as, and the one image builds push as.
 PIPELINE_ACCOUNT = "ns-pipeline"
 PUSHER_ACCOUNT = "image-pusher"
 CONFIG_FILE = Path("~/.nebius/config.yaml")
@@ -34,7 +34,7 @@ _hooked = False
 
 @dataclass(frozen=True)
 class Launcher:
-    """The person who called ``ns.login()``: their
+    """The person who called ``ns.login(project=...)``: their
     CLI profile (``None``: the active one). Image builds push as them."""
 
     profile: str | None = None
@@ -49,7 +49,7 @@ class Settings:
     profile: str | None = None
     project: str | None = None
     region: str | None = None
-    # Set by ``ns.login()``: how whoami names the
+    # Set by ``ns.login(project=...)``: how whoami names the
     # credentials, ("service_account", "sa-key-<name>"), and the secret
     # version that holds the key, which a flow job is handed.
     identity: tuple[str, str] | None = None
@@ -61,8 +61,9 @@ class Settings:
     launcher: Launcher | None = None
     # Who a build pushes as, as ns.login found it.
     push_as: str | None = None
-    # ns.login(use_personal_token=True): a person's own token may push images
-    # (no push account in the project) and go to remote flow jobs.
+    # ns.login(project=..., use_personal_token=True): a person's own token
+    # may push images (no push account in the project) and go to remote
+    # flow jobs.
     use_personal_token: bool = False
     # How ns.login was called (profile, project, use_personal_token), once
     # it succeeded: the same call again does nothing.
@@ -182,7 +183,7 @@ def get_sdk(profile: str | None) -> object:
             operation="login",
             recovery=(
                 f"Drop profile=, or sign in with it: "
-                f"ns.login(profile={profile!r})."
+                f"ns.login(project=..., profile={profile!r})."
             ),
         )
     chosen = profile if profile is not None else current.profile
@@ -199,7 +200,7 @@ def get_sdk(profile: str | None) -> object:
 
 def push_sdk(profile: str | None = None) -> object:
     """The SDK image builds push with: the launcher's after
-    ``ns.login()``, else the one in use.
+    ``ns.login(project=...)``, else the one in use.
 
     A build gets a registry token from it (``images.registry``), so the
     service account the process runs as never pushes."""
