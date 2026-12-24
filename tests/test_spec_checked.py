@@ -8,6 +8,7 @@ from fakes import FakeEndpointTransport, FakeTransport
 from test_task import FakeBackend, RunningTransport, double
 
 import nebius_serverless as ns
+from nebius_serverless.core import session as _session
 from nebius_serverless.tasks import runtime as runner_module
 from nebius_serverless.tasks import storage as storage_module
 from nebius_serverless.tasks import submit as submit_module
@@ -102,7 +103,7 @@ def test_a_copy_with_raw_values_is_kept_as_the_checks_leave_it() -> None:
 def test_a_task_run_still_creates_its_job(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ns.configure(project="project-1")
+    _session.configure(project="project-1")
     monkeypatch.setattr(runner_module, "MOUNT", str(tmp_path / "bucket"))
     backend = FakeBackend(tmp_path / "bucket")
     monkeypatch.setattr(storage_module, "backend", lambda profile: backend)
@@ -115,4 +116,4 @@ def test_a_task_run_still_creates_its_job(
 @pytest.fixture(autouse=True)
 def _reset() -> Iterator[None]:
     yield
-    ns.configure()
+    _session.configure()

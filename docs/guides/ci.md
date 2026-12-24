@@ -36,6 +36,6 @@ The CI profile is a small account that only reads keys: `ns.login(profile="ci")`
 
 A short-lived token works too: set `NEBIUS_IAM_TOKEN` and pass `project=`; no `login` call is needed.
 
-Without a CLI config file there is no profile to read a project from, so `create()` raises `ValidationError` until `project=` or `configure(project=…)` names one. Add `ns.whoami()` as a first step: it checks the credentials and prints where jobs would go, without creating anything. `job.dry_run(server=True)` goes one step further: Nebius validates the request and creates nothing.
+Without a CLI config file there is no profile to read a project from, so `create()` raises `ValidationError` until `project=` on the call, or `ns.login(project=…)`, names one. Add `ns.whoami()` as a first step: it checks the credentials and prints where jobs would go, without creating anything. `job.dry_run(server=True)` goes one step further: Nebius validates the request and creates nothing.
 
 The order in which credentials are picked up is under [Which credentials a call uses](../reference/session.md#which-credentials-a-call-uses).

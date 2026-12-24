@@ -41,7 +41,7 @@ from .images.image import Image
 from .jobs.job import Job
 from .jobs.spec import JobSpec
 from .secrets.secret import Secret
-from .secrets.session import configure, login
+from .secrets.session import login
 from .tasks.task import Task
 from .ui.log import configure_logging, diagnostics
 
@@ -65,7 +65,6 @@ __all__ = [
     "ValidationError",
     "WaitTimeout",
     "close",
-    "configure",
     "configure_logging",
     "diagnostics",
     "endpoints",

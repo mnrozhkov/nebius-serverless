@@ -514,13 +514,6 @@
     "kind": "function",
     "parameters": []
   },
-  "configure": {
-    "kind": "function",
-    "parameters": [
-      "project:KEYWORD_ONLY=None",
-      "sdk:KEYWORD_ONLY=None"
-    ]
-  },
   "configure_logging": {
     "kind": "function",
     "parameters": [

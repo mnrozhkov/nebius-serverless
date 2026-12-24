@@ -14,6 +14,7 @@ from fakes import FakeClock
 from test_task import FakeBackend, RunningTransport
 
 import nebius_serverless as ns
+from nebius_serverless.core import session as _session
 from nebius_serverless.images.image import Image
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import runtime as runner_module
@@ -71,7 +72,7 @@ class SimulatedJobs(RunningTransport):
 def jobs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[SimulatedJobs]:
-    ns.configure(project="project-1")
+    _session.configure(project="project-1")
     monkeypatch.setattr(runner_module, "MOUNT", str(tmp_path / "bucket"))
     monkeypatch.setattr(run_module, "RESULT_PAUSE", 0.0)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
@@ -93,7 +94,7 @@ def jobs(
     monkeypatch.setattr(ns, "login", lambda **kwargs: None)
     submit_module._stamps.clear()
     yield fake
-    ns.configure()
+    _session.configure()
 
 
 def test_the_notebook_uses_sync_calls_only() -> None:

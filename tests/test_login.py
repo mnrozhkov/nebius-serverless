@@ -125,6 +125,9 @@ def test_login_as_you_signs_in_with_the_cli_only_when_needed(
 ) -> None:
     assert _me()["account"]["kind"] == "user"
     assert nebius.signed_in == []
+
+
+def test_an_expired_cli_login_is_signed_in_again(nebius: Nebius) -> None:
     nebius.user_rejected = 1  # an expired login
     _me(profile="work")
     assert nebius.signed_in == ["work"]
@@ -156,13 +159,28 @@ def test_project_overrides_the_accounts_own(stash: FakeStash) -> None:
     assert session_module.settings().project == "project-1"
 
 
-def test_a_personal_login_is_you_again(
-    stash: FakeStash,
-) -> None:
-    _key_secret(stash)
-    ns.login(quiet=True)
-    assert _me()["account"]["kind"] == "user"
-    assert session_module.settings().identity is None
+def test_a_process_signs_in_once(stash: FakeStash) -> None:
+    version = _key_secret(stash)
+    found = ns.login(quiet=True)
+    before = session_module.settings()
+    calls = list(stash.calls)
+    # The same call again does nothing (a notebook cell run twice).
+    assert ns.login(quiet=True)["account"] == found["account"]
+    assert stash.calls == calls
+    assert session_module.settings() == before
+    # Another call is refused, and changes nothing.
+    for other in (
+        {"use_personal_token": True},
+        {"project": "project-other"},
+        {"profile": "work"},
+    ):
+        with pytest.raises(
+            ns.ValidationError, match="signs in once"
+        ) as caught:
+            ns.login(quiet=True, **other)  # type: ignore[arg-type]
+        assert "new process" in (caught.value.recovery or "")
+    assert session_module.settings() == before
+    assert before.key_version == version
 
 
 @pytest.mark.parametrize(
@@ -201,19 +219,6 @@ def test_a_key_of_another_account_or_name_is_refused(
     # A refused key leaves the process as you.
     assert session_module.settings().identity is None
     assert session_module.settings().project == "project-1"
-
-
-def test_configure_sets_defaults_and_keeps_who_you_are(
-    stash: FakeStash,
-) -> None:
-    _key_secret(stash)
-    ns.login(quiet=True)
-    ns.configure(project="project-other")
-    current = session_module.settings()
-    assert current.project == "project-other"
-    assert current.identity == ("service_account", "sa-key-ns-pipeline")
-    ns.configure()
-    assert session_module.settings().identity is not None
 
 
 def test_a_per_call_profile_is_refused_while_acting_as_a_service_account(
@@ -452,9 +457,14 @@ def test_personal_token_warns_once_at_login(stash: FakeStash) -> None:
     # A flow run here still warns: its later tasks fail when the login ends.
     with pytest.warns(UserWarning, match="runs here as"):
         driver_module.warn_without_service_account(None)
+    # The same call again: nothing, and no second warning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ns.login(use_personal_token=True, quiet=True)
+    # The pipeline account needs a new process.
     _key_secret(stash)
-    ns.login(quiet=True)  # the pipeline account again
-    assert session_module.settings().use_personal_token is False
+    with pytest.raises(ns.ValidationError, match="signs in once"):
+        ns.login(quiet=True)
 
 
 def test_the_push_check_uses_the_project_builds_would_use(
@@ -526,32 +536,20 @@ def test_a_failed_login_changes_nothing(
     assert session_module.settings().use_personal_token is False
 
 
-def test_after_a_service_account_your_login_goes_back_to_your_project(
-    stash: FakeStash,
-) -> None:
-    _key_secret(stash)
-    assert session_module.settings().project == "project-1"
-    ns.login(quiet=True)
-    assert session_module.settings().project == "project-sa"
-    _me()
-    assert session_module.settings().project == "project-1"
-
-
-def test_key_files_do_not_pile_up_or_outlive_a_refused_key(
+def test_a_refused_key_leaves_no_file_and_a_login_keeps_one(
     stash: FakeStash, nebius: Nebius
 ) -> None:
     before = list(secret_session._key_folders)
     _key_secret(stash)
-    ns.login(quiet=True)
-    ns.login(quiet=True)
-    # Only the key in use is on disk.
-    mine = [f for f in secret_session._key_folders if f not in before]
-    assert len(mine) == 1 and mine[0].exists()
     nebius.sa["id"] = "serviceaccount-e00other"
     with pytest.raises(ns.AccessError, match="does not sign in as"):
         ns.login(quiet=True)
-    # The refused key's file is gone; the process is you again.
-    assert [f for f in secret_session._key_folders if f not in before] == mine
+    assert secret_session._key_folders == before  # nothing left on disk
+    nebius.sa["id"] = SA_ID
+    ns.login(quiet=True)  # a login that failed can be tried again
+    ns.login(quiet=True)
+    mine = [f for f in secret_session._key_folders if f not in before]
+    assert len(mine) == 1 and mine[0].exists()
 
 
 def test_a_forked_child_does_not_remove_its_parents_key_file(
@@ -577,18 +575,28 @@ def test_a_flow_job_is_told_the_key_version_only_as_a_service_account(
 
 
 def test_a_failed_login_as_the_pipeline_account_changes_nothing(
-    stash: FakeStash,
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _key_secret(stash)
-    ns.login(quiet=True)
     before = session_module.settings()
-    stash.secrets.clear()  # the key secret is gone
+    folders = list(secret_session._key_folders)
     with pytest.raises(ns.ValidationError, match="no key secret") as caught:
         ns.login(quiet=True)
     assert "new_project.sh" in (caught.value.recovery or "")
     assert "use_personal_token=True" in (caught.value.recovery or "")
-    # Still the pipeline account, in its project, with its key.
     assert session_module.settings() == before
+
+    # The key checks out, but images could not be pushed: the same.
+    _key_secret(stash)
+
+    def refused(project: str) -> str:
+        raise ns.AccessError("cannot push")
+
+    monkeypatch.setattr(push_module, "check", refused)
+    with pytest.raises(ns.AccessError, match="cannot push"):
+        ns.login(quiet=True)
+    assert session_module.settings() == before
+    assert before.login is None
+    assert secret_session._key_folders == folders  # its key file is gone
 
 
 def test_login_takes_no_account_names() -> None:

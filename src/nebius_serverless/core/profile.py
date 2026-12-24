@@ -12,7 +12,7 @@ _MISSING = (
 
 _NO_PROJECT = (
     "No project: there is no Nebius CLI profile to read one from. Pass "
-    "project= or call ns.configure(project=...)."
+    "project=, or sign in with ns.login(project=...)."
 )
 
 _REGION_IDS = sorted(
@@ -65,10 +65,10 @@ def resolve_location(
 ) -> tuple[str, str]:
     """Return ``(project_id, region)`` for one create.
 
-    Explicit values win, then ``ns.configure`` defaults, then the CLI
+    Explicit values win, then the session's (``ns.login``), then the CLI
     profile. Without a region, the project's ``spec.region`` is read.
     Without a CLI config file (an env token or a credentials file) the
-    project must come from the call or from ``configure``.
+    project must come from the call or from ``ns.login(project=...)``.
     """
     from .session import has_cli_config, settings
 

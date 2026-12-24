@@ -11,6 +11,7 @@ import pytest
 from fakes import FakeTransport
 
 import nebius_serverless as ns
+from nebius_serverless.core import session as _session
 from nebius_serverless.images.image import (
     BUILD_SCRIPT,
     KANIKO,
@@ -73,9 +74,9 @@ class FakeBackend:
 
 @pytest.fixture(autouse=True)
 def _location() -> Iterator[None]:
-    ns.configure(project="project-1")
+    _session.configure(project="project-1")
     yield
-    ns.configure()
+    _session.configure()
 
 
 @pytest.fixture

@@ -87,7 +87,7 @@ class Image:
 
     The build context is the Dockerfile alone. ``COPY`` of local files is
     not supported yet; ``COPY --from=<image>`` works. Project and region
-    come from ``ns.configure`` or the active CLI profile.
+    come from ``ns.login`` or the active CLI profile.
 
     Args:
         ref: An existing image: ``name:tag`` or

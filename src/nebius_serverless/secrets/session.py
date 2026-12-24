@@ -1,4 +1,4 @@
-"""``ns.login``: who this process is. ``ns.configure``: its defaults.
+"""``ns.login``: who this process is, and in which project it works.
 
 ``ns.login()`` runs the process as the project's pipeline service account,
 ``ns-pipeline``: its key is read from the SecretStash secret
@@ -78,16 +78,36 @@ def login(
     job gets your token (as an injected file, until it expires).
 
     The two accounts and their keys are made once for a project by
-    ``examples/setup/new_project.sh``. A login that fails changes nothing.
+    ``examples/setup/new_project.sh``.
+
+    A process signs in once. A login that fails changes nothing, and can
+    be tried again. After one that succeeded, the same call again does
+    nothing and returns ``ns.whoami()`` (a notebook cell run twice);
+    another call raises ``ValidationError``: start a new process to be
+    another account, or to work in another project.
 
     Example::
 
         ns.login(project="project-...")
     """
+    from ..core.account import whoami
+
     before = session.settings()
-    # As a service account the project is the account's: go back to yours.
-    base = before.person_project if before.identity else before.project
-    kept = project if project is not None else base
+    asked = (profile, project, bool(use_personal_token))
+    if before.login is not None:
+        if before.login == asked:
+            return whoami(quiet=quiet)
+        raise ValidationError(
+            f"This process is already signed in ({_call(before.login)}), "
+            f"and a process signs in once; this call is {_call(asked)}.",
+            operation=_OP,
+            recovery=(
+                "Start a new process (in a notebook, restart the kernel) "
+                "to sign in as another account or in another project."
+            ),
+        )
+    kept = project if project is not None else before.project
+    had = list(_key_folders)
     # You first: the profile, signed in when needed.
     session.configure(
         profile=profile,
@@ -108,17 +128,29 @@ def login(
                 launcher=session.Launcher(profile=profile),
             )
         _check_push()
+        found = whoami(quiet=quiet)
+        if use_personal_token:
+            warnings.warn(PERSONAL_WARNING, stacklevel=2)
     except BaseException:
-        # A login that fails changes nothing.
+        # A login that fails changes nothing: the session as it was, and
+        # no key file left on disk.
         session.restore(before)
+        for folder in [f for f in _key_folders if f not in had]:
+            _forget_key_file(folder / "key.json")
         raise
-    if use_personal_token:
-        warnings.warn(PERSONAL_WARNING, stacklevel=2)
-    else:
-        session.update(person_project=kept)
-    from ..core.account import whoami
+    session.update(login=asked)
+    return found
 
-    return whoami(quiet=quiet)
+
+def _call(login: tuple[str | None, str | None, bool]) -> str:
+    """``ns.login(...)`` as it was called, to show."""
+    profile, project, personal = login
+    parts = [
+        f"profile={profile!r}" if profile is not None else "",
+        f"project={project!r}" if project is not None else "",
+        "use_personal_token=True" if personal else "",
+    ]
+    return f"ns.login({', '.join(part for part in parts if part)})"
 
 
 def _check_push() -> None:
@@ -136,29 +168,6 @@ def _check_push() -> None:
     except ValidationError:
         return
     session.remember_push(push.check(project))
-
-
-def configure(
-    *, project: str | None = None, sdk: object | None = None
-) -> None:
-    """Set this process's defaults: ``project`` for calls that pass none,
-    or ``sdk``, a ``nebius.sdk.SDK`` you built (used as-is, never closed by
-    this package). Who the process is stays as ``ns.login`` set it;
-    ``configure()`` with no arguments restores these defaults."""
-    current = session.settings()
-    session.configure(
-        sdk=sdk,
-        credentials_file=current.credentials_file,
-        profile=current.profile,
-        project=project,
-        identity=current.identity,
-        key_version=current.key_version,
-        key_expires=current.key_expires,
-        launcher=current.launcher,
-        push_as=current.push_as,
-        use_personal_token=current.use_personal_token,
-        person_project=current.person_project,
-    )
 
 
 def sign_in_with_key(
@@ -267,7 +276,6 @@ def _sign_in(
             "runs are not checked against it.",
             stacklevel=5,
         )
-    _forget_other_key_files(path)
     return account
 
 
@@ -385,13 +393,6 @@ def _forget_key_file(path: Path) -> None:
     if folder in _key_folders:
         _key_folders.remove(folder)
     shutil.rmtree(folder, ignore_errors=True)
-
-
-def _forget_other_key_files(path: Path) -> None:
-    """Remove the key files of earlier sign-ins: only ``path`` is in use."""
-    for folder in [f for f in _key_folders if f != path.parent]:
-        _key_folders.remove(folder)
-        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _remove_if_mine(folder: Path, owner: int) -> None:

@@ -668,10 +668,10 @@ def own_package() -> Libs:
 def driver_credentials(profile: str | None) -> dict[str, str]:
     """What the driver job authenticates with, as secret values.
 
-    With ``ns.configure(credentials_file=...)``, the service-account
-    key itself: the job's SDK renews its tokens, so a run may last as
-    long as its timeout. Otherwise an access token of the account in
-    use, which the job cannot renew: a run must end before it expires.
+    With a service-account key file in the session, the key itself: the
+    job's SDK renews its tokens, so a run may last as long as its timeout.
+    Otherwise an access token of the account in use, which the job cannot
+    renew: a run must end before it expires.
     """
     from ..core.session import settings
 

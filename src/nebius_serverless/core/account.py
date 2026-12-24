@@ -38,7 +38,7 @@ def whoami(
 
         {"account": {"kind": "user" | "service_account" | "anonymous",
                      "id": ..., "name": ..., "email": ...},
-         "auth": {"source": "profile" | "env" | "service_account" | "sdk",
+         "auth": {"source": "profile" | "env" | "service_account",
                   "detail": ...},
          "project": ..., "region": ..., "problem": None | "..."}
 
@@ -259,4 +259,4 @@ def _via(auth: dict[str, object]) -> str:
         return f"the key in {detail}"
     if source == "credentials_file":
         return f"credentials file {detail}"
-    return "a configured SDK"
+    return "its credentials"

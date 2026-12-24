@@ -45,7 +45,6 @@ def test_public_surface() -> None:
         "ValidationError",
         "WaitTimeout",
         "close",
-        "configure",
         "configure_logging",
         "diagnostics",
         "endpoints",

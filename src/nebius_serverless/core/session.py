@@ -42,9 +42,9 @@ class Launcher:
 
 @dataclass(frozen=True)
 class Settings:
-    """Process defaults set by ``configure``."""
+    """This process's session: who it is and where it works, as
+    ``ns.login`` set it."""
 
-    sdk: object | None = None
     credentials_file: Path | None = None
     profile: str | None = None
     project: str | None = None
@@ -64,9 +64,9 @@ class Settings:
     # ns.login(use_personal_token=True): a person's own token may push images
     # (no push account in the project) and go to remote flow jobs.
     use_personal_token: bool = False
-    # The project of the person who signed in, kept while the process
-    # acts as a service account: the next login goes back to it.
-    person_project: str | None = None
+    # How ns.login was called (profile, project, use_personal_token), once
+    # it succeeded: a process signs in once.
+    login: tuple[str | None, str | None, bool] | None = None
 
 
 _settings = Settings()
@@ -74,7 +74,6 @@ _settings = Settings()
 
 def configure(
     *,
-    sdk: object | None = None,
     credentials_file: str | Path | None = None,
     profile: str | None = None,
     project: str | None = None,
@@ -85,44 +84,32 @@ def configure(
     launcher: Launcher | None = None,
     push_as: str | None = None,
     use_personal_token: bool = False,
-    person_project: str | None = None,
+    login: tuple[str | None, str | None, bool] | None = None,
 ) -> None:
-    """Set how this process authenticates, and default project/region.
+    """Set this process's session. Internal: users call ``ns.login``,
+    the only way to say who the process is and in which project it works.
 
-    The package's own settings: users call ``ns.login`` for who the
-    process is and ``ns.configure`` for its defaults (``secrets.session``).
-
-    - ``sdk``: a ``nebius.sdk.SDK`` you built. It is used as-is and never
-      closed by this package.
-    - ``credentials_file``: a service-account credentials file, the
-      server-to-server way to authenticate in CI.
+    - ``credentials_file``: the service-account key file ``ns.login``
+      wrote.
     - ``profile``: the CLI profile to use when a call names none.
-    - ``project`` / ``region``: defaults for calls that pass none. With
-      no CLI profile (an env token or a credentials file), ``project``
-      must come from here or from the call.
+    - ``project`` / ``region``: defaults for calls that pass none.
 
-    Without ``configure``, ``NEBIUS_IAM_TOKEN`` is used when it is set,
-    and otherwise the active CLI profile. Each call replaces the previous
-    settings, and ``configure()`` with no arguments restores the
-    defaults. SDKs this package opened for the old settings are closed.
+    Without a login, ``NEBIUS_IAM_TOKEN`` is used when it is set, and
+    otherwise the active CLI profile. Each call replaces the previous
+    session, and one with no arguments restores the defaults. SDKs this
+    package opened for the old session are closed.
     """
     global _settings
-    if sdk is not None and credentials_file is not None:
-        raise ValidationError(
-            "Pass sdk or credentials_file, not both.",
-            operation="configure",
-        )
     path = None
     if credentials_file is not None:
         path = Path(credentials_file).expanduser()
         if not path.is_file():
             raise ValidationError(
                 f"The credentials file {str(path)!r} does not exist.",
-                operation="configure",
+                operation="login",
             )
     close()
     _settings = Settings(
-        sdk=sdk,
         credentials_file=path,
         profile=profile,
         project=project,
@@ -133,7 +120,7 @@ def configure(
         launcher=launcher,
         push_as=push_as,
         use_personal_token=use_personal_token,
-        person_project=person_project,
+        login=login,
     )
 
 
@@ -158,19 +145,18 @@ def restore(saved: Settings) -> None:
 
 
 def settings() -> Settings:
-    """The current ``configure`` settings."""
+    """The current session."""
     return _settings
 
 
 def auth_source(profile: str | None = None) -> tuple[str, str]:
     """``(kind, label)`` for the credentials the next call will use.
 
-    ``kind`` is ``sdk``, ``credentials_file``, ``env`` or ``profile``.
+    ``kind`` is ``service_account``, ``credentials_file``, ``env`` or
+    ``profile``.
     The label names a file, a variable or a profile, never a secret.
     """
     current = _settings
-    if current.sdk is not None:
-        return "sdk", "configured SDK"
     if current.identity is not None:
         return current.identity
     if current.credentials_file is not None:
@@ -187,15 +173,13 @@ def has_cli_config() -> bool:
 
 
 def get_sdk(profile: str | None) -> object:
-    """The shared SDK for ``profile`` (``None``: the configured default)."""
+    """The shared SDK for ``profile`` (``None``: the session's)."""
     current = _settings
-    if current.sdk is not None:
-        return current.sdk
     if profile is not None and current.identity is not None:
         raise ValidationError(
             f"This names the CLI profile {profile!r}, but the process acts "
             f"as a service account ({current.identity[1]}).",
-            operation="configure",
+            operation="login",
             recovery=(
                 f"Drop profile=, or sign in with it: "
                 f"ns.login(profile={profile!r})."

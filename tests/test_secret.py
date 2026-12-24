@@ -10,6 +10,7 @@ import pytest
 from test_task import IMAGE, FakeBackend, RunningTransport
 
 import nebius_serverless as ns
+from nebius_serverless.core import session as _session
 from nebius_serverless.core.transport import _secret_values
 from nebius_serverless.secrets import stash as stash_module
 from nebius_serverless.secrets.stash import Entry
@@ -75,9 +76,9 @@ class FakeStash:
 
 @pytest.fixture(autouse=True)
 def _project() -> Iterator[None]:
-    ns.configure(project="project-1")
+    _session.configure(project="project-1")
     yield
-    ns.configure()
+    _session.configure()
 
 
 @pytest.fixture

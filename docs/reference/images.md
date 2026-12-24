@@ -56,7 +56,7 @@ Make sure the image is in the registry, and return its reference: `cr.<region>.n
 
 A build that does not end `COMPLETED` raises `BuildFailed`. Its `resource_id` is the build job: `nebius ai job logs <id>` shows why.
 
-Jobs in the same project pull the image without credentials. Project and region come from `ns.configure` or the active CLI profile.
+Jobs in the same project pull the image without credentials. The project comes from `ns.login` or the active CLI profile; the region is the project's.
 
 ### `Image.build_async`
 

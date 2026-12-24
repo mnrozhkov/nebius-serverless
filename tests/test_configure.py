@@ -1,4 +1,5 @@
-"""Auth without a CLI login: env token, credentials file, ns.configure."""
+"""Auth without a CLI login: env token, credentials file. There is no
+ns.configure: the project comes from ns.login, a call, or the CLI profile."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +8,7 @@ import pytest
 
 import nebius_serverless as ns
 from nebius_serverless.core import session
-from nebius_serverless.core.sdk_transport import SdkTransport, open_sdk
+from nebius_serverless.core.sdk_transport import open_sdk
 
 TOKEN = "iam-token-value-never-shown"
 
@@ -22,9 +23,7 @@ class FakeSdk:
 
 
 @pytest.fixture
-def made(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> list[FakeSdk]:
+def made(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[FakeSdk]:
     """Empty HOME, fresh session state, and a recording SDK constructor."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("NEBIUS_IAM_TOKEN", raising=False)
@@ -80,8 +79,9 @@ def test_without_a_profile_the_project_must_be_given(
     made: list[FakeSdk], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("NEBIUS_IAM_TOKEN", TOKEN)
-    with pytest.raises(ns.ValidationError, match="configure") as caught:
+    with pytest.raises(ns.ValidationError, match="No project") as caught:
         ns.Job(_spec()).dry_run()
+    assert "ns.login(project=" in str(caught.value)
     assert TOKEN not in str(caught.value)
     # The region is the project's; set here as the package does.
     session.configure(project="project-test-0001", region="eu-west1")
@@ -112,17 +112,10 @@ def test_an_env_token_beats_a_federation_profile(
     assert "credentials" not in made[0].kwargs
 
 
-def test_a_configured_sdk_is_used_and_never_closed(
-    made: list[FakeSdk],
-) -> None:
-    mine = FakeSdk()
-    ns.configure(sdk=mine)
-    assert SdkTransport(profile="anything")._session() is mine
-    assert session.get_sdk(None) is mine
-    ns.close()
-    assert mine.closed == 0
-    assert made == []
-    assert session.auth_source() == ("sdk", "configured SDK")
+def test_there_is_no_ns_configure() -> None:
+    assert not hasattr(ns, "configure")
+    assert "configure" not in ns.__all__
+    assert not hasattr(session.Settings(), "sdk")
 
 
 def test_a_credentials_file(made: list[FakeSdk], tmp_path: Path) -> None:
@@ -140,16 +133,14 @@ def test_a_missing_credentials_file_names_the_path_only(
     missing = tmp_path / "nope.json"
     with pytest.raises(ns.ValidationError, match="nope.json") as caught:
         session.configure(credentials_file=missing)
-    assert caught.value.operation == "configure"
-    with pytest.raises(ns.ValidationError, match="not both"):
-        session.configure(sdk=FakeSdk(), credentials_file=missing)
+    assert caught.value.operation == "login"
 
 
 def test_no_credential_value_leaks(
     made: list[FakeSdk], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("NEBIUS_IAM_TOKEN", TOKEN)
-    ns.configure(project="project-test-0001")
+    session.configure(project="project-test-0001")
     assert TOKEN not in str(session.auth_source())
     assert TOKEN not in str(ns.diagnostics())
     assert TOKEN not in repr(session.settings())

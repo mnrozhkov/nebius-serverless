@@ -17,7 +17,7 @@ import nebius_serverless as ns
 | [Endpoints](endpoints.md) | [`Endpoint`](endpoints.md#endpoint) · [`Endpoint.create`](endpoints.md#endpointcreate) · [`Endpoint.wait`](endpoints.md#endpointwait) · [`stop`](endpoints.md#endpointstop) · [`start`](endpoints.md#endpointstart) · [`delete`](endpoints.md#endpointdelete) · [`endpoints.get`](endpoints.md#endpointsget) · [`EndpointSpec`](endpoints.md#endpointspec) |
 | [Tasks](tasks.md) | [`Task`](tasks.md#task) · [`Task.submit`](tasks.md#tasksubmit) · [`TaskRun`](tasks.md#taskrun) |
 | [Images](images.md) | [`Image`](images.md#image) · [`Image.build`](images.md#imagebuild) |
-| [Session and auth](session.md) | [`login`](session.md#login) · [`configure`](session.md#configure) · [`whoami`](session.md#whoami) · [`close`](session.md#close) · [`configure_logging`](session.md#configure_logging) · [`diagnostics`](session.md#diagnostics) |
+| [Session and auth](session.md) | [`login`](session.md#login) · [`whoami`](session.md#whoami) · [`close`](session.md#close) · [`configure_logging`](session.md#configure_logging) · [`diagnostics`](session.md#diagnostics) |
 
 - [CLI and API map](cli-api-map.md): each parameter's `nebius ai` flag and API field.
 - [Errors](errors.md): the exceptions this package raises, and what to do about each.
