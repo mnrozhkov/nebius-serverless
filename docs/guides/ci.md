@@ -24,17 +24,15 @@ jobs:
 
 ```python
 # train.py
-import os
-
 import nebius_serverless as ns
 
-ns.login(project=os.environ["NEBIUS_PROJECT"], profile="ci")  # reads sa-key-ns-pipeline as "ci"
+ns.login(profile="ci")  # the profile's project; reads sa-key-ns-pipeline as "ci"
 job = ns.Job(command=["python", "train.py"], image="…", gpu="h100", timeout="2h")
 job.create()
 job.wait()
 ```
 
-The CI profile is a small account that only reads keys: `ns.login(project=…, profile="ci")` reads `sa-key-ns-pipeline` as `ci` and runs as `ns-pipeline`, so rotating that key needs no change in CI. Grant the `ci` account `secretstash.payload-viewer` on `sa-key-ns-pipeline`, and on `sa-key-image-pusher` too: the login checks that images could be pushed, and fails otherwise. To run as the profile's own account instead, do not call `login`, and make `ci` the active profile (`nebius profile activate ci`) or pass `profile="ci"` on the call.
+The CI profile is a small account that only reads keys: `ns.login(profile="ci")` works in the profile's project (its `--parent-id`), reads `sa-key-ns-pipeline` as `ci` and runs as `ns-pipeline`, so rotating that key needs no change in CI. Grant the `ci` account `secretstash.payload-viewer` on `sa-key-ns-pipeline`, and on `sa-key-image-pusher` too: the login checks that images could be pushed, and fails otherwise. To run as the profile's own account instead, do not call `login`, and make `ci` the active profile (`nebius profile activate ci`) or pass `profile="ci"` on the call.
 
 A short-lived token works too: set `NEBIUS_IAM_TOKEN` and pass `project=`; no `login` call is needed.
 

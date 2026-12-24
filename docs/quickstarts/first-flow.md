@@ -10,7 +10,6 @@ View example files ↗: [`flow_quickstart.py`](https://github.com/mnrozhkov/nebi
 ```
 
 ```bash
-export NEBIUS_PROJECT=$(nebius config get parent-id)   # the project to work in
 export PREFECT_API_URL=https://prefect.example.com/api
 uv run python examples/quickstarts/flow_quickstart.py
 ```
@@ -31,7 +30,7 @@ The run is named by its launch time, such as `20261125-091833-sum-of-squares`, i
 
 When the server asks for a login, set `PREFECT_API_AUTH_STRING` to `user:password`, or put that line in `~/.config/prefect/auth`. `submit` checks it with the server first, so a wrong login fails at once and not inside the job.
 
-The flow job starts jobs as the account you signed in as. As you, it needs `ns.login(project=…, use_personal_token=True)`, as here: it gets your access token as an injected file, stored nowhere else, and must end before the token expires (`submit` refuses a longer `timeout`). Without `use_personal_token`, a remote flow started as you is refused. In a project that is set up, `ns.login(project=…)` runs as its pipeline service account instead: the flow job gets that account's key by reference and may run for days.
+The flow job starts jobs as the account you signed in as. As you, it needs `ns.login(use_personal_token=True)`, as here: it gets your access token as an injected file, stored nowhere else, and must end before the token expires (`submit` refuses a longer `timeout`). Without `use_personal_token`, a remote flow started as you is refused. In a project that is set up, `ns.login()` runs as its pipeline service account instead: the flow job gets that account's key by reference and may run for days.
 
 ## Run the flow here
 

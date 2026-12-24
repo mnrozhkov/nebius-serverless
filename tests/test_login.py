@@ -104,7 +104,7 @@ def stash(monkeypatch: pytest.MonkeyPatch) -> FakeStash:
     return fake
 
 
-def _me(project: str = "project-1", **kwargs: object) -> dict:
+def _me(project: str | None = "project-1", **kwargs: object) -> dict:
     """Sign in as the person (personal token mode), without its warning."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -599,20 +599,76 @@ def test_login_takes_no_account_names() -> None:
         ns.login(P, image_pusher="image-pusher")  # type: ignore[call-arg]
 
 
-def test_login_always_names_the_project() -> None:
-    with pytest.raises(TypeError):
-        ns.login()  # type: ignore[call-arg]
-    with pytest.raises(TypeError):
-        ns.login(use_personal_token=True)  # type: ignore[call-arg]
-    for bad in ("", "  ", None, 3):
+def _profile_gives(
+    monkeypatch: pytest.MonkeyPatch, project: str | None
+) -> list[str | None]:
+    """A CLI config whose profiles all name ``project`` (or none)."""
+    from nebius_serverless.core import profile as profile_module
+
+    asked: list[str | None] = []
+
+    def load(profile: str | None = None, **kwargs: object) -> tuple[str, str]:
+        asked.append(profile)
+        if project is None:
+            raise ns.ValidationError("Project or region is missing.")
+        return project, "eu-north1"
+
+    monkeypatch.setattr(session_module, "has_cli_config", lambda: True)
+    monkeypatch.setattr(profile_module, "load_profile", load)
+    session_module.configure()  # no project in the session
+    return asked
+
+
+def test_login_works_in_the_profiles_project_by_default(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _profile_gives(monkeypatch, "project-1")
+    checked: list[str] = []
+    monkeypatch.setattr(
+        push_module, "check", lambda project: checked.append(project) or "ok"
+    )
+    _key_secret(stash)
+    found = ns.login(quiet=True)
+    assert found["account"]["kind"] == "service_account"
+    assert session_module.settings().project == "project-1"
+    assert checked == ["project-1"]  # the push check is for that project
+    assert set(asked) == {None}  # the active profile
+
+
+def test_profile_selects_the_cli_profile_and_its_project(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _profile_gives(monkeypatch, "project-work")
+    _me(None, profile="work")
+    current = session_module.settings()
+    assert (current.profile, current.project) == ("work", "project-work")
+    assert set(asked) == {"work"}
+
+
+def test_project_overrides_the_profiles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _profile_gives(monkeypatch, "project-profile")
+    _me("project-other", profile="work")
+    current = session_module.settings()
+    assert (current.profile, current.project) == ("work", "project-other")
+
+
+def test_login_without_any_project_says_what_to_do(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _profile_gives(monkeypatch, None)
+    before = session_module.settings()
+    with pytest.raises(ns.ValidationError, match="found no project") as caught:
+        ns.login(use_personal_token=True, quiet=True)
+    assert 'ns.login(project="project-..."' in (caught.value.recovery or "")
+    assert "parent-id" in (caught.value.recovery or "")
+    assert session_module.settings() == before
+    for bad in ("", "  ", 3):
         with pytest.raises(
-            ns.ValidationError, match="needs the project"
-        ) as caught:
+            ns.ValidationError, match="project is a project id"
+        ):
             ns.login(bad)  # type: ignore[arg-type]
-        assert 'ns.login(project="project-..."' in (
-            caught.value.recovery or ""
-        )
-    assert session_module.settings().login is None
 
 
 def test_whoami_shows_who_images_push_as(stash: FakeStash) -> None:

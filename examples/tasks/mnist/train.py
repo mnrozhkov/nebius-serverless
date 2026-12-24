@@ -53,8 +53,8 @@ In both Prefect modes:
   ``{job}`` in it) to link elsewhere.
 
 Everything runs as the project's pipeline service account,
-``ns-pipeline``: ``ns.login(project=...)`` signs you in (the project is
-``NEBIUS_PROJECT``), reads the account's key from
+``ns-pipeline``: ``ns.login()`` signs you in (the project is the active
+CLI profile's), reads the account's key from
 the SecretStash secret ``sa-key-ns-pipeline``, and acts as the account
 from then on. Its
 jobs, and a remote flow job, are created as that account, so a run may
@@ -78,7 +78,6 @@ Every run does every step, including the dataset download.
 """
 
 import argparse
-import os
 
 from tasks import (
     EXPERIMENT,
@@ -141,7 +140,7 @@ def main() -> None:
     )
     mode = parser.parse_args().mode
 
-    ns.login(project=os.environ["NEBIUS_PROJECT"])
+    ns.login()
 
     if mode == "local":
         result = pipeline()

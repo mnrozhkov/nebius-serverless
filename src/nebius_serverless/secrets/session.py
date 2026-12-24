@@ -49,25 +49,29 @@ def key_secret_name(service_account: str) -> str:
 
 
 def login(
-    project: str,
+    project: str | None = None,
     *,
     profile: str | None = None,
     use_personal_token: bool = False,
     quiet: bool = False,
 ) -> dict[str, object]:
-    """Sign in to work in ``project``. Returns ``ns.whoami()``.
+    """Sign in to work in a project. Returns ``ns.whoami()``.
 
-    The project is always named: ``ns.login(project="project-...")``.
+    The defaults come from the Nebius CLI config file
+    (``~/.nebius/config.yaml``): ``ns.login()`` signs you in with the
+    active profile and works in that profile's project (its
+    ``parent-id``). ``profile="name"`` selects another profile, and
+    ``project="project-..."`` another project than the profile's.
 
     By default the process then runs as that project's pipeline service
-    account, ``ns-pipeline``. You sign in first, through the active Nebius
-    CLI profile (or ``profile``; the CLI opens the browser only when the
-    login is missing or expired, and only where a person can answer). The
-    account's key is then read from the SecretStash secret
-    ``sa-key-ns-pipeline`` in ``project`` and checked: it must sign in as
-    ``ns-pipeline`` (a warning when it expires within 14 days). From then
-    on everything this process creates is created as that account, in
-    ``project``. The region is always the project's.
+    account, ``ns-pipeline``. You sign in first, through the profile (the
+    CLI opens the browser only when the login is missing or expired, and
+    only where a person can answer). The account's key is then read from
+    the SecretStash secret ``sa-key-ns-pipeline`` in the project and
+    checked: it must sign in as ``ns-pipeline`` (a warning when it expires
+    within 14 days). From then on everything this process creates is
+    created as that account, in that project. The region is always the
+    project's.
 
     Image builds push as the service account ``image-pusher``, never as
     ``ns-pipeline``: its token is made from its key in
@@ -76,8 +80,8 @@ def login(
     ``image-pusher`` exists but gives you no token, or cannot be looked
     up.
 
-    ``ns.login(project=..., use_personal_token=True)`` is you instead,
-    for a project without these accounts: with one warning, builds push
+    ``ns.login(use_personal_token=True)`` is you instead, for a project
+    without these accounts: with one warning, builds push
     with your own token where the project has no ``image-pusher``, and a
     remote flow job gets your token (as an injected file, until it
     expires).
@@ -94,19 +98,18 @@ def login(
 
     Example::
 
-        ns.login(project="project-...")
+        ns.login()                            # the active profile's project
+        ns.login("project-...", profile="work")
     """
     from ..core.account import whoami
 
-    if not isinstance(project, str) or not project.strip():
+    if project is not None and (
+        not isinstance(project, str) or not project.strip()
+    ):
         raise ValidationError(
-            "ns.login needs the project to work in.",
+            "project is a project id, such as 'project-...'.",
             operation=_OP,
-            recovery=(
-                'Name it: ns.login(project="project-..."). Add '
-                "use_personal_token=True to run as yourself, not as the "
-                "project's ns-pipeline."
-            ),
+            recovery="Pass the id, or leave project out to use the profile's.",
         )
     before = session.settings()
     asked = (profile, project, bool(use_personal_token))
@@ -121,6 +124,10 @@ def login(
     )
     try:
         _ensure_signed_in(profile)
+        if project is None:
+            # The profile's project, kept for everything that follows.
+            project = _profile_project(profile)
+            session.update(project=project)
         if not use_personal_token:
             name = key_secret_name(session.PIPELINE_ACCOUNT)
             text, version = _read_key(name)
@@ -152,6 +159,29 @@ def login(
     for folder in had:
         _forget_key_file(folder / "key.json")
     return found
+
+
+def _profile_project(profile: str | None) -> str:
+    """The project of the CLI profile (its ``parent-id``)."""
+    from ..core.profile import resolve_location
+
+    try:
+        where, _region = resolve_location(
+            profile=None, project=None, region=None
+        )
+    except ValidationError:
+        named = (
+            f"the CLI profile {profile!r}" if profile else "the CLI profile"
+        )
+        raise ValidationError(
+            f"ns.login found no project: {named} names none.",
+            operation=_OP,
+            recovery=(
+                'Pass it: ns.login(project="project-..."), or set the '
+                "profile's: nebius config set parent-id project-..."
+            ),
+        ) from None
+    return where
 
 
 def sign_in_with_key(
