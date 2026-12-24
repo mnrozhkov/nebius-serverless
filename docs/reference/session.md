@@ -72,7 +72,7 @@ The first that applies:
 | --- | --- |
 | The pipeline service account `ns-pipeline` | `ns.login(project=…)` |
 | `NEBIUS_IAM_TOKEN` | the environment. With no CLI config file it is the only credential; with one, it still comes before the profile's own login, as in the CLI |
-| A CLI profile (you) | `ns.login(project=…, use_personal_token=True)`, or no `login` call: `NEBIUS_PROFILE`, or the active profile in `~/.nebius/config.yaml` |
+| A CLI profile (you) | `ns.login(project=…, use_personal_token=True)`, or no `login` call: the active profile in `~/.nebius/config.yaml`. The `NEBIUS_PROFILE` variable is not read |
 
 A per-call `profile=` (on a job, task or spec) picks a CLI profile, and raises `ValidationError` while the process acts as a service account. Without a CLI config file there is no profile to read a project from, so `create()` raises `ValidationError` until `project=` on the call, or `ns.login(project=…)`, names one. No credential value appears in errors, logs, `repr`, or `diagnostics()`. `job.dry_run()` shows the credentials a create would use, under `created_as`.
 

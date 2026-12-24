@@ -42,7 +42,12 @@ def load_profile(
             "The Nebius SDK is required to resolve a profile.",
             operation="create",
         ) from None
-    kwargs: dict[str, object] = {"profile": profile}
+    from .session import NO_PROFILE_ENV
+
+    kwargs: dict[str, object] = {
+        "profile": profile,
+        "profile_env": NO_PROFILE_ENV,
+    }
     if config_file is not None:
         kwargs["config_file"] = config_file
         kwargs["no_env"] = True

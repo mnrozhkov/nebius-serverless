@@ -22,7 +22,6 @@ def _no_local_nebius_login(
     """
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
     monkeypatch.delenv("NEBIUS_IAM_TOKEN", raising=False)
-    monkeypatch.delenv("NEBIUS_PROFILE", raising=False)
 
 
 @pytest.fixture(autouse=True)

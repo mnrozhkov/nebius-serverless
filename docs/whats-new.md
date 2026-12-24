@@ -23,7 +23,7 @@ Removed, with what to use instead:
 | --- | --- |
 | `ns.configure` (the whole function) | `ns.login`. The rows below say what replaces each argument |
 | `ns.configure(credentials_file=…)` | `ns.login(project=…)`: it runs as the project's `ns-pipeline` (the key in `sa-key-ns-pipeline`). A key file of an account with another name cannot be used |
-| `ns.configure(profile=…)` | To pick a CLI profile and stay yourself: `NEBIUS_PROFILE=…` with no `login` call, or `ns.login(project=…, profile=…, use_personal_token=True)`. `ns.login(project=…, profile=…)` alone reads the key as that profile and runs as `ns-pipeline` |
+| `ns.configure(profile=…)` | To pick a CLI profile and stay yourself: `ns.login(project=…, profile=…, use_personal_token=True)`, or `profile=` on a call with no `login`. The `NEBIUS_PROFILE` variable is not read. `ns.login(project=…, profile=…)` alone reads the key as that profile and runs as `ns-pipeline` |
 | `ns.configure(project=…)` | `ns.login(project=…)`, or `project=` on the call |
 | `ns.configure(sdk=…)` | nothing: use a CLI profile or `NEBIUS_IAM_TOKEN` |
 | `region=` on `create()`, `create_async()`, `dry_run()` | nothing: the region is always the project's |

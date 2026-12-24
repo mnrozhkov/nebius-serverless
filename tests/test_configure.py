@@ -27,7 +27,6 @@ def made(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[FakeSdk]:
     """Empty HOME, fresh session state, and a recording SDK constructor."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("NEBIUS_IAM_TOKEN", raising=False)
-    monkeypatch.delenv("NEBIUS_PROFILE", raising=False)
     monkeypatch.setattr(session, "_sdks", {})
     monkeypatch.setattr(session, "_regions", {})
     monkeypatch.setattr(session, "_settings", session.Settings())
@@ -144,3 +143,35 @@ def test_no_credential_value_leaks(
     assert TOKEN not in str(session.auth_source())
     assert TOKEN not in str(ns.diagnostics())
     assert TOKEN not in repr(session.settings())
+
+
+def test_the_profile_never_comes_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NEBIUS_PROFILE is not read: the profile is the one a call or
+    ns.login names, else the active one."""
+    from nebius_serverless.core.profile import load_profile
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    config = tmp_path / ".nebius" / "config.yaml"
+    config.parent.mkdir()
+    config.write_text(
+        "\n".join(
+            [
+                "default: active",
+                "profiles:",
+                "  active:",
+                "    parent-id: project-active",
+                "    endpoint: api.eu-north1.nebius.cloud",
+                "  other:",
+                "    parent-id: project-other",
+                "    endpoint: api.eu-west1.nebius.cloud",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("NEBIUS_PROFILE", "other")
+    assert load_profile() == ("project-active", "eu-north1")
+    assert load_profile("other") == ("project-other", "eu-west1")
+    assert session.auth_source() == ("profile", "active profile")

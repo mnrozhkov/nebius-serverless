@@ -34,7 +34,7 @@ job.create()
 job.wait()
 ```
 
-The CI profile is a small account that only reads keys: `ns.login(project=…, profile="ci")` reads `sa-key-ns-pipeline` as `ci` and runs as `ns-pipeline`, so rotating that key needs no change in CI. Grant the `ci` account `secretstash.payload-viewer` on `sa-key-ns-pipeline`, and on `sa-key-image-pusher` too: the login checks that images could be pushed, and fails otherwise. To run as the profile's own account instead, set `NEBIUS_PROFILE=ci` and do not call `login`.
+The CI profile is a small account that only reads keys: `ns.login(project=…, profile="ci")` reads `sa-key-ns-pipeline` as `ci` and runs as `ns-pipeline`, so rotating that key needs no change in CI. Grant the `ci` account `secretstash.payload-viewer` on `sa-key-ns-pipeline`, and on `sa-key-image-pusher` too: the login checks that images could be pushed, and fails otherwise. To run as the profile's own account instead, do not call `login`, and make `ci` the active profile (`nebius profile activate ci`) or pass `profile="ci"` on the call.
 
 A short-lived token works too: set `NEBIUS_IAM_TOKEN` and pass `project=`; no `login` call is needed.
 

@@ -406,7 +406,7 @@ def open_sdk(
             "The Nebius SDK is required to resolve a profile.",
             operation="create",
         ) from None
-    from .session import TOKEN_ENV, has_cli_config
+    from .session import NO_PROFILE_ENV, TOKEN_ENV, has_cli_config
 
     kwargs: dict[str, object] = {"user_agent_prefix": _USER_AGENT}
     if credentials_file is not None:
@@ -414,7 +414,7 @@ def open_sdk(
     env_token = bool(os.environ.get(TOKEN_ENV))
     if env_token and not has_cli_config():
         return SDK(credentials=EnvBearer(TOKEN_ENV), **kwargs)
-    config = Config(profile=profile)
+    config = Config(profile=profile, profile_env=NO_PROFILE_ENV)
     profile_body = getattr(config, "_profile", {})
     # The cached-federation shortcut would shadow an env token.
     federation = (

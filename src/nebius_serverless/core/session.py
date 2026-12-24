@@ -19,6 +19,10 @@ from ..errors import ValidationError
 from ..ui.loop import off_loop
 
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
+# The CLI profile is the one ns.login or a call names, else the active one:
+# never one from the environment. The Nebius SDK would read NEBIUS_PROFILE,
+# so it is given this name, which nothing sets, to look at instead.
+NO_PROFILE_ENV = "NEBIUS_SERVERLESS_NO_PROFILE_ENV"
 # The standard names, the same in every project (examples/setup/
 # new_project.sh makes them): the service account ns.login(project=...)
 # runs as, and the one image builds push as.
@@ -164,7 +168,7 @@ def auth_source(profile: str | None = None) -> tuple[str, str]:
         return "credentials_file", str(current.credentials_file)
     if os.environ.get(TOKEN_ENV):
         return "env", TOKEN_ENV
-    chosen = profile or current.profile or os.environ.get("NEBIUS_PROFILE")
+    chosen = profile or current.profile
     return "profile", chosen or "active profile"
 
 
