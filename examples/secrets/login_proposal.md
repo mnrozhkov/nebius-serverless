@@ -24,9 +24,9 @@ Status: implemented on `ns==0.4.0` (`ns.login`, `use_personal_token=`,
 
 | Stage | Who | Call | Jobs run as | Builds push as | Remote flows |
 | --- | --- | --- | --- | --- | --- |
-| 1. Try it | New user, own project, no setup | `ns.login(use_personal_token=True)` | You | `image-pusher` if present, else your token | Your token as an injected file, 12 h at most |
+| 1. Try it | New user, own project, no setup | `ns.login(project=…, use_personal_token=True)` | You | `image-pusher` if present, else your token | Your token as an injected file, 12 h at most |
 | 2. Set up a project | Admin, once | `examples/setup/new_project.sh <project> <people>` | — | — | — |
-| 3. Work in the project | Developer in `ns-developers` | `ns.login()` | `ns-pipeline` | `image-pusher`, through you, at submit | The account's key by reference; days are fine |
+| 3. Work in the project | Developer in `ns-developers` | `ns.login(project=…)` | `ns-pipeline` | `image-pusher`, through you, at submit | The account's key by reference; days are fine |
 | 4. CI | CI system | `ns.login(profile="ci")` | `ns-pipeline` | `image-pusher`, if the CI account may read its key; else prebuilt images | As stage 3 |
 | 5. Rotate, offboard | Admin | CLI | — | — | — |
 

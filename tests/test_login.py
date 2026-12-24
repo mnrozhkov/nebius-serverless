@@ -619,7 +619,24 @@ def _profile_gives(
     return asked
 
 
-def test_login_works_in_the_profiles_project_by_default(
+def test_login_needs_a_project_or_a_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _profile_gives(monkeypatch, "project-1")
+    before = session_module.settings()
+    for kwargs in ({}, {"use_personal_token": True}):
+        with pytest.raises(
+            ns.ValidationError, match="needs project= or profile="
+        ) as caught:
+            ns.login(quiet=True, **kwargs)  # type: ignore[arg-type]
+        assert 'ns.login(profile="name")' in (caught.value.recovery or "")
+    assert session_module.settings() == before
+    for bad in ("", "  ", 3):
+        with pytest.raises(ns.ValidationError, match="profile is the name"):
+            ns.login(profile=bad)  # type: ignore[arg-type]
+
+
+def test_profile_runs_as_ns_pipeline_in_the_profiles_project(
     stash: FakeStash, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked = _profile_gives(monkeypatch, "project-1")
@@ -628,11 +645,11 @@ def test_login_works_in_the_profiles_project_by_default(
         push_module, "check", lambda project: checked.append(project) or "ok"
     )
     _key_secret(stash)
-    found = ns.login(quiet=True)
+    found = ns.login(profile="work", quiet=True)
     assert found["account"]["kind"] == "service_account"
     assert session_module.settings().project == "project-1"
     assert checked == ["project-1"]  # the push check is for that project
-    assert set(asked) == {None}  # the active profile
+    assert asked[0] == "work"  # the project came from that profile
 
 
 def test_profile_selects_the_cli_profile_and_its_project(
@@ -660,7 +677,7 @@ def test_login_without_any_project_says_what_to_do(
     _profile_gives(monkeypatch, None)
     before = session_module.settings()
     with pytest.raises(ns.ValidationError, match="found no project") as caught:
-        ns.login(use_personal_token=True, quiet=True)
+        ns.login(profile="work", use_personal_token=True, quiet=True)
     assert 'ns.login(project="project-..."' in (caught.value.recovery or "")
     assert "parent-id" in (caught.value.recovery or "")
     assert session_module.settings() == before

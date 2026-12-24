@@ -2,11 +2,15 @@
 
 The first run builds the image on a CPU job (a few minutes) and pushes it
 to the project's ``generated-images`` registry. Later runs, and the second
-``build()`` below, find the same tag and reuse it. Works in the project of
-the active Nebius CLI profile, as you, with your own token allowed for the
-push (a quickstart); a team project pushes as its image-pusher instead
+``build()`` below, find the same tag and reuse it. Works in the project
+``NEBIUS_PROJECT`` as you, with your own token allowed for the push (a
+quickstart); a team project pushes as its image-pusher instead
 (docs/guides/project-setup.md).
+
+    export NEBIUS_PROJECT=$(nebius config get parent-id)
 """
+
+import os
 
 import nebius_serverless as ns
 
@@ -19,7 +23,7 @@ RUN pip install --no-cache-dir requests==2.32.3
 def main() -> None:
     """Build (or reuse) the image, then run one CPU job on it."""
     # Your own token may push where the project has no image-pusher.
-    ns.login(use_personal_token=True)
+    ns.login(project=os.environ["NEBIUS_PROJECT"], use_personal_token=True)
 
     image = ns.Image(dockerfile_string=DOCKERFILE)
 

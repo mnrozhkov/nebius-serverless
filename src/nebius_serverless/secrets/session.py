@@ -57,11 +57,12 @@ def login(
 ) -> dict[str, object]:
     """Sign in to work in a project. Returns ``ns.whoami()``.
 
-    The defaults come from the Nebius CLI config file
-    (``~/.nebius/config.yaml``): ``ns.login()`` signs you in with the
-    active profile and works in that profile's project (its
-    ``parent-id``). ``profile="name"`` selects another profile, and
-    ``project="project-..."`` another project than the profile's.
+    Name the project, the CLI profile, or both: there is no
+    ``ns.login()`` without one. ``project="project-..."`` works in that
+    project, signed in with the active profile of the Nebius CLI config
+    file (``~/.nebius/config.yaml``). ``profile="name"`` signs in with that
+    profile and works in its project (its ``parent-id``). With both, the
+    project is the one you named.
 
     By default the process then runs as that project's pipeline service
     account, ``ns-pipeline``. You sign in first, through the profile (the
@@ -80,7 +81,7 @@ def login(
     ``image-pusher`` exists but gives you no token, or cannot be looked
     up.
 
-    ``ns.login(use_personal_token=True)`` is you instead, for a project
+    ``ns.login(..., use_personal_token=True)`` is you instead, for a project
     without these accounts: with one warning, builds push
     with your own token where the project has no ``image-pusher``, and a
     remote flow job gets your token (as an injected file, until it
@@ -98,8 +99,8 @@ def login(
 
     Example::
 
-        ns.login()                            # the active profile's project
-        ns.login("project-...", profile="work")
+        ns.login(project="project-...")       # the active profile signs in
+        ns.login(profile="work")              # the profile's project
     """
     from ..core.account import whoami
 
@@ -109,7 +110,24 @@ def login(
         raise ValidationError(
             "project is a project id, such as 'project-...'.",
             operation=_OP,
-            recovery="Pass the id, or leave project out to use the profile's.",
+            recovery='Pass the id: ns.login(project="project-...").',
+        )
+    if profile is not None and (
+        not isinstance(profile, str) or not profile.strip()
+    ):
+        raise ValidationError(
+            "profile is the name of a Nebius CLI profile.",
+            operation=_OP,
+            recovery='Pass the name: ns.login(profile="name").',
+        )
+    if project is None and profile is None:
+        raise ValidationError(
+            "ns.login needs project= or profile=.",
+            operation=_OP,
+            recovery=(
+                'Name the project: ns.login(project="project-..."), or the '
+                'CLI profile whose project to use: ns.login(profile="name").'
+            ),
         )
     before = session.settings()
     asked = (profile, project, bool(use_personal_token))
@@ -170,15 +188,13 @@ def _profile_project(profile: str | None) -> str:
             profile=None, project=None, region=None
         )
     except ValidationError:
-        named = (
-            f"the CLI profile {profile!r}" if profile else "the CLI profile"
-        )
         raise ValidationError(
-            f"ns.login found no project: {named} names none.",
+            f"ns.login found no project: the CLI profile {profile!r} "
+            "names none.",
             operation=_OP,
             recovery=(
-                'Pass it: ns.login(project="project-..."), or set the '
-                "profile's: nebius config set parent-id project-..."
+                'Pass it: ns.login(project="project-...", profile=...), or '
+                "set the profile's: nebius config set parent-id project-..."
             ),
         ) from None
     return where

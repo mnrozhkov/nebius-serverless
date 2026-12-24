@@ -30,14 +30,13 @@ Credentials that Nebius rejects raise `AccessError` with the request id and what
 ns.login(project=None, *, profile=None, use_personal_token=False, quiet=False) -> dict
 ```
 
-Who the process is, and in which project it works. By default the project is the one of the active Nebius CLI profile (`parent-id` in `~/.nebius/config.yaml`); `profile="name"` selects another profile, and `project=` overrides the profile's project. Without a project in either, the login raises `ValidationError`. Everything the process creates afterwards (jobs, endpoints, flow jobs) is created as that account, in that project. Returns `ns.whoami()` and prints its line.
+Who the process is, and in which project it works. Name the project, the CLI profile, or both: `ns.login()` alone raises `ValidationError`. `project=` works in that project and signs in with the active profile of `~/.nebius/config.yaml`; `profile="name"` signs in with that profile and works in its project (`parent-id`); with both, the project is the one named. Everything the process creates afterwards (jobs, endpoints, flow jobs) is created as that account, in that project. Returns `ns.whoami()` and prints its line.
 
 | Call | Acts as |
 | --- | --- |
-| `ns.login()` | The pipeline service account `ns-pipeline` of the CLI profile's project. You sign in first, through the active Nebius CLI profile (the CLI opens the browser only when the login is missing or expired, and only where a person can answer); then its key is read from the SecretStash secret `sa-key-ns-pipeline` in the project. |
-| `ns.login("project-…")` | The same, in that project. |
+| `ns.login(project="project-…")` | That project's pipeline service account, `ns-pipeline`. You sign in first, through the active Nebius CLI profile (the CLI opens the browser only when the login is missing or expired, and only where a person can answer); then its key is read from the SecretStash secret `sa-key-ns-pipeline` in the project. |
 | `ns.login(profile="ci")` | `ns-pipeline` of the project of the CLI profile `ci`; the key is read as `ci`. A profile made for a service account (`nebius profile create ci --service-account-file …`) needs no browser. |
-| `ns.login(use_personal_token=True)` | You, in the profile's project (or `project=`), and your own token may leave this machine: builds push with it where the project has no `image-pusher`, and a remote flow job gets it. One warning. For a project without the accounts below. |
+| `ns.login(project=…, use_personal_token=True)` | You, in that project, and your own token may leave this machine: builds push with it where the project has no `image-pusher`, and a remote flow job gets it. One warning. For a project without the accounts below. |
 
 The account names are the same in every project: `ns-pipeline` runs jobs, and `image-pusher` pushes images. [`examples/setup/new_project.sh`](../guides/project-setup.md) makes both, with their keys, once per project. There is no argument for another name.
 

@@ -25,7 +25,7 @@ The code is in [`examples/tasks/mnist/`](https://github.com/mnrozhkov/nebius-ser
 
 ## Run it
 
-From `examples/tasks/mnist/`, in a project that is [set up](../guides/project-setup.md) (the script signs in as its `ns-pipeline`). It works in the project of your active CLI profile.
+From `examples/tasks/mnist/`, in a project that is [set up](../guides/project-setup.md) (the script signs in as its `ns-pipeline`). Name the project first: `export NEBIUS_PROJECT=$(nebius config get parent-id)`.
 
 === "Plain Python"
 
