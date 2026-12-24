@@ -159,28 +159,59 @@ def test_project_overrides_the_accounts_own(stash: FakeStash) -> None:
     assert session_module.settings().project == "project-1"
 
 
-def test_a_process_signs_in_once(stash: FakeStash) -> None:
-    version = _key_secret(stash)
+def test_the_same_login_again_does_nothing(stash: FakeStash) -> None:
+    _key_secret(stash)
     found = ns.login(quiet=True)
     before = session_module.settings()
     calls = list(stash.calls)
-    # The same call again does nothing (a notebook cell run twice).
+    # A notebook cell run twice: no new key read, no session change.
     assert ns.login(quiet=True)["account"] == found["account"]
     assert stash.calls == calls
     assert session_module.settings() == before
-    # Another call is refused, and changes nothing.
-    for other in (
-        {"use_personal_token": True},
-        {"project": "project-other"},
-        {"profile": "work"},
-    ):
-        with pytest.raises(
-            ns.ValidationError, match="signs in once"
-        ) as caught:
-            ns.login(quiet=True, **other)  # type: ignore[arg-type]
-        assert "new process" in (caught.value.recovery or "")
+
+
+def test_a_new_login_replaces_the_old_one(stash: FakeStash) -> None:
+    folders = list(secret_session._key_folders)
+    _key_secret(stash)
+    assert ns.login(quiet=True)["account"]["kind"] == "service_account"
+    first = session_module.settings().credentials_file
+    assert first is not None and first.exists()
+    # As you now: the old login's key file is removed, and its project
+    # (the service account's own) is not kept.
+    assert _me()["account"]["kind"] == "user"
+    current = session_module.settings()
+    assert current.identity is None and current.project is None
+    assert current.use_personal_token is True
+    assert not first.exists()
+    assert secret_session._key_folders == []
+    # And the pipeline account again, with a new key file.
+    found = ns.login(project="project-1", quiet=True)
+    assert found["account"]["kind"] == "service_account"
+    assert session_module.settings().use_personal_token is False
+    mine = [f for f in secret_session._key_folders if f not in folders]
+    assert len(mine) == 1 and mine[0].exists()
+
+
+def test_a_failed_second_login_keeps_the_first_one_working(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _key_secret(stash)
+    ns.login(quiet=True)
+    before = session_module.settings()
+    key_file = before.credentials_file
+    assert key_file is not None
+    folders = list(secret_session._key_folders)
+
+    def refused(project: str) -> str:
+        raise ns.AccessError("cannot push")
+
+    # The second login gets as far as a new key file, then fails.
+    monkeypatch.setattr(push_module, "check", refused)
+    with pytest.raises(ns.AccessError, match="cannot push"):
+        ns.login(project="project-1", quiet=True)
     assert session_module.settings() == before
-    assert before.key_version == version
+    assert key_file.exists()  # the session that was restored still works
+    assert secret_session._key_folders == folders  # and no new file is left
 
 
 @pytest.mark.parametrize(
@@ -461,10 +492,6 @@ def test_personal_token_warns_once_at_login(stash: FakeStash) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ns.login(use_personal_token=True, quiet=True)
-    # The pipeline account needs a new process.
-    _key_secret(stash)
-    with pytest.raises(ns.ValidationError, match="signs in once"):
-        ns.login(quiet=True)
 
 
 def test_the_push_check_uses_the_project_builds_would_use(

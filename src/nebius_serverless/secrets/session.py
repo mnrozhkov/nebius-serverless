@@ -80,11 +80,13 @@ def login(
     The two accounts and their keys are made once for a project by
     ``examples/setup/new_project.sh``.
 
-    A process signs in once. A login that fails changes nothing, and can
-    be tried again. After one that succeeded, the same call again does
-    nothing and returns ``ns.whoami()`` (a notebook cell run twice);
-    another call raises ``ValidationError``: start a new process to be
-    another account, or to work in another project.
+    ``ns.login`` can be called again, to be another account or to work in
+    another project: the new login replaces the old one, and starts from
+    your profile again (the old login's project is not kept). The same
+    call again does nothing and returns ``ns.whoami()`` (a notebook cell
+    run twice). A login that fails changes nothing: the process stays as
+    it was. A new login closes the connections of the old one, so let
+    runs you are waiting on finish first.
 
     Example::
 
@@ -94,19 +96,12 @@ def login(
 
     before = session.settings()
     asked = (profile, project, bool(use_personal_token))
-    if before.login is not None:
-        if before.login == asked:
-            return whoami(quiet=quiet)
-        raise ValidationError(
-            f"This process is already signed in ({_call(before.login)}), "
-            f"and a process signs in once; this call is {_call(asked)}.",
-            operation=_OP,
-            recovery=(
-                "Start a new process (in a notebook, restart the kernel) "
-                "to sign in as another account or in another project."
-            ),
-        )
-    kept = project if project is not None else before.project
+    if before.login == asked:
+        return whoami(quiet=quiet)
+    # A new login starts from the profile: an old login's project (a
+    # service account's own) is not carried over.
+    carried = None if before.login is not None else before.project
+    kept = project if project is not None else carried
     had = list(_key_folders)
     # You first: the profile, signed in when needed.
     session.configure(
@@ -132,25 +127,17 @@ def login(
         if use_personal_token:
             warnings.warn(PERSONAL_WARNING, stacklevel=2)
     except BaseException:
-        # A login that fails changes nothing: the session as it was, and
-        # no key file left on disk.
+        # A login that fails changes nothing: the session as it was, with
+        # its key file, and no new key file left on disk.
         session.restore(before)
         for folder in [f for f in _key_folders if f not in had]:
             _forget_key_file(folder / "key.json")
         raise
     session.update(login=asked)
+    # Only now are the old login's key files of no use.
+    for folder in had:
+        _forget_key_file(folder / "key.json")
     return found
-
-
-def _call(login: tuple[str | None, str | None, bool]) -> str:
-    """``ns.login(...)`` as it was called, to show."""
-    profile, project, personal = login
-    parts = [
-        f"profile={profile!r}" if profile is not None else "",
-        f"project={project!r}" if project is not None else "",
-        "use_personal_token=True" if personal else "",
-    ]
-    return f"ns.login({', '.join(part for part in parts if part)})"
 
 
 def _check_push() -> None:

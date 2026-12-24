@@ -65,7 +65,7 @@ class Settings:
     # (no push account in the project) and go to remote flow jobs.
     use_personal_token: bool = False
     # How ns.login was called (profile, project, use_personal_token), once
-    # it succeeded: a process signs in once.
+    # it succeeded: the same call again does nothing.
     login: tuple[str | None, str | None, bool] | None = None
 
 

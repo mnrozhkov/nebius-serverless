@@ -2,7 +2,7 @@
 
 ## 0.4.0
 
-- **`ns.login()` runs as the project's pipeline service account.** It signs you in with the Nebius CLI (the browser opens only when needed), reads the key of `ns-pipeline` from the SecretStash secret `sa-key-ns-pipeline`, checks it, and runs everything afterwards as that account. The names are the same in every project (`ns-pipeline`, `image-pusher`), so code changes only its `project=`; `examples/setup/new_project.sh` makes them. `ns.login(use_personal_token=True)` is you instead. A process signs in once: the same call again does nothing, and another call raises (start a new process). See [Session and auth](reference/session.md#login).
+- **`ns.login()` runs as the project's pipeline service account.** It signs you in with the Nebius CLI (the browser opens only when needed), reads the key of `ns-pipeline` from the SecretStash secret `sa-key-ns-pipeline`, checks it, and runs everything afterwards as that account. The names are the same in every project (`ns-pipeline`, `image-pusher`), so code changes only its `project=`; `examples/setup/new_project.sh` makes them. `ns.login(use_personal_token=True)` is you instead. A later `ns.login(...)` replaces the earlier one (another project, or you instead of the pipeline account); a login that fails changes nothing. See [Session and auth](reference/session.md#login).
 - **Flow jobs get the key by reference.** A flow started as a service account gets the key version you signed in with, not a copy, and signs in with the same checks. Credentials are no longer written as a new secret version per run and deleted at its end.
 - **Secrets are secrets already in SecretStash.** `ns.Secret.existing(name= | id= | version=)`, passed as a list: `ns.Task(..., secrets=[...])`, `PrefectFlow(..., secrets=[...])`. Each payload key becomes an env var; with `at=`, a one-entry secret becomes a file.
 - **`dry_run()` shows the creator,** under `created_as`.
@@ -21,7 +21,7 @@ Removed, with what to use instead:
 
 | Removed | Use |
 | --- | --- |
-| `ns.configure` (the whole function) | `ns.login`, once per process. The rows below say what replaces each argument |
+| `ns.configure` (the whole function) | `ns.login`. The rows below say what replaces each argument |
 | `ns.configure(credentials_file=…)` | `ns.login()`: it runs as the project's `ns-pipeline` (the key in `sa-key-ns-pipeline`). A key file of an account with another name cannot be used |
 | `ns.configure(profile=…)` | To pick a CLI profile and stay yourself: `NEBIUS_PROFILE=…` with no `login` call, or `ns.login(profile=…, use_personal_token=True)`. `ns.login(profile=…)` alone reads the key as that profile and runs as `ns-pipeline` |
 | `ns.configure(project=…)` | `ns.login(project=…)`, or `project=` on the call |
