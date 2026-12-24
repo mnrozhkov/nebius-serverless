@@ -36,11 +36,9 @@ Run it from this folder, in one of three ways::
 
 In both Prefect modes:
 
-- The run is recorded on the Prefect server whose API address is in
-  ``PREFECT_API_URL``, such as ``https://prefect.example.com/api``.
-  Set it before running. If that server asks for a login, also set
-  ``PREFECT_API_AUTH_STRING`` to ``user:password``, or put it on one
-  line in ``~/.config/prefect/auth``.
+- The run is recorded on the Prefect server whose address and login are
+  in the SecretStash secret ``prefect``, under the keys
+  ``PREFECT_API_URL`` and ``PREFECT_API_AUTH_STRING``.
 - A run is named by its launch time, for example
   ``20261125-091833-mnist-baseline``. Its files go to
   ``flows/mnist-baseline/<run>/`` in the bucket, one folder per task
@@ -54,6 +52,27 @@ In both Prefect modes:
   ``NS_CONSOLE_JOB_URL`` (a job's address, with ``{project}`` and
   ``{job}`` in it) to link elsewhere.
 
+Everything runs as the project's pipeline service account,
+``ns-pipeline``: ``ns.login()`` signs you in, reads the account's key from
+the SecretStash secret ``sa-key-ns-pipeline``, and acts as the account
+from then on. Its
+jobs, and a remote flow job, are created as that account, so a run may
+last days.
+
+Each training run is logged to MLflow as a run ``lr-<lr>`` in the
+experiment ``mnist-baseline``, with its loss per epoch; the evaluation
+adds the accuracy. The MLflow server's address and login are in the
+SecretStash secret ``mlflow``, under the keys ``MLFLOW_TRACKING_URI``,
+``MLFLOW_TRACKING_USERNAME`` and ``MLFLOW_TRACKING_PASSWORD``.
+
+Create each secret once, for example the MLflow one::
+
+    nebius secretstash secret create --name mlflow \\
+      --secret-version-payload '[
+        {"key": "MLFLOW_TRACKING_URI", "string_value": "https://..."},
+        {"key": "MLFLOW_TRACKING_USERNAME", "string_value": "admin"},
+        {"key": "MLFLOW_TRACKING_PASSWORD", "string_value": "..."}]'
+
 Every run does every step, including the dataset download.
 """
 
@@ -62,7 +81,6 @@ import argparse
 from tasks import (
     EXPERIMENT,
     LEARNING_RATES,
-    PREFECT_API_URL,
     aggregate,
     evaluate,
     gpu_check,
@@ -70,6 +88,7 @@ from tasks import (
     train,
 )
 
+import nebius_serverless as ns
 from nebius_serverless.integrations.prefect import PrefectFlow
 
 MODES = ("local", "prefect-local", "prefect-remote")
@@ -120,6 +139,8 @@ def main() -> None:
     )
     mode = parser.parse_args().mode
 
+    ns.login()
+
     if mode == "local":
         result = pipeline()
         print(result)
@@ -128,13 +149,17 @@ def main() -> None:
     flow = PrefectFlow(
         pipeline,
         flow_name=EXPERIMENT,
-        api_url=PREFECT_API_URL,
+        secrets=[ns.Secret.existing(name="prefect")],
         remote_job=(mode == "prefect-remote"),
         timeout="3h",  # The flow job's limit. Not used by prefect-local.
     )
     run = flow.submit()
     if run.flow_run_url:
         print(f"Prefect: {run.flow_run_url}")
+    if mode == "prefect-local":
+        # The flow runs in this process: wait for it, or it ends with
+        # the script.
+        print(run.result())
 
 
 if __name__ == "__main__":

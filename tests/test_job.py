@@ -30,7 +30,6 @@ def _run(
         env={"TOKEN": SECRET},
     )
     created = ns.Job(spec).create(
-        region="eu-north1",
         project="project-1",
         transport=fake,
     )

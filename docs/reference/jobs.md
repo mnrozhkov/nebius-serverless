@@ -53,8 +53,8 @@ Building a `Job` contacts nothing. `create()` sends the job once and sets `id`. 
 | `name` | no | The label shown in the console. When omitted, each `create()` makes a new `job-<12 hex>` name. [Details](#name) |
 | `working_dir` | no | Container working directory, at most 128 characters. Defaults to the image `WORKDIR`. |
 | `env` | no | `dict[str, str]`. Values never appear in dry runs or errors. Use `secrets` for tokens. |
-| `secrets` | no | `dict[str, str]` of variable name to MysteryBox id (`mbsec-…` or `mbsecver-…`). [Details](#secrets) |
-| `registry_secret` | no | MysteryBox version id (`mbsecver-…`) for a private image registry. [Details](#registry_secret) |
+| `secrets` | no | `dict[str, str]` of variable name to SecretStash id (`mbsec-…` or `mbsecver-…`). [Details](#secrets) |
+| `registry_secret` | no | SecretStash version id (`mbsecver-…`) for a private image registry. [Details](#registry_secret) |
 | `volumes` | no | Mount strings, such as `s3://<bucket name>:/data:ro`. Mode `ro` or `rw` (default). [Details](#volumes) |
 | `inject_files` | no | `local_path:container_path` strings. Each file is read on create, at most 64 KiB. [Details](#inject_files) |
 
@@ -142,14 +142,14 @@ Property reads do not perform I/O.
 ### `Job.dry_run`
 
 ```python
-job.dry_run(*, server=False, region=None, project=None) -> dict
+job.dry_run(*, server=False, project=None) -> dict
 ```
 
 The create request as data. Creates nothing.
 
-Without `server`, the request is built here. Project and region come from `project=` / `region=` when passed, otherwise from the active SDK profile (`profile=` on the spec selects it). When the project id is known and the profile does not name a region, the region is `spec.region` from IAM v2 `ProjectService.get`. That read is not a job create. A missing or ambiguous project, or a project with no region, raises `ValidationError`.
+Without `server`, the request is built here. The project comes from `project=` when passed, otherwise from `ns.login(project=…)`, the signed-in service account's own project, or the CLI profile (`profile=` on the spec selects it). The region is always the project's: the profile's when it names one; otherwise the region is `spec.region` from IAM v2 `ProjectService.get`. That read is not a job create. A missing or ambiguous project, or a project with no region, raises `ValidationError`.
 
-The description includes `image`, `command`, `args` when present, `project`, `region`, `gpu`, `cpu` or `platform` and `preset`, `timeout` (seconds), `pricing`, `subnet_id` when set, `volumes` when set, `inject_files` when set, `env` (key names only), `name`, `disk`, `shm` when sent, and, when set, `restart_attempts` (when not `0`), `working_dir`, `secrets` (env name to MysteryBox id), `registry_secret`, and `spot_policy`. Env values, secret values, and inject-file contents are not included. Without `name=`, a fresh name is generated, so a dry run cannot predict the name a later create sends.
+The description includes `image`, `command`, `args` when present, `project`, `region`, `gpu`, `cpu` or `platform` and `preset`, `timeout` (seconds), `pricing`, `subnet_id` when set, `volumes` when set, `inject_files` when set, `env` (key names only), `name`, `disk`, `shm` when sent, and, when set, `restart_attempts` (when not `0`), `working_dir`, `secrets` (env name to SecretStash id), `registry_secret`, and `spot_policy`, and `created_as`: the credentials a create would use (`source` and `detail`, as in `whoami`). Env values, secret values, and inject-file contents are not included. Without `name=`, a fresh name is generated, so a dry run cannot predict the name a later create sends.
 
 `server=True` also sends the request to Nebius with `dry_run` set: Nebius validates it, volume sources included, and creates nothing. Its answer is under `"server"`. A rejection raises what `create()` would raise. Bucket names in `volumes` are looked up first, as for a create.
 
@@ -168,7 +168,6 @@ Nothing secret is printed: env values become `--env KEY="$KEY"` placeholders for
 ```python
 job.create(
     *,
-    region=None,
     project=None,
     idempotency_key=None,
     quiet=False,
@@ -179,7 +178,7 @@ Creates the job on Nebius, once, and returns this `Job`. It blocks until Nebius 
 
 A second `create()` on the same `Job` raises `ValidationError`: a `Job` is one job. For another job, build another `ns.Job(...)`. Without `name=`, each create gets a new `job-` name, so a loop gives distinct names.
 
-`region` and `project` work as for `dry_run`. Pass `region` to skip the project lookup. Nebius resolves `gpu`/`cpu` in the project's region at create. `project` on this call overrides the `project` parameter.
+`project` works as for `dry_run`, and the region is the project's. Nebius resolves `gpu`/`cpu` in the project's region at create. `project` on this call overrides the `project` parameter.
 
 An optional `transport=` keyword replaces the Nebius SDK client. Tests use it. Scripts leave it unset.
 
@@ -190,7 +189,6 @@ An optional `transport=` keyword replaces the Nebius SDK client. Tests use it. S
 ```python
 await job.create_async(
     *,
-    region=None,
     project=None,
     idempotency_key=None,
     quiet=False,

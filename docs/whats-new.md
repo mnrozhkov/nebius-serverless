@@ -1,5 +1,34 @@
 # What's new
 
+## 0.4.0
+
+- **`ns.login()` runs as the project's pipeline service account.** It signs you in with the Nebius CLI (the browser opens only when needed), reads the key of `ns-pipeline` from the SecretStash secret `sa-key-ns-pipeline`, checks it, and runs everything afterwards as that account. The names are the same in every project (`ns-pipeline`, `image-pusher`), so code changes only its `project=`; `examples/setup/new_project.sh` makes them. `ns.login(use_personal_token=True)` is you instead. A later `ns.login(...)` replaces the earlier one (another project, or you instead of the pipeline account); a login that fails changes nothing. See [Session and auth](reference/session.md#login).
+- **Flow jobs get the key by reference.** A flow started as a service account gets the key version you signed in with, not a copy, and signs in with the same checks. Credentials are no longer written as a new secret version per run and deleted at its end.
+- **Secrets are secrets already in SecretStash.** `ns.Secret.existing(name= | id= | version=)`, passed as a list: `ns.Task(..., secrets=[...])`, `PrefectFlow(..., secrets=[...])`. Each payload key becomes an env var; with `at=`, a one-entry secret becomes a file.
+- **`dry_run()` shows the creator,** under `created_as`.
+- **No Object Storage keys on your machine.** The task bucket is read and written over S3 with the access token of the identity in use (`ns.login`): after `ns.login()`, as the pipeline account. `AWS_ACCESS_KEY_ID` and `~/.aws/credentials` are no longer read.
+- **Local secrets for tasks.** `ns.Secret.from_file(path, at=...)` and `ns.Secret.from_value(value, env=...)` give a task's job a local file or a value as an injected file, stored nowhere else; the runner sets a value as its env var. A remote flow passes them on as its own injected files. `PrefectFlow(secrets=[...])` takes them too. See [Secrets](guides/secrets.md#tasks-nssecret).
+- **Image builds push with a registry-only token.** The build job gets a short-lived token injected as kaniko's `config.json`, no longer a version of the `generated-images-push` secret. With an `image-pusher` service account in the project, the token is that account's (impersonated), so a build can touch only registries. A build whose `timeout` outlasts the token is refused, and Ctrl-C cancels the build job. See [Push credentials](reference/images.md#push-credentials). The `generated-images-push` secret is no longer used and can be deleted.
+- **Run as the service account, push as `image-pusher`.** The process's service-account token never reaches a build job. Where the project has `image-pusher`, the push token is always its own: made from its key in `sa-key-image-pusher` (anyone with `payload-viewer` on it can build, no admin role) or by impersonation (admins). Without either, or when `image-pusher` cannot be looked up, the build is refused instead of pushing with your own token. `ns.login` checks the push account at once: the login fails when builds would be refused although `image-pusher` is set up. `whoami()` shows `account`, `push` and `image_pusher`.
+- **Runs that would outlive their credentials are refused.** A flow job whose `timeout` ends after the service-account key expires, or after your access token does, is refused at `submit`.
+- **Your own token stays on your machine by default.** A remote flow started as you, and an image build in a project without a push account, are refused. `ns.login(use_personal_token=True)` allows both, with one warning: a remote flow job then gets your token as an injected file (no more `ns-flow-token-<account>` secret), and builds push with it. A flow run in your own process as you warns that its later tasks fail when your login ends. The quickstarts sign in with `use_personal_token=True`.
+- **CLI profiles with `federation-id`** use the token the CLI cached for them, as profiles without it do.
+- **A job that ends in `ERROR` before it starts, with no code, gets another attempt**, like a lack of capacity: it ran nothing.
+- **Fixes:** a failed `ns.login` changes nothing; a person's login after a service account's goes back to the person's project; a flow started inside a flow job passes the key by reference; a refused remote flow leaves no Prefect run; Ctrl-C in a notebook cancels a build; command tasks keep `from_value`'s trailing newlines; the region of a project not from the profile is its own.
+- **Task jobs get their bucket paths in the job spec.** `NS_TASK_MOUNT`, `NS_OUTPUT_DIR` and, in a pipeline, `NS_TASK_FOLDER` (the pipeline run's folder) are set on the job, not only in the task's own process, and the Prefect `details` artifact lists them with `NS_TASK_ATTEMPT`.
+
+Removed, with what to use instead:
+
+| Removed | Use |
+| --- | --- |
+| `ns.configure` (the whole function) | `ns.login`. The rows below say what replaces each argument |
+| `ns.configure(credentials_file=…)` | `ns.login()`: it runs as the project's `ns-pipeline` (the key in `sa-key-ns-pipeline`). A key file of an account with another name cannot be used |
+| `ns.configure(profile=…)` | To pick a CLI profile and stay yourself: `NEBIUS_PROFILE=…` with no `login` call, or `ns.login(profile=…, use_personal_token=True)`. `ns.login(profile=…)` alone reads the key as that profile and runs as `ns-pipeline` |
+| `ns.configure(project=…)` | `ns.login(project=…)`, or `project=` on the call |
+| `ns.configure(sdk=…)` | nothing: use a CLI profile or `NEBIUS_IAM_TOKEN` |
+| `region=` on `create()`, `create_async()`, `dry_run()` | nothing: the region is always the project's |
+| `ns.Task(secrets={"NAME": "mbsec-…"})` | `ns.Task(secrets=[ns.Secret.existing(id="mbsec-…")])` |
+
 ## 0.3.0
 
 - **Task attempts.** A task whose job is preempted, or that Nebius has no machine for (`NotEnoughResources`), gets a new job as the next attempt of the same run, while `result()` waits. There is no retry count: the task's `timeout` bounds the run, all attempts together. `run.attempts` lists them, `NS_TASK_ATTEMPT` tells the job its number, and files in `$NS_OUTPUT_DIR` survive between attempts. Jobs are unchanged: `ns.Job` never creates a job again. See [Pricing, restarts and preemption](reference/tasks.md#pricing-restarts-and-preemption).

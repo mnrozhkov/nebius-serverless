@@ -8,7 +8,7 @@ from fakes import FakeClock, FakeEndpointTransport
 import nebius_serverless as ns
 from nebius_serverless.core.sdk_transport import build_endpoint_request
 
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 HTTPS = "https://port8000-x.tunnel.example"
 TLS = "tls://port6379-x.tunnel.example:443"
 

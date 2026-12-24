@@ -83,7 +83,7 @@ endpoint.wait(probe="/v1/models")  # the model loads again
 
 - Serve another model: change `--model` in the command, and `MODEL` in `serve.py`.
 - Spot pricing: `pricing="spot"`. A preempted spot endpoint goes to `STOPPED`; `start()` resumes it.
-- Keep the token in MysteryBox for production: `token_secret="mbsec-…"`, whose payload has `AUTH_TOKEN`. Clients then read the token from MysteryBox.
+- Keep the token in SecretStash for production: `token_secret="mbsec-…"`, whose payload has `AUTH_TOKEN`. Clients then read the token from SecretStash.
 - `auth="none"` makes a public URL that anyone who has it can call, at your cost. Use it only on purpose.
 
 ## Troubleshooting

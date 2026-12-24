@@ -24,6 +24,7 @@ from .run import TaskRun
 from .storage import Bucket, SdkTaskBackend
 
 if TYPE_CHECKING:
+    from ..secrets.secret import Delivery
     from .task import Task
 
 _OP = "Task"
@@ -62,12 +63,18 @@ def run_key(
     ``NS_TASK_FOLDER``. A task run on its own has no pipeline:
     ``tasks/<task name>/<UTC time>``.
     """
-    if folder is None:
-        folder = os.environ.get(runtime.FOLDER_ENV, "")
-    folder = folder.strip("/")
+    folder = pipeline_folder(folder)
     if folder:
         return f"{folder}/{job_name}"
     return f"tasks/{task}/{run_name}"
+
+
+def pipeline_folder(folder: str | None) -> str:
+    """The pipeline run's folder a task's run goes under: ``folder``,
+    else ``NS_TASK_FOLDER`` (set in a driver job), else none (``""``)."""
+    if folder is None:
+        folder = os.environ.get(runtime.FOLDER_ENV, "")
+    return folder.strip("/")
 
 
 def job_transport() -> Transport | None:
@@ -190,19 +197,24 @@ def task_record(
     progress: Progress,
     storage: SdkTaskBackend,
     bucket: Bucket,
+    relay: dict[str, bytes],
 ) -> dict[str, Any]:
     """Prepare the task and describe it as JSON.
 
     The record holds the built image's reference, the key of the
     uploaded libraries, the function's source or import name, and the
     job options: enough to start the task's job where its code and
-    Dockerfile are not present. ``task_from_record`` reverses it.
+    Dockerfile are not present. ``task_from_record`` reverses it. Local
+    secrets' contents go into ``relay`` (key: content), never the record.
     """
-    return task._record(progress, storage, bucket)
+    return task._record(progress, storage, bucket, relay)
 
 
-def task_from_record(record: Mapping[str, Any]) -> "Task":
-    """A task made from a record. It needs no local code to submit."""
+def task_from_record(
+    record: Mapping[str, Any], local: "Delivery | None" = None
+) -> "Task":
+    """A task made from a record. It needs no local code to submit.
+    ``local`` adds files from this process to its job."""
     from .task import Task
 
-    return Task._from_record(record)
+    return Task._from_record(record, local)

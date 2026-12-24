@@ -4,7 +4,7 @@ import inspect
 import os
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,10 +14,14 @@ from ...tasks.driver import (
     Image,
     Launch,
     Progress,
+    Secret,
     TaskRun,
     call_progress,
+    local_secrets,
+    local_values,
     run_paths,
     say,
+    secret_env,
     validate_image,
 )
 from . import login
@@ -85,18 +89,18 @@ class PrefectFlow:
     your machine, when the flow is submitted. The flow job needs none
     of the tasks' code.
 
-    A flow job starts jobs as the account in use, with its credentials
-    written as a new version of the ``generated-tasks-credentials``
-    secret in MysteryBox, together with the Prefect server's login when
-    there is one; they reach the job as environment variables. The job
-    deletes its version when the flow ends, unless it was stopped from
-    outside. With ``ns.configure(credentials_file=...)`` the
-    service-account key is sent, and the job renews its own tokens, so
-    a run may last as long as its timeout. Otherwise it is an access
-    token of your CLI profile, which the job cannot renew: a run must
-    end before that token expires (a CLI login's token lives 12 hours
-    from when it was issued, not from the submit). The login is read
-    from ``PREFECT_API_AUTH_STRING``, from
+    A flow job starts jobs as the account in use. After
+    ``ns.login()`` it gets the key version by
+    reference and renews its own tokens, so a run may last as long as
+    its timeout. Started as you, it needs ``ns.login(use_personal_token=
+    True)``: it then gets your access token as an injected file, stored
+    nowhere else, which it cannot renew (a CLI login's token lives 12
+    hours from when it was issued); ``submit`` refuses a flow job whose
+    timeout outlives it. Without ``use_personal_token`` it is refused. The
+    Prefect server's login, when there is one, is kept in a SecretStash
+    secret ``ns-flow-<variable>``, reused while unchanged, and reaches
+    the job pinned to that version. A flow run here as you warns.
+    The login is read from ``PREFECT_API_AUTH_STRING``, from
     your local Prefect settings, or from the file
     ``~/.config/prefect/auth`` (one line, ``user:password``). ``submit``
     checks it with the server first, so a missing or wrong login fails
@@ -111,6 +115,13 @@ class PrefectFlow:
             ``20261125-091833-mnist-baseline``. The time is UTC.
         api_url: The Prefect server's API address. Defaults to
             ``PREFECT_API_URL``.
+        secrets: Secrets for the flow job: ``ns.Secret.existing(...)``
+            (each payload key becomes an env var of that name, pinned to
+            a version), ``ns.Secret.from_value(value, env=...)`` and
+            ``ns.Secret.from_file(path, at=...)``. ``PREFECT_API_URL``
+            and ``PREFECT_API_AUTH_STRING`` among the env vars are also
+            used here, for the server's address and login, so nothing
+            about the server is set on this machine.
         remote_job: Run the flow on a Nebius job (the default), or in
             this process with ``False``.
         image: An ``ns.Image`` or an image reference for the flow job.
@@ -133,7 +144,7 @@ class PrefectFlow:
         flow = PrefectFlow(
             pipeline,
             flow_name="mnist-baseline",
-            api_url="https://prefect.example.com/api",
+            secrets=[ns.Secret.existing(name="prefect")],
             timeout="3h",
         )
         run = flow.submit(epochs=5)
@@ -149,6 +160,7 @@ class PrefectFlow:
         flow_name: str,
         run_name: str | None = None,
         api_url: str | None = None,
+        secrets: Sequence[Secret] = (),
         remote_job: bool = True,
         image: Image | str | None = None,
         **job_options: Any,
@@ -163,13 +175,30 @@ class PrefectFlow:
                 raise ValidationError(
                     f"{label} must be a nonempty name.", operation=_OP
                 )
-        api = api_url or os.environ.get(login.PREFECT_URL_ENV)
-        if not api:
+        if isinstance(secrets, (str, bytes, Secret)) or not all(
+            isinstance(item, Secret)
+            and (item.kind != "existing" or item.at is None)
+            for item in secrets
+        ):
             raise ValidationError(
-                "Pass api_url, the Prefect server's API address, or set "
-                f"{login.PREFECT_URL_ENV}.",
+                "secrets must be a list of ns.Secret: existing(...) without "
+                "at=, from_value(...) or from_file(...).",
                 operation=_OP,
             )
+        # The address may also come from the secrets, read on submit.
+        api = api_url or os.environ.get(login.PREFECT_URL_ENV)
+        if not api and not secrets:
+            raise ValidationError(
+                "Pass api_url, the Prefect server's API address, set "
+                f"{login.PREFECT_URL_ENV}, or pass secrets with it.",
+                operation=_OP,
+            )
+        self._secrets = tuple(secrets)
+        self._api_given = api_url is not None
+        self._secret_values: dict[str, str] = {}
+        self._secret_refs: dict[str, str] = {}
+        self._secrets_loaded = False
+        self._secrets_lock = threading.Lock()
         self.image: Image | str
         if image is None:
             self.image = image_prefect
@@ -179,7 +208,7 @@ class PrefectFlow:
             self.image = validate_image(image, operation=_OP)
         self.flow_name = flow_name
         self.run_name = run_name if run_name is not None else flow_name
-        self.api_url = api
+        self.api_url: str = api or ""
         self.remote_job = bool(remote_job)
         self._driver = Driver(
             target,
@@ -259,10 +288,60 @@ class PrefectFlow:
         the run's names and the server's login.
         """
         launch = self._driver.launch(args, kwargs)
-        found = login.find_login()
+        self._load_secrets()
+        found = self._secret_values.get(login.PREFECT_AUTH_ENV)
+        if not found:
+            found = login.find_login()
         server = login.check_server(self.api_url, found)
         login.check_versions(self.api_url, server, version, where)
         return launch, found
+
+    def _load_secrets(self) -> None:
+        """Read the flow's secrets once: their references for the flow
+        job, and the server's address and login among their values."""
+        if not self._secrets:
+            return
+        with self._secrets_lock:
+            if self._secrets_loaded:
+                return
+            options = self._driver.options
+            local = local_secrets(self._secrets)
+            values = local_values(local)
+            refs: dict[str, str] = {}
+            for item in self._secrets:
+                if item in local:
+                    continue
+                found, pinned = secret_env(
+                    item,
+                    profile=options.get("profile"),
+                    project=options.get("project"),
+                )
+                for key in pinned:
+                    if key in refs or key in values:
+                        raise ValidationError(
+                            f"Two secrets give the env var {key}.",
+                            operation=_OP,
+                        )
+                values.update(found)
+                refs.update(pinned)
+            url = values.get(login.PREFECT_URL_ENV)
+            if url and self._api_given:
+                raise ValidationError(
+                    f"Pass api_url or a secret with {login.PREFECT_URL_ENV}"
+                    ", not both.",
+                    operation=_OP,
+                )
+            if url:
+                self.api_url = url
+            if not self.api_url:
+                raise ValidationError(
+                    f"None of the secrets has {login.PREFECT_URL_ENV}, and "
+                    "no api_url was given.",
+                    operation=_OP,
+                )
+            self._secret_values = values
+            self._secret_refs = refs
+            self._secrets_loaded = True
 
     def _flow_run(
         self, launch: Launch, secret: str | None, progress: Progress
@@ -379,15 +458,35 @@ class PrefectFlow:
         launch, secret = self._launch(
             args, kwargs, version, "in the flow job's image"
         )
+        # A flow that may not start is refused before its Prefect run.
+        self._driver.check_identity()
         run_id = self._flow_run(launch, secret, progress)
+        # What the secrets give reaches the job by reference or as its
+        # own files; the address and the login from this machine are sent
+        # as before, unless a secret gives them.
+        refs = self._secret_refs
+        local = local_secrets(self._secrets)
+        given = set(refs) | set(local_values(local))
+        env = (
+            {}
+            if login.PREFECT_URL_ENV in given
+            else {login.PREFECT_URL_ENV: self.api_url}
+        )
+        sent = (
+            {login.PREFECT_AUTH_ENV: secret}
+            if secret and login.PREFECT_AUTH_ENV not in given
+            else None
+        )
         try:
             run = self._driver.submit(
                 launch,
                 self._program(launch, args, kwargs, run_id),
                 progress,
                 entrypoint=run_in_job,
-                env={login.PREFECT_URL_ENV: self.api_url},
-                secrets={login.PREFECT_AUTH_ENV: secret} if secret else None,
+                env=env or None,
+                secrets=sent,
+                secret_refs=refs or None,
+                local_secrets=local,
             )
         except BaseException as exc:
             if run_id is not None:

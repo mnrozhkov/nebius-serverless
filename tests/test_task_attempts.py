@@ -21,7 +21,7 @@ from nebius_serverless.core.transport import CreateResult
 from nebius_serverless.integrations.prefect import artifacts
 from nebius_serverless.integrations.prefect.adapter import prefect_task
 from nebius_serverless.tasks import attempts as attempts_module
-from nebius_serverless.tasks import driver
+from nebius_serverless.tasks import driver, runtime
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import submit as submit_module
 
@@ -45,7 +45,9 @@ class Nebius(RunningTransport):
     ``late-preempt``: runs and writes its result, then ends ``ERROR``
     with ``Preempted``. ``failed-preempt``: not run, ends ``FAILED``
     with ``Preempted``. ``refuse``: not run, ends ``ERROR`` with
-    ``NotEnoughResources``. ``fail``: not run, ends ``FAILED``. Any
+    ``NotEnoughResources``. ``fail``: not run, ends ``FAILED``. ``lost``:
+    not run, ends ``ERROR`` with no code. ``late-error``: runs, then ends
+    ``ERROR`` with no code. Any
     other number runs. ``every`` applies to every create. Each ``get``
     takes a minute on ``clock``.
     """
@@ -55,13 +57,17 @@ class Nebius(RunningTransport):
         self.clock = clock
         self.plan: dict[int, str] = {}
         self.every: str | None = None
+        self.started: set[int] = set()
+        self.ids: list[str] = []
         self.machine: dict[str, str] = {}
 
     def create(
         self, body: Mapping[str, object], idempotency_key: str = ""
     ) -> CreateResult:
         kind = self.every or self.plan.get(len(self.bodies) + 1)
-        self.run = kind in (None, "late-preempt")
+        self.run = kind in (None, "late-preempt", "late-error")
+        if self.run:
+            self.started.add(len(self.bodies) + 1)
         result = super().create(body, idempotency_key)
         ended = {
             "preempt": "ERROR:Preempted",
@@ -70,9 +76,12 @@ class Nebius(RunningTransport):
             "refuse": "ERROR:NotEnoughResources",
             "failed-refuse": "FAILED:NotEnoughResources",
             "fail": "FAILED",
+            "lost": "ERROR",
+            "late-error": "ERROR",
         }.get(kind or "")
         if ended is not None:
             self.ended[str(result.resource_id)] = ended
+        self.ids.append(str(result.resource_id))
         return result
 
     def get(self, job_id: str) -> dict[str, object]:
@@ -85,6 +94,8 @@ class Nebius(RunningTransport):
             if code == "NotEnoughResources":
                 details["message"] = REFUSAL
             status["state_details"] = details
+        if self.ids.index(job_id) + 1 in self.started:
+            status["started_at"] = "2026-11-24T15:40:00Z"
         record["status"] = status
         record["spec"] = dict(self.machine)
         return record
@@ -377,3 +388,52 @@ def test_one_rule_decides_a_new_attempt_and_the_artifact_label(
         assert label == reason.replace("-", " ")
     else:
         assert label not in ("preempted", "no capacity")
+
+
+def test_every_attempt_gets_the_bucket_paths_in_its_job_spec(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "preempt"}
+    run = ns.Task(
+        double, image=ns.Image(IMAGE), gpu="h100", timeout="2h"
+    ).submit(21)
+    run.result()
+    for n in (1, 2):
+        env = _env(nebius, n)
+        assert env["NS_TASK_MOUNT"] == runtime.MOUNT
+        # One folder for the run, shared by its attempts.
+        assert env["NS_OUTPUT_DIR"] == run.output_path
+        assert "NS_TASK_FOLDER" not in env  # no pipeline
+
+
+def test_a_task_in_a_pipeline_gets_the_pipeline_runs_folder(
+    backend: FakeBackend, nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NS_TASK_FOLDER", "flows/demo/20261222-0900-demo")
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    run.result()
+    env = _env(nebius, 1)
+    assert env["NS_TASK_FOLDER"] == "flows/demo/20261222-0900-demo"
+    assert env["NS_OUTPUT_DIR"] == (
+        f"{runtime.MOUNT}/flows/demo/20261222-0900-demo/double-{STAMP}/files"
+    )
+    assert env["NS_OUTPUT_DIR"] == run.output_path
+
+
+def test_a_job_ended_in_error_before_it_started_gets_another_attempt(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "lost"}  # ERROR, no code, never started
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    assert run.result() == 42
+    assert [a["reason"] for a in run.attempts] == ["first", "no-capacity"]
+
+
+def test_an_error_after_the_job_started_is_not_retried(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "late-error"}  # it ran: maybe the code failed
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    with pytest.raises(ns.TaskFailed):
+        run.result()
+    assert len(nebius.bodies) == 1

@@ -34,7 +34,7 @@ ns.Task(
 | `image` | yes | An [`ns.Image`](images.md): of an existing image, such as `ns.Image("python:3.12-slim-bookworm")`, or of a Dockerfile, built on the first run and reused after that. A plain string raises `ValidationError`: wrap it in `ns.Image(...)`. A function task needs `python3` in the image. |
 | `local_libs` | no | Import names of local packages or modules to send with the task, such as `["mylib"]` or `["mylib.training"]`. |
 | `name` | for a script | The task's name. Defaults to the function's name. Lowercased, with other characters turned into hyphens, at most 40 characters. Each run's job is named `<name>-<UTC time>`. |
-| `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing` (on-demand by default, on a GPU too), `timeout` (default `24h`), `disk`, `volumes`, `env`, `secrets`, `restart_attempts`, `profile`, `project`, and the rest. They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. |
+| `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing` (on-demand by default, on a GPU too), `timeout` (default `24h`), `disk`, `volumes`, `env`, `restart_attempts`, `profile`, `project`, and the rest. `secrets` is a list of `ns.Secret`: `existing(...)` (each payload key becomes an env var of that name, or, with `at=`, a one-entry secret becomes a read-only file), `from_file(path, at=...)` and `from_value(value, env=...)`; a dict of ids is refused. See [Secrets](../guides/secrets.md#tasks-nssecret). They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. |
 
 Constructing a `Task` does not contact Nebius. After construction these attributes are readable: `name`, `function`, `command`, `inputs`, `image`, `local_libs`.
 
@@ -80,15 +80,17 @@ ns-workspace-<project id>/
 
 Each run has its own folder, with its payload, its result, and `files/`. A task called on its own uses `tasks/<task>/<UTC time>/`. A job can write files to `$NS_OUTPUT_DIR`, the `files/` folder of its run. `run.output_uri` is that folder as an `s3://` address.
 
-Reading results on your machine uses S3: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or the profile in `~/.aws/credentials` (`AWS_PROFILE`, default `default`).
+Reading and writing the task bucket on your machine uses S3 as the identity in use (`ns.login`), with its access token: no Object Storage access key is needed. That account needs Object Storage rights on the bucket (`storage.object-editor`, or `editor` on the project).
 
 ### Variables in a task job
 
+All four are in the job's spec, so every process in the container sees them, and so does the job's page in the console.
+
 | Variable | Value |
 | --- | --- |
-| `NS_OUTPUT_DIR` | The run's `files/` folder under `/ns`. |
+| `NS_OUTPUT_DIR` | The run's `files/` folder under `/ns`, such as `/ns/flows/<pipeline>/<run>/<job>/files`. The same for all the run's attempts. |
 | `NS_TASK_MOUNT` | Where the bucket is mounted: `/ns`. |
-| `NS_TASK_FOLDER` | In a flow's driver job: the flow run's folder, where its tasks keep their runs. |
+| `NS_TASK_FOLDER` | In a pipeline: the pipeline run's folder, relative to `/ns`, such as `flows/<pipeline>/<run>`; its driver job has it too. A task called on its own has none. |
 | `NS_TASK_ATTEMPT` | Which attempt of the run the job is: `1`, then `2` and on after a preemption or a lack of capacity. |
 
 ### Pricing, restarts and preemption

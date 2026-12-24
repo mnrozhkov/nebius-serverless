@@ -11,7 +11,7 @@ from nebius_serverless.core.sdk_transport import (
     build_endpoint_request,
 )
 
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 SECRET = "env-value-not-shown"
 TOKEN = "token-value-not-shown"
 CUDA = "nvidia/cuda:13.1.1-runtime-ubuntu24.04"
@@ -142,6 +142,7 @@ def test_dry_run_matches_the_create_description() -> None:
         "disk": "250Gi",
         "shm": "16Gi",
         "secrets": {"HF_TOKEN": "mbsec-test-0001"},
+        "created_as": {"source": "profile", "detail": "active profile"},
     }
 
 

@@ -25,7 +25,7 @@ A build that does not end `COMPLETED` raises `ns.BuildFailed`; its `resource_id`
 
 ## Credentials
 
-The push uses your own credentials, the same ones that create jobs. Each build stores a short-lived access token as a new version of the `generated-images-push` MysteryBox secret, passes it to the build job, and deletes that version when the build ends. `RUN` steps share the build container, so build only Dockerfiles you trust.
+The build job gets one short-lived push token, injected as kaniko's `config.json`; nothing is stored in SecretStash. If the project has an `image-pusher` service account, the token is always that account's and can touch only registries: made from its key in `sa-key-image-pusher`, or by impersonation. Without one, your own token pushes only after `ns.login(use_personal_token=True)`, as here; otherwise the build is refused. See [Push credentials](../reference/images.md#push-credentials). `RUN` steps share the build container, so build only Dockerfiles you trust.
 
 ## Limits
 

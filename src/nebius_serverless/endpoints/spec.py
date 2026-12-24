@@ -71,8 +71,8 @@ class EndpointSpec(SpecModel):
             ``SecretStr``. When omitted, a random token is generated on
             each ``create`` and returned as ``Endpoint.token``.
             ``Endpoint.reveal_token()`` fetches it again later. Use
-            ``token_secret`` to manage the token in MysteryBox.
-        token_secret: MysteryBox secret id or version id whose payload
+            ``token_secret`` to manage the token in SecretStash.
+        token_secret: SecretStash secret id or version id whose payload
             has ``AUTH_TOKEN``. Requires ``auth="token"`` and excludes
             ``token``. No token is generated.
         volumes: Mount strings ``source:/container/path[:ro|rw]`` or
@@ -86,7 +86,7 @@ class EndpointSpec(SpecModel):
             ``{"WANDB_MODE": "offline"}``. Values are hidden from
             ``repr``, dry-run output, error text and
             ``to_dict(redact=True)``. Use ``secrets`` for tokens.
-        secrets: Environment variables read from MysteryBox, e.g.
+        secrets: Environment variables read from SecretStash, e.g.
             ``{"HF_TOKEN": "mbsec-..."}``. Each value is a secret id
             (``mbsec-``, latest version) or a version id
             (``mbsecver-``). Names must not repeat ``env``.
@@ -99,7 +99,7 @@ class EndpointSpec(SpecModel):
             CPU machine sends none, as the CLI's ``--shm-size`` does.
         working_dir: Container working directory, e.g. ``"/workspace"``.
             At most 128 characters. Defaults to the image ``WORKDIR``.
-        registry_secret: MysteryBox secret version id (``mbsecver-...``)
+        registry_secret: SecretStash secret version id (``mbsecver-...``)
             for a private image registry. The payload must have
             ``REGISTRY_USERNAME`` and ``REGISTRY_PASSWORD``.
         spot_policy: Pricing policy id that caps the spot price, e.g.
@@ -119,7 +119,7 @@ class EndpointSpec(SpecModel):
             command=["vllm", "serve", "Qwen/Qwen3-0.6B", "--port", "8000"],
             gpu="h100",
             port=8000,
-            secrets={"HF_TOKEN": "mbsec-..."},  # read from MysteryBox
+            secrets={"HF_TOKEN": "mbsec-..."},  # read from SecretStash
         )
         endpoint = ns.Endpoint(spec).create()
         endpoint.wait(probe="/v1/models")
@@ -258,7 +258,7 @@ class EndpointSpec(SpecModel):
         """The spec as a schema-version-1 YAML document.
 
         ``from_yaml`` reads it back. ``token`` is never written: store it
-        in MysteryBox and set ``token_secret``. ``profile``, ``project``
+        in SecretStash and set ``token_secret``. ``profile``, ``project``
         and ``inject_files`` are not part of the YAML schema and are left
         out. ``redact=True`` (default) writes env values as
         ``"<hidden>"``; pass ``redact=False`` to write them.

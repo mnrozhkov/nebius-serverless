@@ -28,7 +28,6 @@ Prepares data on a CPU, fine-tunes `Qwen/Qwen2.5-0.5B` on an H100, evaluates on 
 
 - A Nebius profile that can create jobs: see [Install and authenticate](https://mnrozhkov.github.io/nebius-serverless/quickstarts/install/).
 - H100 quota in the project's region.
-- Object Storage credentials to read the results: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or a profile in `~/.aws/credentials`.
 - For `--mode prefect-local`: `pip install "nebius-serverless[prefect]"`, and `PREFECT_API_URL` set to the Prefect server's API address.
 
 ## Runtime and compute

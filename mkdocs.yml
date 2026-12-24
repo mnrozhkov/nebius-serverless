@@ -108,6 +108,7 @@ nav:
           - Progress, logs, and diagnostics: guides/progress.md
           - Async and notebooks: guides/async.md
       - Automation and configuration:
+          - Set up a project: guides/project-setup.md
           - Run in CI: guides/ci.md
           - YAML and the CLI: guides/yaml-cli.md
   - Integrations:
@@ -180,6 +181,7 @@ plugins:
           - guides/reload-cancel.md
           - guides/progress.md
           - guides/async.md
+          - guides/project-setup.md
           - guides/ci.md
           - guides/yaml-cli.md
         Integrations:

@@ -62,8 +62,20 @@ def end_reason(state: object, code: object) -> str | None:
 
 
 def retry_reason(record: dict[str, object]) -> str | None:
-    """``end_reason`` of a job record."""
-    return end_reason(state_of(record), _details(record).get("code"))
+    """``end_reason`` of a job record. A job that Nebius ended in
+    ``ERROR`` before it started, with no code, ran nothing: like a lack
+    of capacity, another attempt is safe (``"no-capacity"``)."""
+    state = state_of(record)
+    code = _details(record).get("code")
+    reason = end_reason(state, code)
+    if reason is None and state == "ERROR" and not code:
+        status = record.get("status")
+        started = (
+            status.get("started_at") if isinstance(status, dict) else None
+        )
+        if not started:
+            return "no-capacity"
+    return reason
 
 
 class Attempts:
@@ -77,6 +89,7 @@ class Attempts:
         timeout: int,
         image: str = "",
         options: dict[str, Any] | None = None,
+        env: dict[str, str] | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._make_job = make_job
@@ -86,6 +99,8 @@ class Attempts:
         # What every attempt asks for, to show.
         self.image = image
         self.options = dict(options or {})
+        # The bucket paths every attempt's job gets as env vars.
+        self.env = dict(env or {})
         # Monotonic, so a clock change does not move it; and in UTC, to
         # show.
         self.deadline = poll.monotonic() + timeout

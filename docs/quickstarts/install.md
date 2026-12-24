@@ -26,7 +26,7 @@ On your machine, use the Nebius CLI's login. Install the [Nebius CLI](https://do
 nebius profile create
 ```
 
-The active profile supplies the project id. When the profile does not name a region, `create()` reads it from the project. `profile=`, `project=`, and `region=` select or override them per recipe or per call.
+The active profile supplies the project id. When the profile does not name a region, `create()` reads it from the project. `profile=` and `project=` select or override them per recipe or per call; the region is always the project's.
 
 In CI there is no CLI login: use a service account or `NEBIUS_IAM_TOKEN`, as in [Run in CI](../guides/ci.md).
 
@@ -50,4 +50,4 @@ Credentials that Nebius rejects raise `AccessError` with the request id and what
 
 ## Next
 
-Run your [first job](first-job.md).
+Run your [first job](first-job.md). Setting up a project for a team (a pipeline service account, shared secrets, rights) is in [Set up a project](../guides/project-setup.md).

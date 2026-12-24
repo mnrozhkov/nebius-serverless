@@ -26,6 +26,7 @@ from ...tasks.driver import (
     TaskRun,
     console_url,
     end_reason,
+    job_env,
     job_settings,
     watch_attempts,
 )
@@ -152,8 +153,9 @@ def _created(attempt: Mapping[str, Any]) -> str:
 def job_markdown(run: TaskRun) -> str:
     """A run's Nebius job, for the Prefect artifact ``details``.
 
-    What every attempt asks for, then a table with one row per attempt:
-    its number, state and job name, linked to the job in the console.
+    What every attempt asks for, the ``NS_*`` env vars its jobs get,
+    then a table with one row per attempt: its number, state and job
+    name, linked to the job in the console.
     """
     attempts = _attempts(run)
     lines = [f"### Details of `{run.task}`", ""]
@@ -166,6 +168,10 @@ def job_markdown(run: TaskRun) -> str:
         machine = f"{latest['platform']} / {latest.get('preset') or '?'}"
         lines.append(f"- Machine given: {machine}")
     lines.append(f"- Files: `{run.output_uri}`")
+    env = job_env(run)
+    if env:
+        lines += ["", "#### Environment", ""]
+        lines += [f"- `{name}`: `{value}`" for name, value in env.items()]
     lines += [
         "",
         "#### Attempts",

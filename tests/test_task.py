@@ -19,6 +19,7 @@ from grpc import StatusCode
 from nebius.aio.service_error import RequestError, RequestStatusExtended
 
 import nebius_serverless as ns
+from nebius_serverless.core import session as _session
 from nebius_serverless.core.transport import CreateResult
 from nebius_serverless.images.image import Image
 from nebius_serverless.tasks import run as run_module
@@ -73,6 +74,7 @@ class RunningTransport(FakeTransport):
         self.folder = folder
         self.run = True
         self.ended: dict[str, str] = {}
+        self.executed: set[str] = set()
         self._guard = threading.Lock()
 
     def create(
@@ -85,12 +87,16 @@ class RunningTransport(FakeTransport):
             if self.run:
                 self._execute(body["spec"])
                 self.ended[str(result.resource_id)] = self.states[0]
+                self.executed.add(str(result.resource_id))
             return result
 
     def get(self, job_id: str) -> dict[str, object]:
         record = super().get(job_id)
         if job_id in self.ended:
-            record["status"] = {"state": self.ended[job_id]}
+            status: dict[str, object] = {"state": self.ended[job_id]}
+            if job_id in self.executed:  # it ran, as Nebius would show
+                status["started_at"] = "2026-11-24T15:40:00Z"
+            record["status"] = status
         return record
 
     def _execute(self, spec: object) -> None:
@@ -128,7 +134,7 @@ needs_bash = pytest.mark.skipif(
 
 @pytest.fixture(autouse=True)
 def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    ns.configure(project="project-1", region="eu-north1")
+    _session.configure(project="project-1")
     monkeypatch.setattr(runner_module, "MOUNT", str(tmp_path / "bucket"))
     monkeypatch.setattr(runner_module, "LIBS_DIR", str(tmp_path / "libs"))
     monkeypatch.setattr(run_module, "RESULT_PAUSE", 0.0)
@@ -139,7 +145,7 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     )
     submit_module._stamps.clear()
     yield
-    ns.configure()
+    _session.configure()
 
 
 @pytest.fixture

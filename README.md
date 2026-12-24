@@ -83,7 +83,7 @@ print(endpoint.url, endpoint.token)
 endpoint.delete()
 ```
 
-Endpoints require a bearer token by default: callers send `Authorization: Bearer {endpoint.token}`. A random token is generated on create, and `endpoint.reveal_token()` fetches it again later. For production, keep it in MysteryBox with `token_secret=`. `auth="none"` makes a public URL that anyone who has it can call, at your cost.
+Endpoints require a bearer token by default: callers send `Authorization: Bearer {endpoint.token}`. A random token is generated on create, and `endpoint.reveal_token()` fetches it again later. For production, keep it in SecretStash with `token_secret=`. `auth="none"` makes a public URL that anyone who has it can call, at your cost.
 <!-- --8<-- [end:endpoint] -->
 
 ## Documentation

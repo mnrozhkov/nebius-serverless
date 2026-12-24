@@ -22,6 +22,7 @@ from fakes import FakeClock, FakeEndpointTransport
 from test_task import FakeBackend, RunningTransport
 
 import nebius_serverless as ns
+from nebius_serverless.core import session as _session
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import runtime as runner_module
 from nebius_serverless.tasks import storage as storage_module
@@ -67,7 +68,7 @@ def example() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    ns.configure(project="project-1", region="eu-north1")
+    _session.configure(project="project-1")
     clock = FakeClock()
     monkeypatch.setattr(
         "nebius_serverless.core.poll.monotonic", clock.monotonic
@@ -75,7 +76,7 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr("nebius_serverless.core.poll.sleep", clock.sleep)
     monkeypatch.chdir(tmp_path)
     yield
-    ns.configure()
+    _session.configure()
 
 
 # --- E4a: an endpoint the agent starts and stops ---------------------------
@@ -108,9 +109,7 @@ def endpoint_tools(
         return _Answer()
 
     monkeypatch.setattr(tools, "post_json", post_json)
-    monkeypatch.setattr(
-        "nebius_serverless.endpoints.endpoint.open_url", probe
-    )
+    monkeypatch.setattr("nebius_serverless.endpoints.endpoint.open_url", probe)
     return tools.EndpointTools(tmp_path / "out", transport=fake), fake, posts
 
 

@@ -25,11 +25,8 @@ def _job(**kwargs: object) -> ns.JobSpec:
     return ns.JobSpec(**fields)  # type: ignore[arg-type]
 
 
-def _dry(job: ns.JobSpec, region: str = "eu-north1") -> dict[str, object]:
-    described = ns.Job(job).dry_run(
-        region=region,
-        project="project-1",
-    )
+def _dry(job: ns.JobSpec) -> dict[str, object]:
+    described = ns.Job(job).dry_run(project="project-1")
     assert isinstance(described, dict)
     return described
 
@@ -59,12 +56,12 @@ def test_h100_dry_run_sends_the_selector() -> None:
 @pytest.mark.parametrize("gpu", ["h100", "H100:8", "b200", "rtx6000:2"])
 def test_any_region_takes_a_gpu_selector(gpu: str) -> None:
     # Nebius resolves the selector per region at create time.
-    described = _dry(_job(gpu=gpu), "us-central1")
+    described = _dry(_job(gpu=gpu))
     assert described["gpu"] == gpu
 
 
 def test_omitted_gpu_is_cpu_and_cpu_string_is_rejected() -> None:
-    described = _dry(_job(), "us-central1")
+    described = _dry(_job())
     assert described["platform"] == "cpu-d3"
     assert described["preset"] == "2vcpu-8gb"
     with pytest.raises(ns.ValidationError, match="[Oo]mit gpu"):
@@ -80,10 +77,7 @@ def test_platform_is_an_override_and_unknown_platform_needs_preset() -> None:
     assert "gpu" not in known
     with pytest.raises(ns.ValidationError, match="preset"):
         _job(platform="gpu-custom")
-    custom = _dry(
-        _job(platform="gpu-custom", preset="my-preset"),
-        "us-central1",
-    )
+    custom = _dry(_job(platform="gpu-custom", preset="my-preset"))
     assert custom["platform"] == "gpu-custom"
     assert custom["preset"] == "my-preset"
 
@@ -296,7 +290,9 @@ def test_construct_and_yaml_do_not_import_the_sdk(tmp_path: Path) -> None:
         "    command=['nvidia-smi'], image='python:3.12-slim', timeout='1h'\n"
         ")\n"
         "spec = ns.JobSpec.from_yaml(sys.argv[1])\n"
-        "ns.Job(spec).dry_run(region='eu-north1', project='p')\n"
+        "from nebius_serverless.core import session\n"
+        "session.configure(project='p', region='eu-north1')\n"
+        "ns.Job(spec).dry_run()\n"
         "assert 'nebius' not in sys.modules\n"
     )
     completed = subprocess.run(

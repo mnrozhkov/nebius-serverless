@@ -217,14 +217,15 @@ class TaskRun:
         return settled._attempts.deadline_at
 
     def _definition(self) -> dict[str, Any]:
-        """The run's image and its job options. Empty for a run without
-        attempts."""
+        """The run's image, its job options, and the bucket paths its
+        jobs get as env vars. Empty for a run without attempts."""
         settled = self._settled()
         if settled._attempts is None:
             return {}
         return {
             "image": settled._attempts.image,
             "options": dict(settled._attempts.options),
+            "env": dict(settled._attempts.env),
         }
 
     def _timeout(self) -> int | None:
