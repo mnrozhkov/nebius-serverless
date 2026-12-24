@@ -241,8 +241,10 @@ def _sign_in(
             f"{account.get('name')!r} ({account_id}), not {expected_name!r}.",
             operation=_OP,
             recovery=(
-                "If the account was renamed, store its key as "
-                f"{key_secret_name(str(account.get('name')))}."
+                f"Rename the account to {expected_name} (nebius iam "
+                f"service-account update --id {account_id} --name "
+                f"{expected_name}), or store the key of the account that "
+                f"has that name in {identity[1]}."
             ),
         )
     expires, known = _key_expiry(kid)

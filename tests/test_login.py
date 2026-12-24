@@ -191,8 +191,13 @@ def test_a_key_of_another_account_or_name_is_refused(
         ns.login(quiet=True)
     nebius.sa["id"] = SA_ID
     nebius.sa["name"] = "renamed"
-    with pytest.raises(ns.AccessError, match="belongs to the service account"):
+    with pytest.raises(
+        ns.AccessError, match="belongs to the service account"
+    ) as caught:
         ns.login(quiet=True)
+    # The names are fixed, so the advice is to rename the account.
+    assert "--name ns-pipeline" in (caught.value.recovery or "")
+    assert "sa-key-renamed" not in (caught.value.recovery or "")
     # A refused key leaves the process as you.
     assert session_module.settings().identity is None
     assert session_module.settings().project == "project-1"
