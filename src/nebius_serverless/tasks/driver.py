@@ -109,19 +109,17 @@ RUNS_ROOT = "flows"
 # The folder of the driver job itself, next to the folders of its tasks.
 DRIVER_FOLDER = "flow"
 
-# The driver job's credentials, and the secrets an integration gives it
-# (an orchestrator's login), are each kept in a SecretStash secret of their
-# own, ``ns-flow-<variable>``: stored once, reused while the value is the
-# same, a new primary version when it changes (ns.Secret's storing). The
-# job reads them as environment variables pinned to those versions.
+# The secrets an integration gives the driver job (an orchestrator's
+# login) are each kept in a SecretStash secret of their own,
+# ``ns-flow-<variable>``: stored once, reused while the value is the same,
+# a new primary version when it changes (ns.Secret's storing). The job
+# reads them as environment variables pinned to those versions.
 SECRET_PREFIX = "ns-flow-"
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
-# A service-account key file's text, sent instead of a token when one is
-# configured: the job's SDK then renews its own tokens.
+# The service-account key ns.login made (its file's text), sent instead of
+# a token: the job's SDK then renews its own tokens. Both go to the job as
+# injected files, never through SecretStash.
 KEY_ENV = "NS_SERVICE_ACCOUNT_KEY"
-# The version id of that key, so a flow the job starts hands the key on by
-# reference too, never as a copy.
-KEY_VERSION_ENV = "NS_SERVICE_ACCOUNT_KEY_VERSION"
 _TOKEN_TIMEOUT = 30.0
 
 
@@ -270,77 +268,43 @@ class Driver:
         profile = plain_options(self.options).get("profile")
         _refuse_a_person_without_the_flag(profile, self.operation)
 
-    def _identity_refs(
-        self,
-        project: str,
-        profile: str | None,
-        progress: Progress,
-        timeout: float | None = None,
-    ) -> tuple[dict[str, str], tuple[Secret, ...]]:
-        """How the driver job acts as this process's identity: secret
-        references and the job's own local secrets. The service-account
-        key version ``ns.login`` used, by reference; else an access token
-        of the account in use, as an injected file (``from_value``), never
-        stored. A person's token is sent only in personal token mode
+    def _identity_secrets(
+        self, profile: str | None, timeout: float | None = None
+    ) -> tuple[Secret, ...]:
+        """How the driver job acts as this process's identity: the
+        service-account key ``ns.login`` made, or an access token of the
+        account in use, as an injected file (``from_value``), never kept in
+        SecretStash. A person's token is sent only in personal token mode
         (``ns.login(project=..., use_personal_token=True)``); otherwise
         the flow is refused.
 
         Refused when what the job signs in with ends before ``timeout``
-        (seconds) can: the key's expiry, or an access token's, which the
-        job cannot renew."""
+        (seconds) can: the key, or an access token, which the job cannot
+        renew."""
         from ..core.session import settings
-        from ..secrets import stash as secret_stash
+        from ..secrets.secret import library_value
 
-        version = settings().key_version
-        if version:
-            name = (settings().identity or ("", version))[1]
+        _refuse_a_person_without_the_flag(profile, self.operation)
+        if settings().credentials_file is not None:
             _check_lasts(
                 settings().key_expires,
                 timeout,
-                f"The key in {name}",
-                f"Rotate it (a new version of {name}), or pass a shorter "
-                "timeout.",
+                "The login's key",
+                "Sign in for longer (ns.login(..., pipeline_key_expiry=...)), "
+                "or pass a shorter timeout.",
                 self.operation,
             )
-            # The job's creator must be able to read what it hands over.
-            store = secret_stash.stash(profile)
-            try:
-                _v, entries = store.payload(store.secret_of(version), version)
-            except AccessError:
-                raise AccessError(
-                    f"The service account cannot read its own key ({name}), "
-                    "so its flow job could not sign in.",
-                    operation=self.operation,
-                    recovery=f"Grant it payload-viewer on {name}.",
-                ) from None
-            if any(isinstance(item.value, bytes) for item in entries):
-                # Nebius gives a job env vars from text entries only.
-                raise ValidationError(
-                    f"{name} stores the key as binary, so a flow job "
-                    "cannot get it as an env var.",
-                    operation=self.operation,
-                    recovery=(
-                        f"Add a version of {name} with the key file's text "
-                        "as string_value (see ns.login's docs)."
-                    ),
-                )
-            return {KEY_ENV: version}, ()
+        else:
+            _check_lasts(
+                access_token_expiry(profile),
+                timeout,
+                "The access token",
+                "Run long flows as the pipeline service account "
+                "(ns.login(project=...)), or pass a shorter timeout.",
+                self.operation,
+            )
         own = driver_credentials(profile)
-        if TOKEN_ENV not in own:
-            refs = store_credentials(project, profile, own, progress=progress)
-            return refs, ()
-        _refuse_a_person_without_the_flag(profile, self.operation)
-        _check_lasts(
-            access_token_expiry(profile),
-            timeout,
-            "The access token",
-            "Run long flows as the pipeline service account "
-            "(ns.login(project=...)), or pass a shorter timeout.",
-            self.operation,
-        )
-        from ..secrets.secret import library_value
-
-        return {}, (library_value(own[TOKEN_ENV], env=TOKEN_ENV),)
+        return tuple(library_value(own[name], env=name) for name in own)
 
     def submit(
         self,
@@ -362,8 +326,8 @@ class Driver:
         ``secrets`` are each kept in a secret ``ns-flow-<variable>``,
         reused while unchanged, and reach the job as environment
         variables pinned to those versions. The job's own credentials
-        are the service-account key by reference, or an access token as
-        an injected file (``_identity_refs``). ``secret_refs`` are
+        are the login's service-account key, or an access token, as an
+        injected file (``_identity_secrets``). ``secret_refs`` are
         environment variables already in SecretStash, ``{name: version
         id}`` (``secret_env``), passed as they are. ``local_secrets``
         (``from_file``, ``from_value``) are the job's own.
@@ -385,9 +349,7 @@ class Driver:
         timeout = duration_seconds(
             options.get("timeout") or submit.DEFAULT_TIMEOUT
         )
-        refs, identity = self._identity_refs(
-            project, profile, progress, timeout
-        )
+        identity = self._identity_secrets(profile, timeout)
         bucket, storage = self.bucket(progress)
         relay: dict[str, bytes] = {}
         records = {
@@ -398,18 +360,16 @@ class Driver:
         package = upload_libs(
             own_package(), storage, bucket, progress, "this package"
         )
+        job_secrets = dict(options.pop("secrets", None) or {})
         if secrets:
-            refs.update(
+            job_secrets.update(
                 store_credentials(project, profile, secrets, progress=progress)
             )
-        job_secrets = dict(options.pop("secrets", None) or {})
-        job_secrets.update(refs)
         job_secrets.update(secret_refs or {})
         job_env = dict(options.pop("env", None) or {})
         job_env.update(env or {})
         # The driver job tells its tasks where the run's folder is.
         job_env[runtime.FOLDER_ENV] = launch.folder
-        job_env.update(identity_env())
         template = os.environ.get(CONSOLE_ENV)
         if template:
             job_env.setdefault(CONSOLE_ENV, template)
@@ -558,23 +518,16 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
     Runs in the driver job. A job has no CLI profile, so the project
     and region that were sent along are configured first. A service-account
     key that was handed over is taken out of the environment, where the
-    flow's own code would see it, and signed in with as ``ns.login``
-    does, with the same checks.
+    flow's own code would see it, and signed in with.
     """
     from ..core.session import configure
 
     location = {"project": program["project"], "region": program["region"]}
     key = os.environ.pop(KEY_ENV, None)
-    version = os.environ.pop(KEY_VERSION_ENV, None) or None
     if key:
         from ..secrets.session import sign_in_with_key
 
-        sign_in_with_key(
-            key,
-            identity=("service_account", "the key handed to this job"),
-            key_version=version,
-            project=program["project"],
-        )
+        sign_in_with_key(key, project=program["project"])
     else:
         configure(**location)
     return {
@@ -586,7 +539,6 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
 def forget_credentials() -> None:
     """Remove what the driver job's credentials left behind, when its
     flow ends: the key file the sign-in wrote. Best effort: never raises.
-    The secrets stay: they are reused by the next run.
     """
     from ..secrets.session import forget_key_files
 
@@ -695,15 +647,6 @@ def access_token_expiry(profile: str | None) -> datetime | None:
     return expires if isinstance(expires, datetime) else None
 
 
-def identity_env() -> dict[str, str]:
-    """Plain env vars a flow job gets about its identity: the key's
-    version id after ``ns.login(project=...)`` (not a secret)."""
-    from ..core.session import settings
-
-    version = settings().key_version
-    return {KEY_VERSION_ENV: version} if version else {}
-
-
 def _refuse_a_person_without_the_flag(
     profile: str | None, operation: str
 ) -> None:
@@ -714,7 +657,7 @@ def _refuse_a_person_without_the_flag(
     from ..core.session import get_sdk, settings
 
     current = settings()
-    if current.key_version or current.credentials_file:
+    if current.credentials_file is not None:
         return
     if current.use_personal_token:
         return
@@ -740,7 +683,7 @@ def warn_without_service_account(profile: str | None) -> None:
     from ..core.account import _account
     from ..core.session import get_sdk, settings
 
-    if settings().key_version:
+    if settings().identity is not None:
         return
     try:
         account = _account(get_sdk(profile))

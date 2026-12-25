@@ -3,36 +3,27 @@
 The process runs as the pipeline service account after
 ``ns.login(project=...)``, but that account's token never reaches a build
 job. Builds push as the push account, ``image-pusher`` in every project.
-``mint`` gives the one
-token a build pushes with, or refuses:
+``mint`` gives the one token a build pushes with, or refuses:
 
-- The project has the push account: its token, so the build can touch
-  only registries. Made from its key in the SecretStash secret
-  ``sa-key-<name>``, read with the push credentials
-  (``session.push_sdk``: the person who called ``ns.login``); else by
-  impersonating it, which needs the admin role. Neither: refused.
-- No such account: refused, unless the person signed in with
-  ``ns.login(project=..., use_personal_token=True)``; then the person's
-  own token. A service account is always refused.
-- It cannot be looked up: refused, never a fallback.
-
-``check`` is what ``ns.login`` runs: the same, without a refusal where
-the project has no push account at all.
+- After ``ns.login(project=...)``: a token made from the temporary key of
+  the push account that the login made (``core.keys``). When that key has
+  ended: refused, sign in again.
+- As a person, and the project has the push account: its token, by
+  impersonating it, which needs the admin role.
+- As a person otherwise: the person's own token, only after
+  ``ns.login(project=..., use_personal_token=True)``.
+- A service account without the push account's key: always refused.
+- The push account cannot be looked up: refused, never a fallback.
 
 Tokens and keys pass through here and are never logged or put in errors.
 """
 
-import json
-import os
-import re
-import shutil
-import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..errors import AccessError
-from .session import PUSHER_ACCOUNT
+from .session import ACCOUNTS_SUFFIX, PUSHER_ACCOUNT
 
 _OPERATION = "build"
 _TOKEN_TIMEOUT = 30.0
@@ -52,149 +43,138 @@ class Minted:
 
 
 @dataclass(frozen=True)
-class Pusher:
-    """The project's push account: its id, or ``None`` and why.
-    ``known`` is ``False`` when the lookup failed."""
+class Account:
+    """A service account that works for a project: its id, or ``None`` and
+    why. ``known`` is ``False`` when the lookup failed. ``home`` is the
+    project the account itself is in."""
 
     id: str | None
     why: str = ""
     known: bool = True
-
-
-def key_secret(account: str) -> str:
-    """The secret that holds a service account's key: ``sa-key-<name>``,
-    the name in lower case with other characters as ``-``. The one rule,
-    for the pipeline account and the push account alike."""
-    return "sa-key-" + re.sub(r"[^a-z0-9]+", "-", account.lower()).strip("-")
-
-
-def pusher_name() -> str:
-    """The push account: the same name in every project."""
-    return PUSHER_ACCOUNT
+    home: str = ""
 
 
 def mint(profile: str | None, project: str) -> Minted:
     """The token a build in ``project`` pushes with. Raises
     ``AccessError`` when the build must not push."""
-    from .session import push_sdk
+    from .keys import key_token
+    from .session import push_sdk, settings
 
-    pusher_as = pusher_name()
-    secret = key_secret(pusher_as)
+    current = settings()
+    if current.pusher_file is not None:
+        if _ended(current.pusher_expires):
+            raise AccessError(
+                f"The login's key of {PUSHER_ACCOUNT} has expired, so the "
+                "build cannot push.",
+                operation=_OPERATION,
+                project=project,
+                recovery=(
+                    "Sign in again (the same ns.login call), or make the "
+                    "key last longer: ns.login(..., pusher_key_expiry=...)."
+                ),
+            )
+        value, expires = key_token(current.pusher_file)
+        return Minted(value, expires, f"service account {PUSHER_ACCOUNT}")
     sdk = push_sdk(profile)
     account = _account_of(sdk)
     name = _name(account)
-    is_service = account.get("kind") == "service_account"
-    pusher = find_pusher(sdk, project, pusher_as)
-    if not pusher.known:
+    if account.get("kind") == "service_account":
         raise AccessError(
-            f"Could not look up {pusher_as} in {project} ({pusher.why}), so "
-            "the build does not push.",
+            f"Images are not pushed as a service account ({name}).",
             operation=_OPERATION,
             project=project,
-            recovery="Retry; or check the project and your rights there.",
+            recovery=(
+                "Build before the job starts, in a process signed in with "
+                "ns.login(project=...)."
+            ),
         )
-    if pusher.id is None:
-        if is_service:
-            raise AccessError(
-                f"Images are not pushed as a service account ({name}), and "
-                f"{project} has no {pusher_as}.",
-                operation=_OPERATION,
-                project=project,
-                recovery=f"Set up {pusher_as} and {secret} ({_SETUP}).",
-            )
-        if not _personal():
-            raise AccessError(
-                f"{project} has no {pusher_as} to push images as, and your "
-                "own token is not sent to a build job by default.",
-                operation=_OPERATION,
-                project=project,
-                recovery=f"Set up {pusher_as} and {secret} ({_SETUP})"
-                + _personal_hint()
-                + ".",
-            )
-        actor, expires = token(sdk)
-        return Minted(actor, expires, f"{name} ({pusher.why}; personal token)")
-    from_key, why_key = key_token(sdk, project, pusher.id, pusher_as)
-    if from_key is not None:
-        value, expires = from_key
-        who = f"service account {pusher_as} (key in {secret})"
-        return Minted(value, expires, who)
-    why_admin = "a service account may not impersonate it"
-    if not is_service:
-        actor, _expires = token(sdk)
+    pusher = find_account(sdk, project, PUSHER_ACCOUNT)
+    if not pusher.known:
+        raise unknown(pusher, PUSHER_ACCOUNT, project, _OPERATION)
+    actor, actor_expires = token(sdk)
+    if pusher.id is not None:
         minted = impersonate(sdk, pusher.id, actor)
         if minted is not None:
             value, expires = minted
-            who = f"service account {pusher_as} (through {name})"
+            who = f"service account {PUSHER_ACCOUNT} (through {name})"
             return Minted(value, expires, who)
-        why_admin = "impersonating it needs the admin role"
+        why = f"you may not act as {PUSHER_ACCOUNT}"
+    else:
+        why = pusher.why
+    if settings().use_personal_token:
+        who = f"{name} ({why}; personal token)"
+        return Minted(actor, actor_expires, who)
     raise AccessError(
-        f"{name} cannot push as {pusher_as}: {why_key}, and {why_admin}. "
-        f"In this project images are pushed only as {pusher_as}.",
+        f"The build cannot push as {PUSHER_ACCOUNT} ({why}), and your own "
+        "token is not sent to a build job by default.",
         operation=_OPERATION,
         project=project,
         recovery=(
-            f"Ask for secretstash.payload-viewer on {secret} ({_SETUP}), or "
-            "build as an admin."
+            f"Set up {PUSHER_ACCOUNT} ({_SETUP}) and sign in with "
+            "ns.login(project=...)" + _personal_hint() + "."
         ),
     )
 
 
-def check(project: str) -> str:
-    """Who builds in ``project`` will push as, for ``ns.login``; raises
-    ``AccessError`` when they would be refused although the push account
-    is set up. Mints a token to find out, and keeps nothing."""
-    from .session import push_sdk
-
-    pusher = find_pusher(push_sdk(None), project, pusher_name())
-    if pusher.known and pusher.id is None:
-        return describe(None, project)
-    return mint(None, project).who
-
-
 def describe(profile: str | None, project: str) -> str:
-    """Who a build would push as, for a dry run. Reads no key and mints
-    nothing, so a refusal shows only on the build."""
-    from .session import push_sdk
+    """Who a build would push as, for a dry run and ``whoami``. Mints
+    nothing, so some refusals show only on the build."""
+    from .session import push_sdk, settings
 
-    pusher_as = pusher_name()
+    current = settings()
+    if current.pusher_file is not None:
+        end = current.pusher_expires
+        if _ended(end):
+            return (
+                f"nobody: the key of {PUSHER_ACCOUNT} expired, sign in again"
+            )
+        until = f" (key until {end:%Y-%m-%d %H:%M} UTC)" if end else ""
+        return f"service account {PUSHER_ACCOUNT}{until}"
     sdk = push_sdk(profile)
     account = _account_of(sdk)
     name = _name(account)
-    pusher = find_pusher(sdk, project, pusher_as)
-    if not pusher.known:
-        return f"nobody: could not look up {pusher_as} ({pusher.why})"
-    if pusher.id is not None:
-        return (
-            f"service account {pusher_as} (key in {key_secret(pusher_as)}, "
-            f"or through {name})"
-        )
     if account.get("kind") == "service_account":
         return f"nobody: a service account does not push ({name})"
-    if not _personal():
-        return f"nobody: {pusher.why}" + (
-            " (ns.login(project=..., use_personal_token=True) pushes with "
-            "your own token)"
-            if _personal_hint()
-            else ""
-        )
-    return f"{name} ({pusher.why}; personal token)"
+    pusher = find_account(sdk, project, PUSHER_ACCOUNT)
+    if not pusher.known:
+        return f"nobody: could not look up {PUSHER_ACCOUNT} ({pusher.why})"
+    if pusher.id is not None:
+        other = ", or your own token" if current.use_personal_token else ""
+        return f"service account {PUSHER_ACCOUNT} (through {name}){other}"
+    if current.use_personal_token:
+        return f"{name} ({pusher.why}; personal token)"
+    return f"nobody: {pusher.why}" + (
+        " (ns.login(project=..., use_personal_token=True) pushes with your "
+        "own token)"
+        if _personal_hint()
+        else ""
+    )
+
+
+def unknown(
+    account: Account, name: str, project: str, operation: str
+) -> AccessError:
+    """The error for an account that could not be looked up."""
+    return AccessError(
+        f"Could not look up {name} in {project} ({account.why}).",
+        operation=operation,
+        project=project,
+        recovery="Retry; or check the project and your rights there.",
+    )
+
+
+def _ended(expires: datetime | None) -> bool:
+    return expires is not None and expires <= datetime.now(timezone.utc)
 
 
 def _personal_hint() -> str:
     """``use_personal_token`` as a way out, unless the process signed in
-    as a service account, where ``ns.login`` refuses it."""
+    as a service account."""
     from .session import settings
 
-    if settings().key_version:
+    if settings().identity is not None:
         return ""
     return ", or sign in with ns.login(project=..., use_personal_token=True)"
-
-
-def _personal() -> bool:
-    from .session import settings
-
-    return settings().use_personal_token
 
 
 def token(sdk: Any) -> tuple[str, datetime | None]:
@@ -217,65 +197,41 @@ def token(sdk: Any) -> tuple[str, datetime | None]:
     return value, expires if isinstance(expires, datetime) else None
 
 
-def find_pusher(sdk: object, project: str, pusher_as: str) -> Pusher:
-    """The project's push account ``pusher_as``, looked up with ``sdk``."""
+def find_account(sdk: object, project: str, name: str) -> Account:
+    """The service account ``name`` that works for ``project``, looked up
+    with ``sdk``: it is in the project ``<project's name>-accounts``."""
     from nebius.aio.service_error import RequestError
     from nebius.api.nebius.iam.v1 import (
         GetServiceAccountByNameRequest,
         ServiceAccountServiceClient,
     )
+    from nebius.api.nebius.iam.v2 import (
+        GetProjectByNameRequest,
+        GetProjectRequest,
+        ProjectServiceClient,
+    )
 
-    request = GetServiceAccountByNameRequest(parent_id=project, name=pusher_as)
+    projects = ProjectServiceClient(sdk)  # type: ignore[arg-type]
+    accounts = ServiceAccountServiceClient(sdk)  # type: ignore[arg-type]
+    missing = ""
     try:
-        found = (
-            ServiceAccountServiceClient(sdk)  # type: ignore[arg-type]
-            .get_by_name(request)
-            .wait()
-        )
+        own = projects.get(GetProjectRequest(id=project)).wait().metadata
+        home_name = f"{own.name}{ACCOUNTS_SUFFIX}"
+        missing = f"no project {home_name}"
+        home = projects.get_by_name(
+            GetProjectByNameRequest(parent_id=own.parent_id, name=home_name)
+        ).wait()
+        home_id = str(home.metadata.id)
+        missing = f"no {name} service account in {home_name}"
+        found = accounts.get_by_name(
+            GetServiceAccountByNameRequest(parent_id=home_id, name=name)
+        ).wait()
     except RequestError as exc:
         code = _code(exc)
-        if code == "NOT_FOUND":
-            return Pusher(None, f"no {pusher_as} service account")
-        return Pusher(None, code or "error", known=False)
-    return Pusher(str(found.metadata.id))
-
-
-def key_token(
-    sdk: object, project: str, pusher_id: str, pusher_as: str
-) -> tuple[tuple[str, datetime | None] | None, str]:
-    """A token of the push account made from its key in
-    ``sa-key-<name>``, read with ``sdk``; or ``None`` and why not. The key
-    must sign in as that account itself. It is written to a private file
-    for the SDK and removed at once."""
-    secret = key_secret(pusher_as)
-    text, why = _read_key(sdk, project, secret)
-    if text is None:
-        return None, why
-    try:
-        owner = str(json.loads(text)["subject-credentials"]["sub"])
-    except (ValueError, KeyError, TypeError):
-        return None, f"{secret} does not hold a service-account key"
-    if owner != pusher_id:
-        return None, f"the key in {secret} is not {pusher_as}'s"
-    from .sdk_transport import open_sdk
-
-    folder = tempfile.mkdtemp(prefix="ns-pusher-")
-    opened: Any = None
-    try:
-        path = os.path.join(folder, "key.json")
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            handle.write(text)
-        opened = open_sdk(None, credentials_file=path)
-        account = _account_of(opened)
-        if account.get("id") != pusher_id:
-            return None, f"the key in {secret} is not {pusher_as}'s"
-        return token(opened), ""
-    except AccessError:
-        return None, f"the key in {secret} was rejected (expired?)"
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-        _close(opened)
+        if code == "NOT_FOUND" and missing:
+            return Account(None, missing)
+        return Account(None, code or "error", known=False)
+    return Account(str(found.metadata.id), home=home_id)
 
 
 def impersonate(
@@ -318,43 +274,6 @@ def impersonate(
     return value, expires
 
 
-def _read_key(
-    sdk: object, project: str, secret: str
-) -> tuple[str | None, str]:
-    """The text of ``secret``'s one entry, or ``None`` and why."""
-    from nebius.aio.service_error import RequestError
-    from nebius.api.nebius.mysterybox.v1 import (
-        GetPayloadRequest,
-        GetSecretByNameRequest,
-        PayloadServiceClient,
-        SecretServiceClient,
-    )
-
-    try:
-        record = (
-            SecretServiceClient(sdk)  # type: ignore[arg-type]
-            .get_by_name(
-                GetSecretByNameRequest(parent_id=project, name=secret)
-            )
-            .wait()
-        )
-        found = (
-            PayloadServiceClient(sdk)  # type: ignore[arg-type]
-            .get(GetPayloadRequest(secret_id=str(record.metadata.id)))
-            .wait()
-        )
-    except RequestError as exc:
-        if _code(exc) == "NOT_FOUND":
-            return None, f"there is no {secret}"
-        return None, f"you may not read {secret}"
-    entries = list(found.data)
-    if len(entries) != 1 or entries[0].which_field_in_oneof("payload") != (
-        "string_value"
-    ):
-        return None, f"{secret} must hold one text entry, the key file"
-    return str(entries[0].string_value), ""
-
-
 def _account_of(sdk: object) -> dict[str, object]:
     from .account import _account
 
@@ -369,14 +288,3 @@ def _name(account: dict[str, object]) -> str:
 def _code(exc: object) -> str:
     status = getattr(exc, "status", None)
     return str(getattr(getattr(status, "code", None), "name", "") or "")
-
-
-def _close(sdk: Any) -> None:
-    closer = getattr(sdk, "sync_close", None)
-    if callable(closer):
-        from ..ui.loop import off_loop
-
-        try:
-            off_loop(closer)
-        except Exception:  # closing must not hide the result
-            pass

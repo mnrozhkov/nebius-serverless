@@ -66,18 +66,16 @@ The awaited twin of `build`, with the same arguments. Cancelling the await does 
 
 The build job gets one short-lived token, injected as kaniko's `config.json`. Nothing is stored in SecretStash, so there is nothing to delete after the build.
 
-The token of the service account the process runs as never reaches a build job. The push credentials are yours: after `ns.login(project=…)`, those of the person who called it.
+The key and tokens of the service account the process runs as never reach a build job.
 
-- **With an `image-pusher` service account** in the project, the token is always that account's, so a build can touch only registries, not jobs, secrets or buckets. ns makes it in one of two ways, in this order:
-  1. From `image-pusher`'s key in the SecretStash secret `sa-key-image-pusher`, read with the push credentials. Anyone with `secretstash.payload-viewer` on that secret can build; no admin role is needed. The key must sign in as `image-pusher` itself, and it never leaves your machine: only the token (12 hours) goes to the build job.
-  2. By impersonating `image-pusher`, which needs the admin role in the project or tenant.
+- **After `ns.login(project=…)`** the token is made from the temporary key of `image-pusher` that the login made ([`login`](session.md#login)), so a build can touch only registries, not jobs, secrets or buckets. The key stays on your machine and ends after `pusher_key_expiry` (2 hours); then a build is refused until you sign in again.
+- **As yourself, and in the group `ns-pipeline-users`**: its token too, by impersonating it.
+- **As yourself otherwise**, the build is refused, unless you signed in with `ns.login(project=…, use_personal_token=True)`: then the token is your own.
+- **As a service account** without a login, such as in a flow job: always refused. So is a build when `image-pusher` cannot be looked up.
 
-  When neither works, the build is refused: the person's own token is never used where `image-pusher` exists. So is a build when `image-pusher` cannot be looked up. `ns.login` checks this at once and fails ([`login`](session.md#login)).
-- **Without one**, the build is refused, unless the person signed in with `ns.login(project=…, use_personal_token=True)`: then the token is the person's own. A process that runs as a service account cannot build then.
+The build message says which: `Building <ref> as service account image-pusher.` `dry_run()` shows who would push under `push_as`, and `ns.whoami()` after `ns.login` shows it under `image_pusher`.
 
-The build message says which: `Building <ref> as service account image-pusher (key in sa-key-image-pusher).` `dry_run()` shows who would push under `push_as`, and `ns.whoami()` after `ns.login` shows it under `image_pusher`.
-
-A token lasts about 12 hours. kaniko pushes last, so a build whose `timeout` runs past the push token's end is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
+A token lasts about 12 hours, also when the key it was made from ends sooner. kaniko pushes last, so a build whose `timeout` runs past the push token's end is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
 
 To set up `image-pusher` once (placeholders in `<>`):
 
@@ -88,7 +86,7 @@ nebius iam group-membership create --parent-id <group-id> --member-id <image-pus
 nebius iam access-permit create --parent-id <group-id> --resource-id <project-id> --role registry.editor
 ```
 
-`registry.editor` covers the project's registries only. Check with `nebius iam whoami -I <image-pusher-id>`. To let non-admins build, store its key as `sa-key-image-pusher` and grant `secretstash.payload-viewer` on that secret to those who build ([Project setup](../guides/project-setup.md)).
+`registry.editor` covers the project's registries only. Check with `nebius iam whoami -I <image-pusher-id>`. The setup script grants it on `generated-images` alone ([Project setup](../guides/project-setup.md)).
 
 ## Limits
 

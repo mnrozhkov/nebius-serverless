@@ -15,20 +15,21 @@ Status: implemented on `ns==0.4.0` (`ns.login`, `use_personal_token=`,
 4. The account names are the same in every project: `ns-pipeline` runs
    jobs, `image-pusher` pushes images. `ns.login` takes no account name,
    so code changes only its project.
-5. Keys live only in SecretStash, as `sa-key-<account>`, with an expiry.
-   Read rights are given per secret (`secretstash.payload-viewer`), never
-   on the whole project. Project `editor` does not include reading secret
-   values.
+5. Each login makes its own temporary keys: `ns-pipeline` (72 hours,
+   `pipeline_key_expiry=`) and `image-pusher` (2 hours,
+   `pusher_key_expiry=`). They are not in SecretStash and end by
+   themselves. Making a key needs `admin` on the project the
+   account is in, so the accounts live in `<project's name>-accounts`.
 
 ## Stages
 
 | Stage | Who | Call | Jobs run as | Builds push as | Remote flows |
 | --- | --- | --- | --- | --- | --- |
-| 1. Try it | New user, own project, no setup | `ns.login(project=…, use_personal_token=True)` | You | `image-pusher` if present, else your token | Your token as an injected file, 12 h at most |
+| 1. Try it | New user, own project, no setup | `ns.login(project=…, use_personal_token=True)` | You | `image-pusher` if you are in `ns-pipeline-users`, else your token | Your token as an injected file, 12 h at most |
 | 2. Set up a project | Admin, once | `examples/setup/new_project.sh <project> <people>` | — | — | — |
-| 3. Work in the project | Developer in `ns-developers` | `ns.login(project=…)` | `ns-pipeline` | `image-pusher`, through you, at submit | The account's key by reference; days are fine |
-| 4. CI | CI system | `ns.login(profile="ci")` | `ns-pipeline` | `image-pusher`, if the CI account may read its key; else prebuilt images | As stage 3 |
-| 5. Rotate, offboard | Admin | CLI | — | — | — |
+| 3. Work in the project | Member of `ns-pipeline-users` | `ns.login(project=…)` | `ns-pipeline` | `image-pusher`, at submit | The login's key as an injected file; until it ends |
+| 4. CI | CI system | `ns.login(profile="ci")` | `ns-pipeline` | `image-pusher` | As stage 3 |
+| 5. Offboard | Admin | CLI | — | — | — |
 
 ### 1. Try it
 
@@ -37,24 +38,25 @@ person's token (12 hours at most). Good for a first look, not for a team.
 
 ### 2. Set up a project
 
-`new_project.sh` makes, with keys that expire in 90 days:
+`new_project.sh` makes, without any key:
 
-- `ns-developers`: `editor` on the project; reads both key secrets.
-- The pipeline account `ns-pipeline`, group `ns-pipeline-runners`: `editor`; reads only
-  its own key. Add `payload-viewer` on each shared secret its tasks use
+- `ns-developers`: `editor` on the project.
+- `<project's name>-accounts`, a project with only the two accounts, and
+  its group `ns-pipeline-users`: `admin` there.
+- The pipeline account `ns-pipeline`, group `ns-pipeline-runners`:
+  `editor`. Add `payload-viewer` on each shared secret its tasks use
   (`mlflow`, `prefect`).
 - `image-pusher`, group `ns-image-pushers`: `registry.editor` on
   `generated-images` only.
 
 ### 3. Work in the project
 
-`ns.login(project=…)` signs you in, reads the key of `ns-pipeline` as you, checks
-it, and checks the push account (it fails when builds would be refused).
-Tasks, local flows and remote flows are all created as `ns-pipeline`.
-Images are built at submit, through you, with `image-pusher`'s key, so no
-admin role is needed. A flow job gets the key version by reference,
-renews its own tokens, and is refused at submit when the key would expire
-before the flow's `timeout`.
+`ns.login(project=…)` signs you in and makes the two keys as you. Tasks,
+local flows and remote flows are all created as `ns-pipeline`. Images are
+built at submit with a token made from the `image-pusher` key. A flow job
+gets the `ns-pipeline` key, renews its own tokens, and is refused at
+submit when the key would end before the flow's `timeout`. An editor who
+is not in `ns-pipeline-users` works as in stage 1.
 
 A process that never calls `ns.login` runs as you, with your token kept
 on your machine: jobs, tasks and local flows work, remote flows are
@@ -62,28 +64,25 @@ refused.
 
 ### 4. CI
 
-Give CI its own small account with a CLI profile, and let it read the two
-key secrets (`sa-key-ns-pipeline`, and `sa-key-image-pusher` if CI builds
-images). `ns.login(project=…, profile="ci")` then runs as `ns-pipeline`, so rotating
-that key needs no change in CI. Or build images in a separate step and let
-CI only reuse them.
+Give CI its own account with a CLI profile, in `ns-developers` and
+`ns-pipeline-users`.
+`ns.login(profile="ci")` then makes the keys as that account and runs as
+`ns-pipeline`. Without that, CI runs as its own account: prebuilt
+images, and remote flows of 12 hours at most.
 
-### 5. Rotate and offboard
+### 5. Offboard
 
-- Rotate a key: generate a new one, store it as a new version of
-  `sa-key-<account>`, revoke the old one. Nothing changes for users. ns warns
-  14 days before a key expires.
-- Someone leaves: remove them from `ns-developers` and rotate
-  `sa-key-image-pusher` and the pipeline key: a copied key works until it
-  expires or is revoked.
-- Never keep keys without an expiry, static registry keys, or a service
-  account in the tenant-wide `editors` group.
+- Someone leaves: remove them from both groups. Keys they made end within
+  their lifetime; delete them to stop them sooner.
+- Never keep static registry keys, or a service account in the
+  tenant-wide `editors` group.
 
 ## Open questions
 
-1. A right to impersonate one service account without `admin`, to drop the
-   `image-pusher` key.
-2. Who may read a job's `SECRET` view (injected push tokens, personal tokens,
-   `from_value` values). Needs a test with a viewer-only account.
+1. Jobs that renew their own identity's token, so that no key is sent to
+   the flow job.
+2. An `editor` can read a job's `SECRET` view: the flow job's key, injected
+   push tokens, personal tokens, `from_value` values (tested). Whether a
+   `viewer` can is not tested.
 3. Federated (OIDC) credentials for CI, to avoid a stored CI key.
 4. Task bucket: isolation between runs and a retention rule.

@@ -54,11 +54,10 @@ In both Prefect modes:
 
 Everything runs as the project's pipeline service account,
 ``ns-pipeline``: ``ns.login(project=...)`` signs you in (the project is
-``NEBIUS_PROJECT``), reads the account's key from
-the SecretStash secret ``sa-key-ns-pipeline``, and acts as the account
-from then on. Its
-jobs, and a remote flow job, are created as that account, so a run may
-last days.
+``NEBIUS_PROJECT``), makes a temporary key of the account (for members of
+the group ``ns-pipeline-users``), and acts as the account from then on.
+Its jobs, and a remote flow job, are created as that account, so a run may
+last 72 hours, or longer with ``pipeline_key_expiry=``.
 
 Each training run is logged to MLflow as a run ``lr-<lr>`` in the
 experiment ``mnist-baseline``, with its loss per epoch; the evaluation

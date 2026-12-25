@@ -16,7 +16,8 @@ from nebius_serverless.tasks import driver as driver_module
 
 KEY = (
     '{"subject-credentials": {"type": "JWT", "kid": "publickey-e00test", '
-    '"sub": "serviceaccount-e00test"}}'
+    '"sub": "serviceaccount-e00test"}, '
+    '"expires-at": "2027-01-01T00:00:00+00:00"}'
 )
 
 
@@ -62,10 +63,6 @@ def _signs_in_as(monkeypatch: pytest.MonkeyPatch, account_id: str) -> None:
     """Nebius, as the flow job's sign-in sees it: the key's account."""
     monkeypatch.setattr(session_module, "get_sdk", lambda profile: object())
     monkeypatch.setattr(
-        "nebius_serverless.secrets.session._key_expiry",
-        lambda kid: (None, True),
-    )
-    monkeypatch.setattr(
         "nebius_serverless.core.account._account",
         lambda sdk: {
             "kind": "service_account",
@@ -91,6 +88,8 @@ def test_the_flow_job_signs_in_with_the_key_it_was_sent(
     path = seen.pop("credentials_file")
     assert seen["project"] == "project-1"
     assert seen["identity"][0] == "service_account"
+    # Known without a lookup, which this account may not make.
+    assert seen["key_expires"].isoformat() == "2027-01-01T00:00:00+00:00"
     assert path.read_text() == KEY
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
@@ -188,19 +187,3 @@ def test_the_flow_entrypoint_forgets_credentials_when_the_flow_fails(
     with pytest.raises(RuntimeError, match="flow failed"):
         adapter.run_in_job({})
     assert calls == ["forget"]
-
-
-def test_the_flow_job_knows_its_keys_version_for_flows_it_starts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """With the version, a flow started inside the flow job hands the key
-    on by reference, never as a copy in a new secret."""
-    seen = _configured(monkeypatch)
-    _signs_in_as(monkeypatch, "serviceaccount-e00test")
-    monkeypatch.setenv(driver_module.KEY_ENV, KEY)
-    monkeypatch.setenv(driver_module.KEY_VERSION_ENV, "mbsecver-e00test1")
-    driver_module.job_tasks(
-        {"project": "project-1", "region": "eu-north1", "tasks": {}}
-    )
-    assert seen["key_version"] == "mbsecver-e00test1"
-    assert driver_module.KEY_VERSION_ENV not in os.environ

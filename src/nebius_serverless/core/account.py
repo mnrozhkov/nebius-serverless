@@ -43,7 +43,7 @@ def whoami(
          "project": ..., "region": ..., "problem": None | "..."}
 
     After ``ns.login(project=...)`` it also has ``"push"``: the
-    person whose credentials image builds use. After ``ns.login`` it has
+    person who signed in and made the keys. After ``ns.login`` it has
     ``"image_pusher"``: who builds push as, as the login found it. It
     prints a one-line summary on stderr (``quiet=True`` suppresses it). Failed
     authentication raises ``AccessError`` with what to do. No token or
@@ -101,7 +101,7 @@ def cli_sign_in(profile: str | None) -> None:
             recovery=(
                 "Sign in where you can (`nebius iam whoami`), or use a "
                 "service-account CLI profile: "
-                "ns.login(project=..., profile=...)."
+                "ns.login(profile=...)."
             ),
         )
     command = [cli, "iam", "whoami"]
@@ -257,7 +257,7 @@ def _via(auth: dict[str, object]) -> str:
     if source == "env":
         return str(detail)
     if source == "service_account":
-        return f"the key in {detail}"
+        return str(detail)
     if source == "credentials_file":
         return f"credentials file {detail}"
     return "its credentials"

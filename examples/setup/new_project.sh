@@ -1,55 +1,52 @@
 #!/usr/bin/env bash
-# Set up a Nebius project for nebius_serverless, as an admin of it:
+# Set up a Nebius project for nebius_serverless, as an admin of its tenant.
 #
-#   ns-developers       people who run ns: editor on the project
-#   ns-pipeline         service account ns.login(project=...) runs as, key in
-#                       sa-key-ns-pipeline, group ns-pipeline-runners
-#   image-pusher        service account image builds push as, registry.editor on
-#                       generated-images only, key in sa-key-image-pusher
+# In the project:
+#   ns-developers        group of the people who run ns: editor
+#   ns-pipeline-runners  group of ns-pipeline: editor
+#   ns-image-pushers     group of image-pusher: registry.editor on
+#                        generated-images only
+# In a new project "<project's name>-accounts", which holds only the accounts:
+#   ns-pipeline          service account that ns.login(project=...) runs as
+#   image-pusher         service account that image builds push as
+#   ns-pipeline-users    group of the same people: admin there, so ns.login can
+#                        make temporary keys of the two accounts for them
 #
 # Usage: new_project.sh <project-id> [member-id ...]
-#   member-id: useraccount-... of each developer. Keys expire after KEY_DAYS (90).
-#   The names are the same in every project: ns.login(project=...) needs them.
+#   member-id: useraccount-... of each person.
 #
-# Safe to run again: what exists is kept, and only what is missing is made. A
-# key secret that exists is not replaced (rotate keys by hand).
-# Details: docs/guides/project-setup.md
+# It makes no keys. Safe to run again: what exists is kept, and only what is
+# missing is made. Details: docs/guides/project-setup.md
 set -euo pipefail
 
 PROJECT=${1:?usage: new_project.sh <project-id> [member-id ...]}
-PIPELINE=ns-pipeline
 shift
-DAYS=${KEY_DAYS:-90}
-EXPIRES=$(date -u -v+"${DAYS}"d +%Y-%m-%dT00:00:00Z 2>/dev/null ||
-  date -u -d "+${DAYS} days" +%Y-%m-%dT00:00:00Z)
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
 
 say() { echo "$*" >&2; }
 ident() { jq -r '.metadata.id // empty'; }
 # The id of what a get-by-name finds, or nothing.
 found() { "$@" --format json 2>/dev/null | ident || true; }
 
-group() { # group <name>: its id, made when missing
+group() { # group <project-id> <name>: its id, made when missing
   local id
-  id=$(found nebius iam group get-by-name --parent-id "$PROJECT" --name "$1")
+  id=$(found nebius iam group get-by-name --parent-id "$1" --name "$2")
   if [ -z "$id" ]; then
-    id=$(nebius iam group create --parent-id "$PROJECT" --name "$1" --format json | ident)
-    say "created group $1"
+    id=$(nebius iam group create --parent-id "$1" --name "$2" --format json | ident)
+    say "created group $2"
   else
-    say "exists  group $1"
+    say "exists  group $2"
   fi
   echo "$id"
 }
 
-account() { # account <name>: the service account's id, made when missing
+account() { # account <project-id> <name>: the service account's id, made when missing
   local id
-  id=$(found nebius iam service-account get-by-name --parent-id "$PROJECT" --name "$1")
+  id=$(found nebius iam service-account get-by-name --parent-id "$1" --name "$2")
   if [ -z "$id" ]; then
-    id=$(nebius iam service-account create --parent-id "$PROJECT" --name "$1" --format json | ident)
-    say "created service account $1"
+    id=$(nebius iam service-account create --parent-id "$1" --name "$2" --format json | ident)
+    say "created service account $2"
   else
-    say "exists  service account $1"
+    say "exists  service account $2"
   fi
   echo "$id"
 }
@@ -73,23 +70,6 @@ permit() { # permit <group-id> <resource-id> <role>
   say "granted $3 on $2 to $1"
 }
 
-key_secret() { # key_secret <account-id> <name>: sa-key-<name>'s id; a new key when missing
-  local id
-  id=$(found nebius secretstash secret get-by-name --parent-id "$PROJECT" --name "sa-key-$2")
-  if [ -n "$id" ]; then
-    say "exists  secret sa-key-$2 (its key is kept)"
-    echo "$id"
-    return
-  fi
-  nebius iam auth-public-key generate --service-account-id "$1" \
-    --expires-at "$EXPIRES" --output "$TMP/key.json" >/dev/null
-  nebius secretstash secret create --parent-id "$PROJECT" --name "sa-key-$2" \
-    --secret-version-payload "[{\"key\": \"key\", \"string_value\": $(jq -Rs . "$TMP/key.json")}]" \
-    --format json | ident
-  rm -f "$TMP/key.json"
-  say "created secret sa-key-$2 (key expires $EXPIRES)"
-}
-
 registry() { # registry <name>: its id, made when missing
   local id
   id=$(found nebius registry get-by-name --parent-id "$PROJECT" --name "$1")
@@ -103,28 +83,41 @@ registry() { # registry <name>: its id, made when missing
   echo "$id"
 }
 
-# 1. People who run ns
-DEVS=$(group ns-developers)
+# 1. The project for the accounts, next to this one
+INFO=$(nebius iam v2 project get --id "$PROJECT" --format json)
+TENANT=$(jq -r .metadata.parent_id <<<"$INFO")
+NAME=$(jq -r .metadata.name <<<"$INFO")-accounts
+ACCOUNTS=$(found nebius iam v2 project get-by-name --parent-id "$TENANT" --name "$NAME")
+if [ -z "$ACCOUNTS" ]; then
+  ACCOUNTS=$(nebius iam v2 project create --parent-id "$TENANT" --name "$NAME" \
+    --region "$(jq -r .spec.region <<<"$INFO")" --format json | ident)
+  say "created project $NAME"
+else
+  say "exists  project $NAME"
+fi
+
+# 2. People: editor here, admin where the accounts are
+DEVS=$(group "$PROJECT" ns-developers)
 permit "$DEVS" "$PROJECT" editor
-for person in "$@"; do member "$DEVS" "$person"; done
+USERS=$(group "$ACCOUNTS" ns-pipeline-users)
+permit "$USERS" "$ACCOUNTS" admin
+for person in "$@"; do
+  member "$DEVS" "$person"
+  member "$USERS" "$person"
+done
 
-# 2. The pipeline service account: jobs, the task bucket, its own key
-SA=$(account "$PIPELINE")
-RUNNERS=$(group ns-pipeline-runners)
-member "$RUNNERS" "$SA"
+# 3. The pipeline service account: jobs, the task bucket
+RUNNERS=$(group "$PROJECT" ns-pipeline-runners)
+PIPELINE=$(account "$ACCOUNTS" ns-pipeline)
+member "$RUNNERS" "$PIPELINE"
 permit "$RUNNERS" "$PROJECT" editor
-SA_KEY=$(key_secret "$SA" "$PIPELINE")
-permit "$RUNNERS" "$SA_KEY" secretstash.payload-viewer
-permit "$DEVS" "$SA_KEY" secretstash.payload-viewer
 
-# 3. The push account: registry.editor on generated-images only
-REGISTRY=$(registry generated-images)
-PUSHER=$(account image-pusher)
-PUSHERS=$(group ns-image-pushers)
+# 4. The push account: registry.editor on generated-images only
+PUSHERS=$(group "$PROJECT" ns-image-pushers)
+PUSHER=$(account "$ACCOUNTS" image-pusher)
 member "$PUSHERS" "$PUSHER"
+REGISTRY=$(registry generated-images)
 permit "$PUSHERS" "$REGISTRY" registry.editor
-PUSHER_KEY=$(key_secret "$PUSHER" image-pusher)
-permit "$DEVS" "$PUSHER_KEY" secretstash.payload-viewer
 
-echo "Done. Sign in with:"
+echo "Done. Members of ns-pipeline-users sign in with:"
 echo "  ns.login(project=\"$PROJECT\")"

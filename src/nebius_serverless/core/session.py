@@ -28,6 +28,9 @@ NO_PROFILE_ENV = "NEBIUS_SERVERLESS_NO_PROFILE_ENV"
 # runs as, and the one image builds push as.
 PIPELINE_ACCOUNT = "ns-pipeline"
 PUSHER_ACCOUNT = "image-pusher"
+# Both live in a project of their own, "<project's name>-accounts", in the
+# same tenant: who may make their keys is admin there, not of the project.
+ACCOUNTS_SUFFIX = "-accounts"
 CONFIG_FILE = Path("~/.nebius/config.yaml")
 
 _lock = threading.Lock()
@@ -39,7 +42,7 @@ _hooked = False
 @dataclass(frozen=True)
 class Launcher:
     """The person who called ``ns.login(project=...)``: their
-    CLI profile (``None``: the active one). Image builds push as them."""
+    CLI profile (``None``: the active one)."""
 
     profile: str | None = None
 
@@ -54,24 +57,25 @@ class Settings:
     project: str | None = None
     region: str | None = None
     # Set by ``ns.login(project=...)``: how whoami names the
-    # credentials, ("service_account", "sa-key-<name>"), and the secret
-    # version that holds the key, which a flow job is handed.
+    # credentials, ("service_account", "a temporary key"). The key itself
+    # is ``credentials_file``, and a flow job is handed it.
     identity: tuple[str, str] | None = None
-    key_version: str | None = None
-    # When that key expires (None: never, or unknown), and who signed in
-    # to read it: the process runs as the service account, and pushes
-    # images as the launcher.
+    # When that key ends (None: never, or unknown), and who signed in to
+    # make it.
     key_expires: datetime | None = None
     launcher: Launcher | None = None
+    # The push account's own temporary key: a file, and when it ends.
+    pusher_file: Path | None = None
+    pusher_expires: datetime | None = None
     # Who a build pushes as, as ns.login found it.
     push_as: str | None = None
     # ns.login(project=..., use_personal_token=True): a person's own token
     # may push images (no push account in the project) and go to remote
     # flow jobs.
     use_personal_token: bool = False
-    # How ns.login was called (profile, project, use_personal_token), once
-    # it succeeded: the same call again does nothing.
-    login: tuple[str | None, str | None, bool] | None = None
+    # How ns.login was called (its arguments), once it succeeded: the same
+    # call again does nothing while its keys are good.
+    login: tuple[object, ...] | None = None
 
 
 _settings = Settings()
@@ -84,12 +88,13 @@ def configure(
     project: str | None = None,
     region: str | None = None,
     identity: tuple[str, str] | None = None,
-    key_version: str | None = None,
     key_expires: datetime | None = None,
     launcher: Launcher | None = None,
+    pusher_file: Path | None = None,
+    pusher_expires: datetime | None = None,
     push_as: str | None = None,
     use_personal_token: bool = False,
-    login: tuple[str | None, str | None, bool] | None = None,
+    login: tuple[object, ...] | None = None,
 ) -> None:
     """Set this process's session. Internal: users call ``ns.login``,
     the only way to say who the process is and in which project it works.
@@ -120,9 +125,10 @@ def configure(
         project=project,
         region=region,
         identity=identity,
-        key_version=key_version,
         key_expires=key_expires,
         launcher=launcher,
+        pusher_file=pusher_file,
+        pusher_expires=pusher_expires,
         push_as=push_as,
         use_personal_token=use_personal_token,
         login=login,
@@ -187,7 +193,7 @@ def get_sdk(profile: str | None) -> object:
             operation="login",
             recovery=(
                 f"Drop profile=, or sign in with it: "
-                f"ns.login(project=..., profile={profile!r})."
+                f"ns.login(profile={profile!r})."
             ),
         )
     chosen = profile if profile is not None else current.profile
@@ -206,8 +212,8 @@ def push_sdk(profile: str | None = None) -> object:
     """The SDK image builds push with: the launcher's after
     ``ns.login(project=...)``, else the one in use.
 
-    A build gets a registry token from it (``images.registry``), so the
-    service account the process runs as never pushes."""
+    Used when the login made no key for the push account, so the service
+    account the process runs as never pushes."""
     launcher = _settings.launcher
     if launcher is None:
         return get_sdk(profile)

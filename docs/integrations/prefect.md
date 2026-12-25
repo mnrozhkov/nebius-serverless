@@ -148,7 +148,7 @@ The flow job starts jobs as the account you signed in as ([`ns.login`](../refere
 
 | You signed in with | The flow job gets | How long a run may last |
 | --- | --- | --- |
-| `ns.login(project=…)` | The key in `sa-key-ns-pipeline`, by reference to the version you signed in with: no copy. The job signs in with it as `login` does and renews its own tokens. | Its `timeout`: days are fine. |
+| `ns.login(project=…)` | The temporary `ns-pipeline` key that the login made, as an injected file, stored nowhere else. The job signs in with it, starts its tasks with it and renews its own tokens. | Until the key ends: 72 hours by default, more with `pipeline_key_expiry`. `submit` refuses a longer `timeout`. |
 | `ns.login(project=…, use_personal_token=True)` | Your access token, as an injected file, stored nowhere else. The job cannot renew it. Without `use_personal_token`, a remote flow started as you is refused. | Until that token expires; `submit` refuses a longer `timeout`. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
 | A service-account CLI profile | Its access token, as an injected file. | Until that token expires, as above. |
 
@@ -158,7 +158,7 @@ For long runs, sign in as the pipeline service account:
 import nebius_serverless as ns
 from nebius_serverless.integrations.prefect import PrefectFlow
 
-ns.login(project="project-…")
+ns.login(project="project-…", pipeline_key_expiry="96h")
 flow = PrefectFlow(
     pipeline,
     flow_name="training",
@@ -168,7 +168,7 @@ flow = PrefectFlow(
 flow.submit()
 ```
 
-Before the flow job is created, `submit` checks that the service account can read its own key secret; it also needs the rights the flow job uses: to create and read jobs, to read the secrets its tasks use, and to use the task bucket. The key file the job writes is removed when the flow ends.
+The service account needs the rights the flow job uses: to create and read jobs, to read the secrets its tasks use, and to use the task bucket. The key file the job writes is removed when the flow ends.
 
 ## Files
 

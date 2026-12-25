@@ -1,4 +1,4 @@
-"""ns.login: the pipeline service account (key in sa-key-ns-pipeline), or
+"""ns.login: the pipeline service account, with keys made at the login, or
 you with use_personal_token=True."""
 
 import json
@@ -15,30 +15,24 @@ from test_secret import FakeStash
 
 import nebius_serverless as ns
 from nebius_serverless.core import account as account_module
+from nebius_serverless.core import keys as keys_module
 from nebius_serverless.core import push as push_module
 from nebius_serverless.core import session as session_module
 from nebius_serverless.secrets import session as secret_session
 from nebius_serverless.secrets import stash as stash_module
-from nebius_serverless.secrets.stash import Entry
 from nebius_serverless.tasks import driver as driver_module
 
-REAL_KEY_EXPIRY = secret_session._key_expiry
 SA_ID = "serviceaccount-e00pipeline"
-KEY = json.dumps(
-    {
-        "subject-credentials": {
-            "type": "JWT",
-            "alg": "RS256",
-            "private-key": "-----BEGIN PRIVATE KEY-----\n...",
-            "kid": "publickey-e00key",
-            "iss": SA_ID,
-            "sub": SA_ID,
-        }
-    }
-)
+PUSHER_ID = "serviceaccount-e00pusher"
+
 P = "project-1"
 USER = {"kind": "user", "id": "useraccount-e00me", "name": "me", "email": None}
 LAUNCHER = object()  # the SDK of the person who signed in as the account
+YOU = object()  # the SDK in use
+
+
+def _key_text(kid: str, account_id: str) -> str:
+    return json.dumps({"subject-credentials": {"kid": kid, "sub": account_id}})
 
 
 class Nebius:
@@ -52,8 +46,47 @@ class Nebius:
             "email": None,
             "project": "project-sa",
         }
+        self.accounts = {"ns-pipeline": SA_ID, "image-pusher": PUSHER_ID}
+        self.unknown: set[str] = set()  # lookups that fail
+        self.refuses: set[str] = set()  # accounts you may make no key for
+        self.rejects: set[str] = set()  # accounts whose keys do not work
+        self.made: list[tuple[str, str, timedelta]] = []  # id, name, lasts
+        self.deleted: list[str] = []
         self.user_rejected = 0
         self.signed_in: list[str | None] = []
+
+    def find(self, sdk: object, project: str, name: str) -> object:
+        if name in self.unknown:
+            return push_module.Account(None, "UNAVAILABLE", known=False)
+        found = self.accounts.get(name)
+        if found is None:
+            return push_module.Account(None, f"no {name}")
+        return push_module.Account(found, home="project-accounts")
+
+    def make_key(
+        self,
+        sdk: object,
+        project: str,
+        account_id: str,
+        name: str,
+        lasts: timedelta,
+    ) -> keys_module.NewKey:
+        assert sdk is YOU  # made as the person
+        assert project == "project-accounts"  # where the account is
+        if name in self.refuses:
+            raise ns.AccessError(f"You may not make a key for {name}")
+        kid = f"publickey-e00key{len(self.made)}"
+        self.made.append((kid, name, lasts))
+        text = _key_text(kid, account_id)
+        return keys_module.NewKey(
+            kid, text, datetime.now(timezone.utc) + lasts
+        )
+
+    def key_token(self, path: Path, wait: bool = False) -> tuple[str, None]:
+        owner = json.loads(path.read_text())["subject-credentials"]["sub"]
+        if owner in {self.accounts.get(name) for name in self.rejects}:
+            raise ns.AccessError("Nebius does not accept the temporary key.")
+        return "tok", None
 
     def account(self, sdk: object) -> dict[str, object]:
         if sdk is LAUNCHER:
@@ -72,12 +105,11 @@ def nebius(monkeypatch: pytest.MonkeyPatch) -> Iterator[Nebius]:
     session_module.configure(project="project-1")
     monkeypatch.setattr(session_module, "get_sdk", _get_sdk_checked)
     monkeypatch.setattr(session_module, "_open", lambda *a: LAUNCHER)
-    # The fakes cannot read a key: say it has no expiry.
+    monkeypatch.setattr(push_module, "find_account", fake.find)
+    monkeypatch.setattr(keys_module, "make_key", fake.make_key)
+    monkeypatch.setattr(keys_module, "key_token", fake.key_token)
     monkeypatch.setattr(
-        secret_session, "_key_expiry", lambda kid: (None, True)
-    )
-    monkeypatch.setattr(
-        push_module, "check", lambda project: "service account image-pusher"
+        keys_module, "delete_key", lambda sdk, kid: fake.deleted.append(kid)
     )
     monkeypatch.setattr(account_module, "_account", fake.account)
     monkeypatch.setattr(
@@ -94,7 +126,7 @@ def _get_sdk_checked(profile: str | None) -> object:
     current = session_module.settings()
     if profile is not None and current.identity is not None:
         raise ns.ValidationError("acts as a service account")
-    return object()
+    return YOU
 
 
 @pytest.fixture
@@ -111,13 +143,6 @@ def _me(project: str | None = "project-1", **kwargs: object) -> dict:
         return ns.login(project, use_personal_token=True, quiet=True, **kwargs)  # type: ignore[arg-type]
 
 
-def _key_secret(stash: FakeStash, entries: list[Entry] | None = None) -> str:
-    _sid, version = stash.existing(
-        "sa-key-ns-pipeline", entries or [Entry("key", KEY)]
-    )
-    return version
-
-
 # --- as you -----------------------------------------------------------------
 
 
@@ -128,46 +153,126 @@ def test_login_as_you_signs_in_with_the_cli_only_when_needed(
     assert nebius.signed_in == []
 
 
-def test_an_expired_cli_login_is_signed_in_again(nebius: Nebius) -> None:
+def test_an_expired_cli_login_is_signed_in_again(
+    nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _profile_gives(monkeypatch, P)
     nebius.user_rejected = 1  # an expired login
-    _me(profile="work")
+    _me(None, profile="work")
     assert nebius.signed_in == ["work"]
 
 
 # --- as a service account ---------------------------------------------------
 
 
-def test_login_reads_the_key_and_acts_as_the_service_account(
-    stash: FakeStash,
+def test_login_makes_two_keys_and_acts_as_the_pipeline_account(
+    nebius: Nebius, stash: FakeStash
 ) -> None:
-    version = _key_secret(stash)
     found = ns.login(P, quiet=True)
-    assert found["account"]["kind"] == "service_account"
-    assert found["auth"] == {
-        "source": "service_account",
-        "detail": "sa-key-ns-pipeline",
-    }
+    assert found["account"]["name"] == "ns-pipeline"
+    assert found["auth"]["detail"] == "a temporary key"
+    assert found["image_pusher"].startswith("service account image-pusher")
+    assert [(name, lasts) for _, name, lasts in nebius.made] == [
+        # An hour more, so that a 72 h flow submitted after it fits.
+        ("ns-pipeline", timedelta(hours=73)),
+        ("image-pusher", timedelta(hours=2)),
+    ]
     current = session_module.settings()
-    assert current.key_version == version  # pinned for flow jobs
     assert current.project == P  # the project of the login, always
-    assert current.credentials_file.read_text() == KEY
-    assert stat.S_IMODE(current.credentials_file.stat().st_mode) == 0o600
+    for path, owner in (
+        (current.credentials_file, SA_ID),
+        (current.pusher_file, PUSHER_ID),
+    ):
+        assert path is not None and owner in path.read_text()
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stash.calls == []  # nothing goes through SecretStash
 
 
-def test_the_same_login_again_does_nothing(stash: FakeStash) -> None:
-    _key_secret(stash)
-    found = ns.login(P, quiet=True)
+def test_the_lifetimes_can_be_chosen(nebius: Nebius) -> None:
+    ns.login(P, pipeline_key_expiry="12h", pusher_key_expiry=600, quiet=True)
+    assert [lasts for *_, lasts in nebius.made] == [
+        timedelta(hours=13),
+        timedelta(minutes=10),
+    ]
+    for bad in ("soon", 0, -5, None):
+        with pytest.raises(ns.ValidationError, match="pusher_key_expiry is a"):
+            ns.login(P, pusher_key_expiry=bad, quiet=True)  # type: ignore[arg-type]
+
+
+def test_the_same_login_again_does_nothing_while_its_keys_last(
+    nebius: Nebius,
+) -> None:
+    ns.login(P, quiet=True)
     before = session_module.settings()
-    calls = list(stash.calls)
-    # A notebook cell run twice: no new key read, no session change.
-    assert ns.login(P, quiet=True)["account"] == found["account"]
-    assert stash.calls == calls
+    ns.login(P, quiet=True)  # a notebook cell run twice
+    assert session_module.settings() == before and len(nebius.made) == 2
+    now = datetime.now(timezone.utc)
+    # The push key ended: the same call makes new keys.
+    session_module.update(pusher_expires=now - timedelta(minutes=1))
+    ns.login(P, quiet=True)
+    assert len(nebius.made) == 4
+    # So does a pipeline key that a 72 h flow no longer fits in.
+    session_module.update(key_expires=now + timedelta(hours=71))
+    ns.login(P, quiet=True)
+    assert len(nebius.made) == 6
+
+
+@pytest.mark.parametrize(
+    ("trouble", "match", "deleted"),
+    [
+        ("refuses ns-pipeline", "may not make a key for ns-pipeline", 0),
+        ("refuses image-pusher", "may not make a key for image-pusher", 1),
+        ("rejects ns-pipeline", "does not accept the temporary key", 1),
+        ("rejects image-pusher", "does not accept the temporary key", 2),
+        ("unknown ns-pipeline", "Could not look up ns-pipeline", 0),
+        ("unknown image-pusher", "Could not look up image-pusher", 0),
+    ],
+)
+def test_a_login_that_fails_changes_nothing_and_leaves_no_key(
+    nebius: Nebius, trouble: str, match: str, deleted: int
+) -> None:
+    ns.login(P, quiet=True)  # an earlier login, that must keep working
+    before = session_module.settings()
+    folders = list(secret_session._key_folders)
+    nebius.made.clear()
+    what, name = trouble.split()
+    getattr(nebius, what).add(name)
+    with pytest.raises(ns.AccessError, match=match):
+        ns.login("project-other", quiet=True)
     assert session_module.settings() == before
+    assert secret_session._key_folders == folders
+    assert all(folder.exists() for folder in folders)
+    assert nebius.deleted == [kid for kid, *_ in nebius.made]
+    assert len(nebius.deleted) == deleted
+
+
+def test_a_project_without_the_pipeline_account_says_what_to_do(
+    nebius: Nebius,
+) -> None:
+    del nebius.accounts["ns-pipeline"]
+    before = session_module.settings()
+    with pytest.raises(
+        ns.ValidationError, match="not set up for ns-pipeline"
+    ) as got:
+        ns.login(P, quiet=True)
+    assert "new_project.sh" in (got.value.recovery or "")
+    assert "use_personal_token=True" in (got.value.recovery or "")
+    assert session_module.settings() == before and nebius.made == []
+
+
+def test_without_the_push_account_only_images_are_refused(
+    nebius: Nebius,
+) -> None:
+    del nebius.accounts["image-pusher"]
+    found = ns.login(P, quiet=True)
+    assert found["account"]["name"] == "ns-pipeline"
+    assert found["image_pusher"].startswith("nobody: no image-pusher")
+    with pytest.raises(ns.AccessError):
+        push_module.mint(None, P)
 
 
 def test_a_new_login_replaces_the_old_one(stash: FakeStash) -> None:
     folders = list(secret_session._key_folders)
-    _key_secret(stash)
     assert ns.login(P, quiet=True)["account"]["kind"] == "service_account"
     first = session_module.settings().credentials_file
     assert first is not None and first.exists()
@@ -184,114 +289,62 @@ def test_a_new_login_replaces_the_old_one(stash: FakeStash) -> None:
     assert found["account"]["kind"] == "service_account"
     assert session_module.settings().use_personal_token is False
     mine = [f for f in secret_session._key_folders if f not in folders]
-    assert len(mine) == 1 and mine[0].exists()
-
-
-def test_a_failed_second_login_keeps_the_first_one_working(
-    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _key_secret(stash)
-    ns.login(P, quiet=True)
-    before = session_module.settings()
-    key_file = before.credentials_file
-    assert key_file is not None
-    folders = list(secret_session._key_folders)
-
-    def refused(project: str) -> str:
-        raise ns.AccessError("cannot push")
-
-    # The second login gets as far as a new key file, then fails.
-    monkeypatch.setattr(push_module, "check", refused)
-    with pytest.raises(ns.AccessError, match="cannot push"):
-        ns.login(P, profile="work", quiet=True)
-    assert session_module.settings() == before
-    assert key_file.exists()  # the session that was restored still works
-    assert secret_session._key_folders == folders  # and no new file is left
-
-
-@pytest.mark.parametrize(
-    ("entries", "match"),
-    [
-        (None, "no key secret sa-key-ns-pipeline in project project-1"),
-        ([Entry("a", "1"), Entry("b", "2")], "must hold one entry"),
-        ([Entry("key", "not json")], "does not hold a service-account key"),
-    ],
-)
-def test_a_missing_or_wrong_key_secret_is_named(
-    stash: FakeStash, entries: list[Entry] | None, match: str
-) -> None:
-    if entries is not None:
-        _key_secret(stash, entries)
-    with pytest.raises(ns.ValidationError, match=match):
-        ns.login(P, quiet=True)
-
-
-def test_a_key_of_another_account_or_name_is_refused(
-    stash: FakeStash, nebius: Nebius
-) -> None:
-    _key_secret(stash)
-    nebius.sa["id"] = "serviceaccount-e00other"
-    with pytest.raises(ns.AccessError, match="does not sign in as"):
-        ns.login(P, quiet=True)
-    nebius.sa["id"] = SA_ID
-    nebius.sa["name"] = "renamed"
-    with pytest.raises(
-        ns.AccessError, match="belongs to the service account"
-    ) as caught:
-        ns.login(P, quiet=True)
-    # The names are fixed, so the advice is to rename the account.
-    assert "--name ns-pipeline" in (caught.value.recovery or "")
-    assert "sa-key-renamed" not in (caught.value.recovery or "")
-    # A refused key leaves the process as you.
-    assert session_module.settings().identity is None
-    assert session_module.settings().project == "project-1"
+    assert len(mine) == 2 and all(f.exists() for f in mine)
 
 
 def test_a_per_call_profile_is_refused_while_acting_as_a_service_account(
     stash: FakeStash,
 ) -> None:
-    _key_secret(stash)
     ns.login(P, quiet=True)
     with pytest.raises(ns.ValidationError, match="service account"):
         session_module.get_sdk("work")
 
 
-def test_a_key_that_expires_soon_warns(
-    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from nebius.api.nebius.iam import v1 as iam
-
-    soon = datetime.now(timezone.utc) + timedelta(days=5)
-
-    class Keys:
-        def __init__(self, sdk: object) -> None:
-            pass
-
-        def get(self, request: object) -> object:
-            key = SimpleNamespace(spec=SimpleNamespace(expires_at=soon))
-            return SimpleNamespace(wait=lambda: key)
-
-    monkeypatch.setattr(iam, "AuthPublicKeyServiceClient", Keys)
-    monkeypatch.setattr(secret_session, "_key_expiry", REAL_KEY_EXPIRY)
-    _key_secret(stash)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        ns.login(P, quiet=True)
-    assert any("rotate it" in str(item.message) for item in caught)
-
-
 # --- handing the identity to a flow job ------------------------------------
 
 
-def _identity(stash: FakeStash | None = None) -> tuple[dict, tuple]:
+def _identity(timeout: float | None = None) -> tuple[ns.Secret, ...]:
     driver = SimpleNamespace(operation="PrefectFlow")
-    return driver_module.Driver._identity_refs(  # type: ignore[arg-type]
-        driver, "project-1", None, None
+    return driver_module.Driver._identity_secrets(driver, None, timeout)  # type: ignore[arg-type]
+
+
+def test_a_flow_job_gets_the_logins_key_as_a_file(stash: FakeStash) -> None:
+    ns.login(P, quiet=True)
+    (item,) = _identity(72 * 3600)  # the default key fits a 72 h flow
+    assert (item.kind, item.env) == ("value", driver_module.KEY_ENV)
+    path = session_module.settings().credentials_file
+    assert path is not None
+    sent = item._resolve(None, P, None)
+    assert path.read_text().encode() in [f.value for f in sent.local]
+    assert "publickey" not in repr(item)
+    assert stash.calls == []  # never stored
+
+
+def test_a_flow_job_longer_than_the_key_is_refused() -> None:
+    ns.login(P, pipeline_key_expiry="12h", quiet=True)
+    assert _identity(12 * 3600)
+    with pytest.raises(ns.ValidationError, match="The login's key") as caught:
+        _identity(24 * 3600)
+    assert "pipeline_key_expiry" in (caught.value.recovery or "")
+
+
+def test_with_personal_token_the_flow_job_gets_your_token_as_a_file(
+    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
+    soon = datetime.now(timezone.utc) + timedelta(hours=11)
+    monkeypatch.setattr(
+        driver_module, "access_token_expiry", lambda profile: soon
     )
-
-
-def _refs(stash: FakeStash | None = None) -> dict[str, str]:
-    return _identity(stash)[0]
+    _personal(monkeypatch)
+    local = _identity(3 * 3600)
+    assert [(item.kind, item.env) for item in local] == [
+        ("value", "NEBIUS_IAM_TOKEN")
+    ]
+    assert "tok" not in repr(local)
+    assert stash.calls == []
+    with pytest.raises(ns.ValidationError, match="The access token"):
+        _identity(24 * 3600)
 
 
 def _personal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -307,31 +360,6 @@ def _personal(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_a_flow_job_gets_the_key_version_by_reference(
-    stash: FakeStash,
-) -> None:
-    version = _key_secret(stash)
-    ns.login(P, quiet=True)
-    created = [c for c in stash.calls if c.startswith("create")]
-    assert _refs() == {driver_module.KEY_ENV: version}
-    # Nothing new was stored: the key is referenced, not copied.
-    assert [c for c in stash.calls if c.startswith("create")] == created
-
-
-def test_a_flow_job_is_refused_when_its_creator_cannot_read_the_key(
-    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _key_secret(stash)
-    ns.login(P, quiet=True)
-
-    def denied(secret_id: str, version_id: str | None) -> object:
-        raise ns.AccessError("denied")
-
-    monkeypatch.setattr(stash, "payload", denied)
-    with pytest.raises(ns.AccessError, match="cannot read its own key"):
-        _refs()
-
-
 def test_a_flow_job_started_as_you_is_refused_by_default(
     stash: FakeStash, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -341,115 +369,34 @@ def test_a_flow_job_started_as_you_is_refused_by_default(
     assert stash.secrets == {}
 
 
-def test_with_personal_token_the_flow_job_gets_your_token_as_a_file(
-    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
-    _personal(monkeypatch)
-    refs, local = _identity()
-    assert refs == {}
-    assert [(item.kind, item.env) for item in local] == [
-        ("value", "NEBIUS_IAM_TOKEN")
-    ]
-    assert "tok" not in repr(local)
-    assert stash.secrets == {}  # no ns-flow-token-* secret any more
-
-
 def test_a_dry_run_says_who_would_create_the_job(stash: FakeStash) -> None:
     job = ns.Job(command=["true"], image="busybox:1.37", timeout="10m")
     assert job.dry_run()["created_as"]["source"] == "profile"
-    _key_secret(stash)
     ns.login(P, quiet=True)
     assert job.dry_run()["created_as"] == {
         "source": "service_account",
-        "detail": "sa-key-ns-pipeline",
+        "detail": "a temporary key",
     }
-
-
-def test_a_key_stored_as_binary_cannot_be_handed_to_a_flow_job(
-    stash: FakeStash,
-) -> None:
-    _key_secret(stash, [Entry("key", KEY.encode())])
-    ns.login(P, quiet=True)  # fine here
-    with pytest.raises(ns.ValidationError, match="stores the key as binary"):
-        _refs()
 
 
 # --- two identities: run as the account, push as the person ---------------
 
 
-def test_images_are_pushed_through_the_person_who_signed_in(
-    stash: FakeStash,
-) -> None:
-    _key_secret(stash)
+def test_images_push_with_the_push_accounts_own_key() -> None:
     found = ns.login(P, quiet=True)
     assert found["account"]["kind"] == "service_account"  # jobs
-    assert found["push"]["kind"] == "user"  # image builds
-    assert session_module.push_sdk() is LAUNCHER
-    assert session_module.settings().launcher == session_module.Launcher()
+    assert found["push"]["kind"] == "user"  # who signed in
+    minted = push_module.mint(None, P)
+    assert (minted.token, minted.who) == (
+        "tok",
+        "service account image-pusher",
+    )
 
 
-def test_as_you_jobs_and_pushes_are_the_same_account() -> None:
+def test_as_you_jobs_and_pushes_are_the_same_account(nebius: Nebius) -> None:
     found = _me()
-    assert "push" not in found
+    assert "push" not in found and nebius.made == []
     assert session_module.push_sdk() is not LAUNCHER
-
-
-def test_login_fails_when_images_could_not_be_pushed(
-    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def refused(project: str) -> str:
-        raise ns.AccessError("me cannot push as image-pusher")
-
-    monkeypatch.setattr(push_module, "check", refused)
-    _key_secret(stash)
-    with pytest.raises(ns.AccessError, match="cannot push as image-pusher"):
-        ns.login(P, quiet=True)
-    # The process stays you, as after a key that does not check out.
-    assert session_module.settings().identity is None
-    with pytest.raises(ns.AccessError, match="cannot push"):
-        _me()
-
-
-def test_a_flow_job_is_refused_when_the_key_expires_before_its_timeout(
-    stash: FakeStash,
-) -> None:
-    version = _key_secret(stash)
-    ns.login(P, quiet=True)
-    soon = datetime.now(timezone.utc) + timedelta(hours=5)
-    current = session_module.settings()
-    session_module.configure(
-        credentials_file=current.credentials_file,
-        project=current.project,
-        identity=current.identity,
-        key_version=current.key_version,
-        key_expires=soon,
-    )
-    driver = SimpleNamespace(operation="PrefectFlow")
-    refs = driver_module.Driver._identity_refs  # type: ignore[arg-type]
-    with pytest.raises(ns.ValidationError, match="The key in sa-key"):
-        refs(driver, "project-1", None, None, 24 * 3600)
-    assert refs(driver, "project-1", None, None, 3600) == (
-        {driver_module.KEY_ENV: version},
-        (),
-    )
-
-
-def test_a_flow_job_as_you_is_refused_when_the_token_ends_first(
-    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
-    soon = datetime.now(timezone.utc) + timedelta(hours=11)
-    monkeypatch.setattr(
-        driver_module, "access_token_expiry", lambda profile: soon
-    )
-    _personal(monkeypatch)
-    driver = SimpleNamespace(operation="PrefectFlow")
-    refs = driver_module.Driver._identity_refs  # type: ignore[arg-type]
-    with pytest.raises(ns.ValidationError, match="The access token"):
-        refs(driver, "project-1", None, None, 24 * 3600)
-    found, local = refs(driver, "project-1", None, None, 3 * 3600)
-    assert found == {} and [item.env for item in local] == ["NEBIUS_IAM_TOKEN"]
 
 
 def test_a_flow_run_here_as_you_warns(
@@ -469,7 +416,6 @@ def test_a_flow_run_here_as_you_warns(
 def test_flows_run_as_a_service_account_do_not_warn(
     stash: FakeStash,
 ) -> None:
-    _key_secret(stash)
     ns.login(P, quiet=True)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -489,62 +435,6 @@ def test_personal_token_warns_once_at_login(stash: FakeStash) -> None:
         ns.login(P, use_personal_token=True, quiet=True)
 
 
-def test_the_push_check_is_for_the_logins_project(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    asked: list[str] = []
-    monkeypatch.setattr(
-        push_module, "check", lambda project: asked.append(project) or "ok"
-    )
-    found = _me("project-other")
-    assert asked == ["project-other"]
-    assert session_module.settings().project == "project-other"
-    assert found["image_pusher"] == "ok"
-
-
-def test_a_key_whose_expiry_cannot_be_read_warns(
-    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        secret_session, "_key_expiry", lambda kid: (None, False)
-    )
-    _key_secret(stash)
-    with pytest.warns(UserWarning, match="Could not read when"):
-        ns.login(P, quiet=True)
-
-
-def test_a_failed_login_changes_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def refused(project: str) -> str:
-        raise ns.AccessError("cannot push")
-
-    monkeypatch.setattr(push_module, "check", refused)
-    before = session_module.settings()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")  # and no personal-token warning
-        with pytest.raises(ns.AccessError, match="cannot push"):
-            ns.login(P, use_personal_token=True, quiet=True)
-    assert session_module.settings() == before
-    assert session_module.settings().use_personal_token is False
-
-
-def test_a_refused_key_leaves_no_file_and_a_login_keeps_one(
-    stash: FakeStash, nebius: Nebius
-) -> None:
-    before = list(secret_session._key_folders)
-    _key_secret(stash)
-    nebius.sa["id"] = "serviceaccount-e00other"
-    with pytest.raises(ns.AccessError, match="does not sign in as"):
-        ns.login(P, quiet=True)
-    assert secret_session._key_folders == before  # nothing left on disk
-    nebius.sa["id"] = SA_ID
-    ns.login(P, quiet=True)  # a login that failed can be tried again
-    ns.login(P, quiet=True)
-    mine = [f for f in secret_session._key_folders if f not in before]
-    assert len(mine) == 1 and mine[0].exists()
-
-
 def test_a_forked_child_does_not_remove_its_parents_key_file(
     tmp_path: Path,
 ) -> None:
@@ -554,42 +444,6 @@ def test_a_forked_child_does_not_remove_its_parents_key_file(
     assert folder.exists()
     secret_session._remove_if_mine(folder, owner=os.getpid())
     assert not folder.exists()
-
-
-def test_a_flow_job_is_told_the_key_version_only_as_a_service_account(
-    stash: FakeStash,
-) -> None:
-    assert driver_module.identity_env() == {}
-    version = _key_secret(stash)
-    ns.login(P, quiet=True)
-    assert driver_module.identity_env() == {
-        driver_module.KEY_VERSION_ENV: version
-    }
-
-
-def test_a_failed_login_as_the_pipeline_account_changes_nothing(
-    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    before = session_module.settings()
-    folders = list(secret_session._key_folders)
-    with pytest.raises(ns.ValidationError, match="no key secret") as caught:
-        ns.login(P, quiet=True)
-    assert "new_project.sh" in (caught.value.recovery or "")
-    assert "use_personal_token=True" in (caught.value.recovery or "")
-    assert session_module.settings() == before
-
-    # The key checks out, but images could not be pushed: the same.
-    _key_secret(stash)
-
-    def refused(project: str) -> str:
-        raise ns.AccessError("cannot push")
-
-    monkeypatch.setattr(push_module, "check", refused)
-    with pytest.raises(ns.AccessError, match="cannot push"):
-        ns.login(P, quiet=True)
-    assert session_module.settings() == before
-    assert before.login is None
-    assert secret_session._key_folders == folders  # its key file is gone
 
 
 def test_login_takes_no_account_names() -> None:
@@ -637,18 +491,12 @@ def test_login_needs_a_project_or_a_profile(
 
 
 def test_profile_runs_as_ns_pipeline_in_the_profiles_project(
-    stash: FakeStash, monkeypatch: pytest.MonkeyPatch
+    nebius: Nebius, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked = _profile_gives(monkeypatch, "project-1")
-    checked: list[str] = []
-    monkeypatch.setattr(
-        push_module, "check", lambda project: checked.append(project) or "ok"
-    )
-    _key_secret(stash)
     found = ns.login(profile="work", quiet=True)
     assert found["account"]["kind"] == "service_account"
     assert session_module.settings().project == "project-1"
-    assert checked == ["project-1"]  # the push check is for that project
     assert asked[0] == "work"  # the project came from that profile
 
 
@@ -662,13 +510,13 @@ def test_profile_selects_the_cli_profile_and_its_project(
     assert set(asked) == {"work"}
 
 
-def test_project_overrides_the_profiles(
-    monkeypatch: pytest.MonkeyPatch,
+def test_project_and_profile_are_never_given_together(
+    nebius: Nebius,
 ) -> None:
-    _profile_gives(monkeypatch, "project-profile")
-    _me("project-other", profile="work")
-    current = session_module.settings()
-    assert (current.profile, current.project) == ("work", "project-other")
+    before = session_module.settings()
+    with pytest.raises(ns.ValidationError, match="one of the two"):
+        ns.login(P, profile="work", quiet=True)
+    assert session_module.settings() == before and nebius.made == []
 
 
 def test_login_without_any_project_says_what_to_do(
@@ -686,10 +534,3 @@ def test_login_without_any_project_says_what_to_do(
             ns.ValidationError, match="project is a project id"
         ):
             ns.login(bad)  # type: ignore[arg-type]
-
-
-def test_whoami_shows_who_images_push_as(stash: FakeStash) -> None:
-    _key_secret(stash)
-    found = ns.login(P, quiet=True)
-    assert found["account"]["name"] == "ns-pipeline"
-    assert found["image_pusher"] == "service account image-pusher"

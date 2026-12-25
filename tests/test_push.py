@@ -2,17 +2,19 @@
 
 One row per case: who pushes (a person or a service account), whether
 the project has image-pusher (found, absent, or the lookup failed), and
-which way to its token works (its key in sa-key-image-pusher, or
-impersonation).
+whether the person may impersonate it. After ns.login(project=...), the
+key that the login made decides instead.
 """
 
-import json
-from datetime import datetime, timezone
+import dataclasses
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import nebius_serverless as ns
-from nebius_serverless.core import push
+from nebius_serverless.core import keys, push
 from nebius_serverless.core import session as session_module
 
 WHEN = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
@@ -20,11 +22,9 @@ PUSHER_ID = "serviceaccount-e00pusher"
 PERSON = {"kind": "user", "id": "useraccount-e00me", "name": "me"}
 ROBOT = {"kind": "service_account", "id": "serviceaccount-e00ci", "name": "ci"}
 
-FOUND = push.Pusher(PUSHER_ID)
-ABSENT = push.Pusher(None, "no image-pusher service account")
-UNKNOWN = push.Pusher(None, "PERMISSION_DENIED", known=False)
-KEY_OK = (("key-token", WHEN), "")
-KEY_NONE = (None, "you may not read sa-key-image-pusher")
+FOUND = push.Account(PUSHER_ID)
+ABSENT = push.Account(None, "no image-pusher service account")
+UNKNOWN = push.Account(None, "PERMISSION_DENIED", known=False)
 
 
 class World:
@@ -33,13 +33,11 @@ class World:
     def __init__(
         self,
         account: dict[str, str],
-        pusher: push.Pusher,
-        key: tuple[object, str],
+        pusher: push.Account,
         impersonates: bool,
     ) -> None:
         self.account = account
         self.pusher = pusher
-        self.key = key
         self.impersonates = impersonates
         self.exchanged = 0
 
@@ -51,49 +49,63 @@ class World:
         return ("pusher-token", WHEN) if self.impersonates else None
 
 
+def _session(monkeypatch: pytest.MonkeyPatch, **changes: object) -> None:
+    monkeypatch.setattr(
+        session_module,
+        "_settings",
+        dataclasses.replace(session_module.Settings(), **changes),  # type: ignore[arg-type]
+    )
+
+
 def _world(
     monkeypatch: pytest.MonkeyPatch,
     account: dict[str, str],
-    pusher: push.Pusher,
-    key: tuple[object, str] = KEY_NONE,
+    pusher: push.Account,
     impersonates: bool = False,
     personal: bool = False,
 ) -> World:
-    world = World(account, pusher, key, impersonates)
-    monkeypatch.setattr(push, "_personal", lambda: personal)
+    world = World(account, pusher, impersonates)
+    _session(monkeypatch, use_personal_token=personal)
     monkeypatch.setattr(session_module, "push_sdk", lambda profile=None: 1)
     monkeypatch.setattr(push, "_account_of", lambda sdk: world.account)
-    monkeypatch.setattr(push, "find_pusher", lambda sdk, p, n: world.pusher)
-    monkeypatch.setattr(push, "key_token", lambda sdk, p, i, n: world.key)
+    monkeypatch.setattr(push, "find_account", lambda sdk, p, n: world.pusher)
     monkeypatch.setattr(push, "token", lambda sdk: ("own-token", WHEN))
     monkeypatch.setattr(push, "impersonate", world.impersonate)
     return world
 
 
-@pytest.mark.parametrize(
-    ("account", "pusher", "key", "impersonates", "token", "who"),
-    [
-        # image-pusher's key wins, for a person and a service account.
-        (PERSON, FOUND, KEY_OK, False, "key-token", "key in sa-key"),
-        (ROBOT, FOUND, KEY_OK, False, "key-token", "key in sa-key"),
-        # No key to read: an admin impersonates image-pusher.
-        (PERSON, FOUND, KEY_NONE, True, "pusher-token", "through me"),
-    ],
-)
-def test_a_build_pushes_with(
-    monkeypatch: pytest.MonkeyPatch,
-    account: dict[str, str],
-    pusher: push.Pusher,
-    key: tuple[object, str],
-    impersonates: bool,
-    token: str,
-    who: str,
+def test_a_build_pushes_with_the_key_the_login_made(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _world(monkeypatch, account, pusher, key, impersonates)
+    key = tmp_path / "key.json"
+    monkeypatch.setattr(keys, "key_token", lambda path: (path.name, WHEN))
+    now = datetime.now(timezone.utc)
+    end = now + timedelta(hours=2)
+    _session(monkeypatch, pusher_file=key, pusher_expires=end)
     minted = push.mint(None, "project-1")
-    assert minted.token == token
-    assert who in minted.who
-    assert minted.token not in repr(minted)
+    assert (minted.token, minted.who) == (
+        "key.json",
+        "service account image-pusher",
+    )
+    assert "key until" in push.describe(None, "project-1")
+    # Its time is over: refused, with what to do.
+    _session(monkeypatch, pusher_file=key, pusher_expires=now)
+    with pytest.raises(ns.AccessError, match="has expired") as caught:
+        push.mint(None, "project-1")
+    assert "pusher_key_expiry" in (caught.value.recovery or "")
+    assert push.describe(None, "project-1").startswith("nobody")
+
+
+def test_an_admin_pushes_as_image_pusher(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Also in personal token mode: the own token only where it must.
+    for personal in (False, True):
+        _world(monkeypatch, PERSON, FOUND, True, personal)
+        minted = push.mint(None, "project-1")
+        assert minted.token == "pusher-token"
+        assert "through me" in minted.who
+        assert minted.token not in repr(minted)
 
 
 @pytest.mark.parametrize(
@@ -101,10 +113,10 @@ def test_a_build_pushes_with(
     [
         # The lookup failed: never the person's own token.
         (PERSON, UNKNOWN, True, "Could not look up image-pusher"),
-        # image-pusher exists, no key to read, impersonation refused.
-        (PERSON, FOUND, False, "needs the admin role"),
-        # A service account without the key: it may not impersonate.
-        (ROBOT, FOUND, True, "a service account may not impersonate"),
+        # image-pusher exists, impersonation refused: not by default.
+        (PERSON, FOUND, False, "you may not act as image-pusher"),
+        # A service account, such as a flow job: never.
+        (ROBOT, FOUND, True, "not pushed as a service account"),
         # A service account and no image-pusher: never its own token.
         (ROBOT, ABSENT, True, "not pushed as a service account"),
         # A person and no image-pusher: not by default.
@@ -114,11 +126,11 @@ def test_a_build_pushes_with(
 def test_a_build_is_refused(
     monkeypatch: pytest.MonkeyPatch,
     account: dict[str, str],
-    pusher: push.Pusher,
+    pusher: push.Account,
     impersonates: bool,
     match: str,
 ) -> None:
-    world = _world(monkeypatch, account, pusher, KEY_NONE, impersonates)
+    world = _world(monkeypatch, account, pusher, impersonates)
     with pytest.raises(ns.AccessError, match=match):
         push.mint(None, "project-1")
     if account is ROBOT:
@@ -130,8 +142,7 @@ def test_a_dry_run_says_who_would_push(
 ) -> None:
     _world(monkeypatch, PERSON, FOUND)
     assert push.describe(None, "project-1") == (
-        "service account image-pusher (key in sa-key-image-pusher, or "
-        "through me)"
+        "service account image-pusher (through me)"
     )
     _world(monkeypatch, ROBOT, ABSENT)
     assert push.describe(None, "project-1").startswith("nobody")
@@ -139,107 +150,99 @@ def test_a_dry_run_says_who_would_push(
     assert push.describe(None, "project-1").startswith("nobody")
 
 
-def _key(owner: str) -> str:
-    return json.dumps({"subject-credentials": {"kid": "k", "sub": owner}})
-
-
-@pytest.mark.parametrize(
-    ("text", "match"),
-    [
-        (_key("serviceaccount-e00other"), "is not image-pusher's"),
-        ("not a key", "does not hold a service-account key"),
-    ],
-)
-def test_a_wrong_key_is_never_used(
-    monkeypatch: pytest.MonkeyPatch, text: str, match: str
-) -> None:
-    opened: list[object] = []
-    monkeypatch.setattr(push, "_read_key", lambda sdk, p, s: (text, ""))
-    monkeypatch.setattr(
-        "nebius_serverless.core.sdk_transport.open_sdk",
-        lambda *a, **k: opened.append(a),
-    )
-    found, why = push.key_token(1, "project-1", PUSHER_ID, "image-pusher")
-    assert found is None and match in why
-    assert opened == []  # checked before the key is used
-
-
-def test_a_missing_key_secret_says_so(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        push,
-        "_read_key",
-        lambda sdk, p, s: (None, "there is no sa-key-image-pusher"),
-    )
-    assert push.key_token(1, "project-1", PUSHER_ID, "image-pusher") == (
-        None,
-        "there is no sa-key-image-pusher",
-    )
-
-
-@pytest.mark.parametrize(
-    ("pusher", "match"),
-    [
-        # No image-pusher in the project: no failure at login.
-        (ABSENT, None),
-        # The lookup failed: the login fails.
-        (UNKNOWN, "Could not look up"),
-        # The account exists but gives no token: the login fails.
-        (FOUND, "needs the admin role"),
-    ],
-)
-def test_the_login_check(
-    monkeypatch: pytest.MonkeyPatch,
-    pusher: push.Pusher,
-    match: str | None,
-) -> None:
-    _world(monkeypatch, PERSON, pusher)
-    if match is None:
-        assert push.check("project-1").startswith("nobody: no image-pusher")
-    else:
-        with pytest.raises(ns.AccessError, match=match):
-            push.check("project-1")
-
-
 def test_the_push_account_has_one_name() -> None:
-    assert push.pusher_name() == "image-pusher"
+    assert session_module.PUSHER_ACCOUNT == "image-pusher"
     assert session_module.PIPELINE_ACCOUNT == "ns-pipeline"
 
 
-def test_with_personal_token_a_person_pushes_where_there_is_no_pusher(
+def test_with_personal_token_a_person_pushes_with_their_own(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _world(monkeypatch, PERSON, ABSENT, personal=True)
     minted = push.mint(None, "project-1")
     assert minted.token == "own-token"
     assert minted.who == "me (no image-pusher service account; personal token)"
-    # Where image-pusher exists, the personal token changes nothing.
+    # image-pusher exists, but the person is not an admin.
     world = _world(monkeypatch, PERSON, FOUND, personal=True)
-    with pytest.raises(ns.AccessError, match="needs the admin role"):
-        push.mint(None, "project-1")
-    assert world.exchanged == 1
-
-
-def test_one_rule_names_every_key_secret() -> None:
-    from nebius_serverless.secrets.session import key_secret_name
-
-    assert push.key_secret("Team_Pusher") == "sa-key-team-pusher"
-    assert key_secret_name("Team_Pusher") == push.key_secret("Team_Pusher")
+    minted = push.mint(None, "project-1")
+    assert minted.token == "own-token" and world.exchanged == 1
+    assert "you may not act as image-pusher" in minted.who
 
 
 def test_after_a_service_account_login_the_advice_is_the_pusher_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import dataclasses
-
     _world(monkeypatch, PERSON, ABSENT)
-    monkeypatch.setattr(
-        session_module,
-        "_settings",
-        dataclasses.replace(session_module.settings(), key_version="v1"),
-    )
+    _session(monkeypatch, identity=("service_account", "a temporary key"))
     with pytest.raises(ns.AccessError) as caught:
         push.mint(None, "project-1")
     assert "use_personal_token" not in (caught.value.recovery or "")
     assert "use_personal_token" not in push.describe(None, "project-1")
+
+
+class Refused(Exception):
+    def __init__(self, code: str) -> None:
+        self.status = SimpleNamespace(code=SimpleNamespace(name=code))
+
+
+@pytest.mark.parametrize(
+    ("fails", "code", "expected"),
+    [
+        ("", "", push.Account(PUSHER_ID, home="project-accounts")),
+        ("home", "NOT_FOUND", push.Account(None, "no project team-accounts")),
+        (
+            "account",
+            "NOT_FOUND",
+            push.Account(
+                None, "no image-pusher service account in team-accounts"
+            ),
+        ),
+        # The project itself, or no answer: not known, never "absent".
+        ("own", "NOT_FOUND", push.Account(None, "NOT_FOUND", known=False)),
+        ("home", "INTERNAL", push.Account(None, "INTERNAL", known=False)),
+    ],
+)
+def test_the_accounts_are_in_the_projects_own_accounts_project(
+    monkeypatch: pytest.MonkeyPatch,
+    fails: str,
+    code: str,
+    expected: push.Account,
+) -> None:
+    from nebius.aio import service_error
+    from nebius.api.nebius.iam import v1, v2
+
+    def answer(step: str, ident: str, name: str) -> object:
+        def wait() -> object:
+            if step == fails:
+                raise Refused(code)
+            meta = SimpleNamespace(id=ident, name=name, parent_id="tenant-1")
+            return SimpleNamespace(metadata=meta)
+
+        return SimpleNamespace(wait=wait)
+
+    class Projects:
+        def __init__(self, sdk: object) -> None:
+            pass
+
+        def get(self, request: v2.GetProjectRequest) -> object:
+            return answer("own", request.id, "team")
+
+        def get_by_name(self, request: v2.GetProjectByNameRequest) -> object:
+            asked = (request.parent_id, request.name)
+            assert asked == ("tenant-1", "team-accounts")
+            return answer("home", "project-accounts", "team-accounts")
+
+    class Accounts:
+        def __init__(self, sdk: object) -> None:
+            pass
+
+        def get_by_name(
+            self, request: v1.GetServiceAccountByNameRequest
+        ) -> object:
+            assert request.parent_id == "project-accounts"
+            return answer("account", PUSHER_ID, request.name)
+
+    monkeypatch.setattr(service_error, "RequestError", Refused)
+    monkeypatch.setattr(v2, "ProjectServiceClient", Projects)
+    monkeypatch.setattr(v1, "ServiceAccountServiceClient", Accounts)
+    assert push.find_account(1, "project-1", "image-pusher") == expected

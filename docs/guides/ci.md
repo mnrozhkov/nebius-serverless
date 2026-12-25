@@ -26,13 +26,15 @@ jobs:
 # train.py
 import nebius_serverless as ns
 
-ns.login(profile="ci")  # the profile's project; reads sa-key-ns-pipeline as "ci"
+ns.login(profile="ci")  # the profile's project; makes temporary keys as "ci"
 job = ns.Job(command=["python", "train.py"], image="…", gpu="h100", timeout="2h")
 job.create()
 job.wait()
 ```
 
-The CI profile is a small account that only reads keys: `ns.login(profile="ci")` works in the profile's project (its `--parent-id`), reads `sa-key-ns-pipeline` as `ci` and runs as `ns-pipeline`, so rotating that key needs no change in CI. Grant the `ci` account `secretstash.payload-viewer` on `sa-key-ns-pipeline`, and on `sa-key-image-pusher` too: the login checks that images could be pushed, and fails otherwise. To run as the profile's own account instead, do not call `login`, and make `ci` the active profile (`nebius profile activate ci`) or pass `profile="ci"` on the call.
+`ns.login(profile="ci")` works in the profile's project (its `--parent-id`), makes temporary keys of `ns-pipeline` and `image-pusher` as `ci`, and runs as `ns-pipeline`. For that the `ci` account must be in `ns-pipeline-users` and `ns-developers` ([Set up a project](project-setup.md)). Its own key is stored in CI, so give it an expiry.
+
+Without that, do not call `login`: run as the profile's own account (`editor` on the project). Make `ci` the active profile (`nebius profile activate ci`), or pass `profile="ci"` on the call. It then builds no images (use ones built before), and a remote flow it starts gets an access token, so it must end within 12 hours.
 
 A short-lived token works too: set `NEBIUS_IAM_TOKEN` and pass `project=`; no `login` call is needed.
 
