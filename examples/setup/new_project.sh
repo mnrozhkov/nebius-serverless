@@ -2,18 +2,18 @@
 # Set up a Nebius project for nebius_serverless, as an admin of its tenant.
 #
 # In the project:
-#   ns-developers        group of the people who run ns: editor
 #   ns-pipeline-runners  group of ns-pipeline: editor
 #   ns-image-pushers     group of image-pusher: registry.editor on
 #                        generated-images only
 # In a new project "<project's name>-accounts", which holds only the accounts:
 #   ns-pipeline          service account that ns.login(project=...) runs as
 #   image-pusher         service account that image builds push as
-#   ns-pipeline-users    group of the same people: admin there, so ns.login can
-#                        make temporary keys of the two accounts for them
+#   ns-pipeline-users    group of the people who run pipelines: admin there, so
+#                        ns.login can make temporary keys of the accounts for them
 #
 # Usage: new_project.sh <project-id> [member-id ...]
-#   member-id: useraccount-... of each person.
+#   member-id: useraccount-... of each person. They also need editor on the
+#   project itself, which this script does not give.
 #
 # It makes no keys. Safe to run again: what exists is kept, and only what is
 # missing is made. Details: docs/guides/project-setup.md
@@ -96,13 +96,10 @@ else
   say "exists  project $NAME"
 fi
 
-# 2. People: editor here, admin where the accounts are
-DEVS=$(group "$PROJECT" ns-developers)
-permit "$DEVS" "$PROJECT" editor
+# 2. People: admin where the accounts are
 USERS=$(group "$ACCOUNTS" ns-pipeline-users)
 permit "$USERS" "$ACCOUNTS" admin
 for person in "$@"; do
-  member "$DEVS" "$person"
   member "$USERS" "$person"
 done
 

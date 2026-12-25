@@ -40,7 +40,6 @@ person's token (12 hours at most). Good for a first look, not for a team.
 
 `new_project.sh` makes, without any key:
 
-- `ns-developers`: `editor` on the project.
 - `<project's name>-accounts`, a project with only the two accounts, and
   its group `ns-pipeline-users`: `admin` there.
 - The pipeline account `ns-pipeline`, group `ns-pipeline-runners`:
@@ -64,15 +63,15 @@ refused.
 
 ### 4. CI
 
-Give CI its own account with a CLI profile, in `ns-developers` and
-`ns-pipeline-users`.
+Give CI its own account with a CLI profile, in `ns-pipeline-users` and
+with `editor` on the project.
 `ns.login(profile="ci")` then makes the keys as that account and runs as
 `ns-pipeline`. Without that, CI runs as its own account: prebuilt
 images, and remote flows of 12 hours at most.
 
 ### 5. Offboard
 
-- Someone leaves: remove them from both groups. Keys they made end within
+- Someone leaves: remove them from `ns-pipeline-users`. Keys they made end within
   their lifetime; delete them to stop them sooner.
 - Never keep static registry keys, or a service account in the
   tenant-wide `editors` group.

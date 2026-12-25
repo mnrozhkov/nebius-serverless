@@ -15,13 +15,12 @@ examples/setup/new_project.sh project-… useraccount-… useraccount-…
 It makes a second project, `<project's name>-accounts`, that holds only the
 two service accounts. People need the `admin` role to make keys of a
 service account, and Nebius checks it on the project the account is in. So
-the people who run pipelines are admins of that small project, and only
+the people who run pipelines are admins of that small project, and stay
 editors of the real one:
 
 | Group | In | Members | Role |
 | --- | --- | --- | --- |
-| `ns-developers` | the project | people | `editor` on the project |
-| `ns-pipeline-users` | the accounts project | the same people | `admin` on the accounts project |
+| `ns-pipeline-users` | the accounts project | people who run pipelines | `admin` on the accounts project |
 | `ns-pipeline-runners` | the project | `ns-pipeline` | `editor` on the project |
 | `ns-image-pushers` | the project | `image-pusher` | `registry.editor` on `generated-images` |
 
@@ -65,14 +64,9 @@ resource)*.
 ## 1. Developers
 
 People who run ns need `editor` on the project (Serverless AI has no
-narrower role). Skip this if they already have it.
-
-```bash
-DEVS=$(nebius iam group create --parent-id $PROJECT --name ns-developers \
-  --format json | jq -r .metadata.id)
-nebius iam access-permit create --parent-id $DEVS --resource-id $PROJECT --role editor
-nebius iam group-membership create --parent-id $DEVS --member-id useraccount-…   # each person
-```
+narrower role). Most have it already, for example through a tenant group
+such as `editors`. If someone does not, give it the way your tenant gives
+people access to projects; the script leaves that to you.
 
 Nothing else is needed for the task bucket: ns reads and writes it with
 the signed-in identity's token, so nobody needs an Object Storage access
@@ -128,16 +122,15 @@ PREFECT=$(nebius secretstash secret create --parent-id $PROJECT --name prefect \
   --format json | jq -r .metadata.id)
 
 for secret in $MLFLOW $PREFECT; do
-  for group in $RUNNERS $DEVS; do
-    nebius iam access-permit create --parent-id $group --resource-id $secret \
-      --role secretstash.payload-viewer
-  done
+  nebius iam access-permit create --parent-id $RUNNERS --resource-id $secret \
+    --role secretstash.payload-viewer
 done
 ```
 
 Nebius resolves a job's secret references at start on behalf of whoever
-created the job, so the account that creates jobs (a developer, or the
-pipeline account) needs this right on every secret its tasks use.
+created the job, so the account that creates jobs needs this right on every
+secret its tasks use: `ns-pipeline`, and also a person who creates such jobs
+as themselves.
 
 Personal or short-lived values do not need SecretStash at all:
 `ns.Secret.from_value(...)` and `ns.Secret.from_file(...)` send them with

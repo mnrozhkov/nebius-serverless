@@ -32,7 +32,7 @@ job.create()
 job.wait()
 ```
 
-`ns.login(profile="ci")` works in the profile's project (its `--parent-id`), makes temporary keys of `ns-pipeline` and `image-pusher` as `ci`, and runs as `ns-pipeline`. For that the `ci` account must be in `ns-pipeline-users` and `ns-developers` ([Set up a project](project-setup.md)). Its own key is stored in CI, so give it an expiry.
+`ns.login(profile="ci")` works in the profile's project (its `--parent-id`), makes temporary keys of `ns-pipeline` and `image-pusher` as `ci`, and runs as `ns-pipeline`. For that the `ci` account must be in `ns-pipeline-users` and have `editor` on the project ([Set up a project](project-setup.md)). Its own key is stored in CI, so give it an expiry.
 
 Without that, do not call `login`: run as the profile's own account (`editor` on the project). Make `ci` the active profile (`nebius profile activate ci`), or pass `profile="ci"` on the call. It then builds no images (use ones built before), and a remote flow it starts gets an access token, so it must end within 12 hours.
 
