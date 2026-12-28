@@ -1040,7 +1040,7 @@ def test_a_flow_with_a_token_may_run_until_your_login_ends(
         long.submit()
 
 
-def test_a_remote_flow_as_you_is_refused_without_personal_token(
+def test_a_remote_flow_without_a_login_warns_and_starts(
     backend: FakeBackend,
     transport: RunningTransport,
     credentials: list[dict[str, str]],
@@ -1053,16 +1053,39 @@ def test_a_remote_flow_as_you_is_refused_without_personal_token(
             session_module.settings(), use_personal_token=False
         ),
     )
-    flow = PrefectFlow(pipeline, flow_name="f", api_url=API, timeout="1h")
+    transport.run = False
+    ends = datetime.now(timezone.utc) + timedelta(hours=4, seconds=30)
+    monkeypatch.setattr(driver_module, "access_token_expiry", lambda p: ends)
+    flow = PrefectFlow(pipeline, flow_name="f", api_url=API)
+    with pytest.warns(UserWarning, match="gets your own access token") as said:
+        flow.submit()
+    assert len([w for w in said if "own access" in str(w.message)]) == 1
+    assert len(transport.bodies) == 1
+    spec = transport.bodies[0]["spec"]
+    assert spec["timeout_seconds"] == 239 * 60  # type: ignore[index]
+
+
+def test_a_login_that_does_not_work_leaves_no_prefect_run(
+    backend: FakeBackend,
+    transport: RunningTransport,
+    credentials: list[dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def rejected(sdk: object) -> dict[str, object]:
+        raise ns.AccessError("Nebius did not accept these credentials.")
+
     runs: list[object] = []
     monkeypatch.setattr(
         login_module, "create_flow_run", lambda *args: runs.append(args)
     )
-    with pytest.raises(ns.ValidationError, match="off by default") as caught:
-        flow.submit()
-    assert "use_personal_token=True" in (caught.value.recovery or "")
-    # Refused before anything was built, stored or created: no Prefect
-    # flow run either.
-    assert credentials == []
-    assert transport.bodies == []
-    assert runs == []
+    monkeypatch.setattr(account_module, "_account", rejected)
+    monkeypatch.setattr(
+        session_module,
+        "_settings",
+        dataclasses.replace(
+            session_module.settings(), use_personal_token=False
+        ),
+    )
+    with pytest.raises(ns.AccessError):
+        PrefectFlow(pipeline, flow_name="f", api_url=API).submit()
+    assert (credentials, transport.bodies, runs) == ([], [], [])

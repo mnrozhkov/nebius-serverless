@@ -509,13 +509,33 @@ def _personal(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_a_flow_job_started_as_you_is_refused_by_default(
+def test_a_flow_job_started_as_you_gets_your_token_as_a_file(
     stash: FakeStash, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(driver_module, "access_token", lambda profile: "tok")
-    with pytest.raises(ns.ValidationError, match="off by default"):
-        _identity()
+    (item,) = _identity()
+    assert (item.kind, item.env) == ("value", "NEBIUS_IAM_TOKEN")
     assert stash.secrets == {}
+
+
+def test_only_a_remote_flow_as_you_warns_about_your_token(
+    nebius: Nebius, recwarn: pytest.WarningsRecorder
+) -> None:
+    def warned() -> list[str]:
+        driver_module._warn_that_your_token_is_sent(None)
+        found = [str(item.message) for item in recwarn]
+        recwarn.clear()
+        return found
+
+    (text,) = warned()  # no ns.login
+    assert "runs as you (me)" in text and "ns.login()" in text
+    _me()  # its login has warned
+    recwarn.clear()
+    assert warned() == []
+    ns.login(P, quiet=True)
+    assert warned() == []
+    ns.login(P, pipeline_key_expiry="72h", quiet=True)
+    assert warned() == []
 
 
 def test_a_dry_run_says_who_would_create_the_job(stash: FakeStash) -> None:

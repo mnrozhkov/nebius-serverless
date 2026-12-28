@@ -94,11 +94,11 @@ class PrefectFlow:
     which ends with your Nebius login (12 hours after you signed in, at
     most) and which it cannot renew. With
     ``ns.login(..., pipeline_key_expiry="72h")`` it gets the login's
-    temporary key and renews its own tokens. Started as you, it needs
-    ``ns.login(use_personal_token=True)``: it then gets your access token.
-    Each goes to the job as an injected file, stored nowhere else.
-    ``submit`` refuses a flow job whose
-    timeout outlives it. Without ``use_personal_token`` it is refused. The
+    temporary key and renews its own tokens. Started as you, without
+    ``ns.login`` or with ``use_personal_token=True``, it gets your own
+    access token, with a warning. Each goes to the job as an injected
+    file, stored nowhere else. ``submit`` refuses a flow job whose
+    timeout outlives it. The
     Prefect server's login, when there is one, is kept in a SecretStash
     secret ``ns-flow-<variable>``, reused while unchanged, and reaches
     the job pinned to that version. A flow run here as you warns.
@@ -461,7 +461,7 @@ class PrefectFlow:
         launch, secret = self._launch(
             args, kwargs, version, "in the flow job's image"
         )
-        # A flow that may not start is refused before its Prefect run.
+        # A login that does not work fails here, before the Prefect run.
         self._driver.check_identity()
         run_id = self._flow_run(launch, secret, progress)
         # What the secrets give reaches the job by reference or as its

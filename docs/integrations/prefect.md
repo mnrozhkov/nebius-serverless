@@ -150,7 +150,7 @@ The flow job starts jobs as the account you signed in as ([`ns.login`](../refere
 | --- | --- | --- |
 | `ns.login(project=…)` | An access token of `ns-pipeline`, as an injected file, stored nowhere else. The job starts its tasks with it and cannot renew it. | Until your Nebius login ends, at most 12 hours after you signed in. That is the default `timeout`; `submit` refuses a longer one. |
 | `ns.login(project=…, pipeline_key_expiry="72h")` | The temporary `ns-pipeline` key that the login made, as an injected file, stored nowhere else. The job renews its own tokens. Only an admin of the project can make the key. | Until the key ends; `submit` refuses a longer `timeout`. |
-| `ns.login(project=…, use_personal_token=True)` | Your access token, as an injected file, stored nowhere else. The job cannot renew it. Without `use_personal_token`, a remote flow started as you is refused. | Until that token expires. That is the default `timeout`; `submit` refuses a longer one. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+| `ns.login(project=…, use_personal_token=True)`, or no `ns.login` | Your access token, as an injected file, stored nowhere else, with a warning. The job cannot renew it. | Until that token expires. That is the default `timeout`; `submit` refuses a longer one. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
 | A service-account CLI profile | Its access token, as an injected file. | Until that token expires, as above. |
 
 For runs of more than 12 hours, an admin of the project signs in with a key:

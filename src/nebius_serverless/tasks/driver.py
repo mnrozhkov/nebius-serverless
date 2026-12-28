@@ -264,12 +264,12 @@ class Driver:
         return bucket
 
     def check_identity(self) -> None:
-        """Refuse a remote flow that could not start as the identity in
-        use, before anything is made for it (an integration's run record,
-        images, uploads): one started as a person without
-        ``ns.login(project=..., use_personal_token=True)``."""
+        """Check who a remote flow would run as, before anything is made
+        for it (an integration's run record, images, uploads). Raises
+        when the login does not work, and warns when the flow job would
+        get a person's own token without ``ns.login``."""
         profile = plain_options(self.options).get("profile")
-        _refuse_a_person_without_the_flag(profile, self.operation)
+        _warn_that_your_token_is_sent(profile)
 
     def _identity_secrets(
         self, profile: str | None, timeout: float | None = None
@@ -277,10 +277,8 @@ class Driver:
         """How the driver job acts as this process's identity: an access
         token of the account in use, or the service-account key that
         ``ns.login(pipeline_key_expiry=...)`` made, as an injected file
-        (``from_value``), never kept in SecretStash. A person's token is
-        sent only in personal token mode
-        (``ns.login(project=..., use_personal_token=True)``); otherwise
-        the flow is refused.
+        (``from_value``), never kept in SecretStash. For a person that is
+        their own token: ``check_identity`` warns.
 
         Refused when what the job signs in with ends before ``timeout``
         (seconds) can: the key, or an access token, which the job cannot
@@ -302,7 +300,6 @@ class Driver:
                 self.operation,
             )
             return (library_value(value, env=TOKEN_ENV),)
-        _refuse_a_person_without_the_flag(profile, self.operation)
         if settings().credentials_file is not None:
             _check_lasts(
                 settings().key_expires,
@@ -366,9 +363,8 @@ class Driver:
         profile = options.get("profile")
         project, region = self.location()
         # Credentials first: a refused flow builds and uploads nothing.
-        current = settings()
-        with_a_token = current.acting_as or current.use_personal_token
-        if with_a_token and not self._timeout_given:
+        gets_a_token = settings().credentials_file is None
+        if gets_a_token and not self._timeout_given:
             options["timeout"] = _until_the_login_ends(profile, progress)
         timeout = duration_seconds(
             options.get("timeout") or submit.DEFAULT_TIMEOUT
@@ -694,12 +690,10 @@ def _until_the_login_ends(profile: str | None, progress: Progress) -> str:
     return f"{minutes}m"
 
 
-def _refuse_a_person_without_the_flag(
-    profile: str | None, operation: str
-) -> None:
-    """A remote flow started as a person would carry their token: only
-    after ``ns.login(project=..., use_personal_token=True)``. A service
-    account (by key or by CLI profile) passes."""
+def _warn_that_your_token_is_sent(profile: str | None) -> None:
+    """Warn that a remote flow started as a person carries their token.
+    Quiet for a service account, and after ``ns.login(...,
+    use_personal_token=True)``, which has said so."""
     from ..core.account import _account
     from ..core.session import get_sdk, settings
 
@@ -708,18 +702,16 @@ def _refuse_a_person_without_the_flag(
         return
     if current.use_personal_token:
         return
-    if _account(get_sdk(profile)).get("kind") == "service_account":
+    account = _account(get_sdk(profile))
+    if account.get("kind") == "service_account":
         return
-    raise ValidationError(
-        "A remote flow started as you would carry your own token in its "
-        "job, which is off by default.",
-        operation=operation,
-        recovery=(
-            "Sign in as the pipeline service account "
-            "(ns.login(project=...)), or allow it with "
-            "ns.login(project=..., use_personal_token=True), or run the flow "
-            "here with remote_job=False."
-        ),
+    who = account.get("email") or account.get("name") or account.get("id")
+    warnings.warn(
+        f"This remote flow runs as you ({who}): its job gets your own access "
+        "token, until the token expires (up to 12 hours). Every editor of "
+        "the project can read it there and act as you until then. To run "
+        "the flow as the pipeline service account, call ns.login() first.",
+        stacklevel=2,
     )
 
 

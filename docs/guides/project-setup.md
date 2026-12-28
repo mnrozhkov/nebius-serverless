@@ -69,9 +69,9 @@ key.
 ## 2. A service account for pipelines
 
 Remote flows, long runs and CI run as a service account. A remote flow
-started as a person is refused, unless they sign in with
-`ns.login(project=…, use_personal_token=True)`; its job then carries their token,
-which expires about 12 hours after their sign-in.
+started as a person carries their own token in its job, with a warning. That
+token expires about 12 hours after their sign-in, and every editor of the
+project can read it there.
 
 ```bash
 SA=$(nebius iam service-account create --parent-id $PROJECT --name ns-pipeline \
