@@ -38,4 +38,4 @@ uv run --with jupyter jupyter lab examples/quickstarts/notebooks
 
 The image notebook is in `examples/images/`, next to its `Dockerfile`. The auth notebook is in `examples/auth/`.
 
-You need a Nebius CLI profile and quota for one on-demand H100. The task notebook also needs Object Storage credentials to read results. The endpoint notebook bills from create until its last cell deletes the endpoint: interrupting a cell does not delete it. Task jobs stop by themselves.
+You need a Nebius CLI profile and quota for one on-demand H100. The task notebook also needs Object Storage rights in the project (`editor` is enough), but no access key. The endpoint notebook bills from create until its last cell deletes the endpoint: interrupting a cell does not delete it. Task jobs stop by themselves.

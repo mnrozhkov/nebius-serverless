@@ -7,8 +7,9 @@ link, then waits for the result.
 Set ``PREFECT_API_URL`` to your Prefect server's API address, such as
 ``https://prefect.example.com/api``, and ``PREFECT_API_AUTH_STRING`` to
 ``user:password`` if it asks for a login. Prefect itself is not needed
-on this machine. Reading the result needs the same Object Storage
-credentials as the task quickstart. Uses the active Nebius profile.
+on this machine. No Object Storage access key is needed: the result is
+read with the access token of the account in use. Uses the active Nebius
+profile.
 """
 
 import os

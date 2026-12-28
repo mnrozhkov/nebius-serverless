@@ -27,10 +27,10 @@ uv run --no-sync mkdocs build --strict
 
 ## Code layout
 
-- `src/nebius_serverless/` has feature packages: `core`, `ui`, `jobs`, `endpoints`, `images`, `tasks`, `integrations`.
+- `src/nebius_serverless/` has feature packages: `core`, `ui`, `jobs`, `endpoints`, `images`, `secrets`, `tasks`, `integrations`.
 - Layer rules are enforced by `tests/test_boundaries.py`:
   - `core` and `ui` import no feature package.
-  - `images` and `tasks` may use `jobs`. `tasks` may use `images`. `endpoints` uses neither.
+  - `images` and `tasks` may use `jobs`. `tasks` may use `images` and `secrets`. `endpoints` and `secrets` use none of them.
   - Integrations import only the package root, `errors` and `tasks.driver`.
   - The task runner that runs inside a job (`tasks/runtime/runner.py`) uses only the standard library.
   - The core never imports or mentions an orchestrator (Prefect and others).

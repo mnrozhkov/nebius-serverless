@@ -61,7 +61,7 @@ count = ns.Task(count_words, image=ns.Image("python:3.12-slim-bookworm"), timeou
 print(count(text="to be or not to be"))  # runs a job, returns the dict
 ```
 
-A task runs a Python function as a job and returns what it returned. Reading the result needs Object Storage credentials, and the first run creates the bucket `ns-workspace-<project id>`: see [First task](https://mnrozhkov.github.io/nebius-serverless/quickstarts/first-task/).
+A task runs a Python function as a job and returns what it returned. The result is read with the access token of the account in use; no access key is needed. The first run creates the bucket `ns-workspace-<project id>`: see [First task](https://mnrozhkov.github.io/nebius-serverless/quickstarts/first-task/).
 <!-- --8<-- [end:task] -->
 
 <!-- --8<-- [start:endpoint] -->

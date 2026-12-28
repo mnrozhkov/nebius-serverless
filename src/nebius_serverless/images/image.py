@@ -77,13 +77,14 @@ class Image:
     same project pull the image without credentials.
 
     The push uses a short-lived token injected into the build job as
-    kaniko's ``config.json``; nothing is stored in SecretStash. When the
-    project has an ``image-pusher`` service account that your
-    credentials may impersonate, the token is that account's, so the
-    build can touch only registries. Otherwise it is your own. Either
-    ends when your own token does, so a build is refused when that comes
-    before its ``timeout``. ``RUN`` steps share the build container, so
-    build only Dockerfiles you trust.
+    kaniko's ``config.json``; nothing is stored in SecretStash. It is a token
+    of the project's ``image-pusher`` service account, asked for as you, so
+    the build can touch only registries. When you may not act as that
+    account, or the project has none, the build is refused, unless you
+    signed in with ``ns.login(use_personal_token=True)``: then the token
+    is your own. Either ends when your own login does, so a build is
+    refused when that comes before its ``timeout``. ``RUN`` steps share
+    the build container, so build only Dockerfiles you trust.
 
     The build context is the Dockerfile alone. ``COPY`` of local files is
     not supported yet; ``COPY --from=<image>`` works. Project and region

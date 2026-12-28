@@ -25,7 +25,9 @@ The code is in [`examples/tasks/mnist/`](https://github.com/mnrozhkov/nebius-ser
 
 ## Run it
 
-From `examples/tasks/mnist/`, in a project that is [set up](../guides/project-setup.md) (the script signs in as its `ns-pipeline`). Name the project first: `export NEBIUS_PROJECT=$(nebius config get parent-id)`.
+You need a project that is [set up](../guides/project-setup.md) (the script signs in as its `ns-pipeline`), and in it the SecretStash secret `mlflow`, which the training and evaluation tasks read ([Shared secrets](../guides/project-setup.md#3-shared-secrets)). No Object Storage access key is needed.
+
+Run it from `examples/tasks/mnist/`. Name the project first: `export NEBIUS_PROJECT=$(nebius config get parent-id)`.
 
 === "Plain Python"
 

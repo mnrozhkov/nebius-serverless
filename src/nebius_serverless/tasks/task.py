@@ -6,7 +6,8 @@ contact Nebius.
 
 Code and results travel through a bucket in the project,
 ``ns-workspace-<project id>``, which the first run creates. Jobs
-mount it; this machine reads and writes it with your S3 credentials.
+mount it; this machine reads and writes it with the access token of the
+account in use.
 The bucket is in ``storage``, the code that travels in ``code``, what
 runs in the job in ``runtime``, and a run's handle in ``run``.
 """
@@ -106,9 +107,11 @@ class Task:
         **job_options: Options for the job, as on ``JobSpec``: ``gpu``,
             ``cpu``, ``pricing``, ``timeout`` (default 24h), ``disk``,
             ``volumes``, ``env`` and the rest. ``secrets`` takes a list
-            of ``ns.Secret.existing(...)``: each payload key becomes an
-            env var of that name (or, with ``at=``, a file), pinned to a
-            version when the task is first prepared.
+            of ``ns.Secret``. With ``existing(...)`` each payload key
+            becomes an env var of that name (or, with ``at=``, a file),
+            pinned to a version when the task is first prepared.
+            ``from_file(...)`` and ``from_value(...)`` send a local file
+            or a value with each job.
 
     Example::
 

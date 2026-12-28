@@ -223,8 +223,9 @@ flow.submit()
 - **Upgrading from 0.3**: the secrets `generated-images-push`,
   `generated-tasks-credentials` and `ns-flow-token-*` are no longer
   written and can be deleted, and so can an `ns-flow-ns-service-account-key`
-  or `sa-key-*` secret: revoke the key in it. `ns-flow-*` secrets for a
-  Prefect login and `secrets=` values are still written and reused.
+  or `sa-key-*` secret: revoke the key in it. The `ns-flow-*`
+  secret for a Prefect login set on your machine is still written and
+  reused.
 
 ## Checklist
 

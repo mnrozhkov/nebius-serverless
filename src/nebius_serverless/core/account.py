@@ -43,7 +43,7 @@ def whoami(
          "project": ..., "region": ..., "problem": None | "..."}
 
     After ``ns.login(project=...)`` it also has ``"push"``: the
-    person who signed in and made the keys. After ``ns.login`` it has
+    person who signed in. After ``ns.login`` it has
     ``"image_pusher"``: who builds push as, as the login found it. It
     prints a one-line summary on stderr (``quiet=True`` suppresses it). Failed
     authentication raises ``AccessError`` with what to do. No token or

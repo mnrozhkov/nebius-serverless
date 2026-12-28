@@ -81,12 +81,13 @@ To set up `image-pusher` once (placeholders in `<>`):
 
 ```bash
 nebius iam service-account create --parent-id <project-id> --name image-pusher
-nebius iam group create --parent-id <project-id> --name image-pushers
+nebius iam group create --parent-id <project-id> --name ns-image-pushers
 nebius iam group-membership create --parent-id <group-id> --member-id <image-pusher-id>
-nebius iam access-permit create --parent-id <group-id> --resource-id <project-id> --role registry.editor
+nebius registry create --parent-id <project-id> --name generated-images
+nebius iam access-permit create --parent-id <group-id> --resource-id <registry-id> --role registry.editor
 ```
 
-`registry.editor` covers the project's registries only. Check with `nebius iam whoami -I <image-pusher-id>`. The setup script grants it on `generated-images` alone ([Project setup](../guides/project-setup.md)).
+The permit covers `generated-images` only, not the project's other registries. Check with `nebius iam whoami -I <image-pusher-id>`. To let people build, add them to `ns-pipeline-users`, the group that is `admin` on this account. The setup script does all of this ([Project setup](../guides/project-setup.md)).
 
 ## Limits
 

@@ -15,7 +15,7 @@ export PREFECT_API_URL=https://prefect.example.com/api
 uv run python examples/quickstarts/flow_quickstart.py
 ```
 
-You need a Prefect server, and the same Object Storage credentials as in [First task](first-task.md). `PrefectFlow` comes from `nebius_serverless.integrations.prefect`; Prefect itself does not have to be installed on your machine.
+You need a Prefect server, and the same project rights as in [First task](first-task.md). `PrefectFlow` comes from `nebius_serverless.integrations.prefect`; Prefect itself does not have to be installed on your machine.
 
 ## What happens
 

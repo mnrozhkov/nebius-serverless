@@ -20,6 +20,8 @@ A cheap, read-only check: one IAM `GetProfile` call through the shared SDK, then
 | --- | --- |
 | `account` | `kind` (`user`, `service_account` or `anonymous`), `id`, and `name` / `email` when the API returns them. |
 | `auth` | `source` (`profile`, `env` or `service_account`) and a `detail` that names a profile, variable or secret, never a secret's value. |
+| `push` | After `ns.login()` as `ns-pipeline`: your own account, which signed in. |
+| `image_pusher` | After `ns.login()`: who image builds push as. |
 | `project`, `region` | Where `create()` would put a job. `None` when they cannot be resolved; `problem` then says why. |
 
 Credentials that Nebius rejects raise `AccessError` with the request id and what to do next. Every `AccessError` suggests running `ns.whoami()`. `quiet=True` suppresses the line and returns the same dict.
