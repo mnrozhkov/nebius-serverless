@@ -426,7 +426,44 @@ def test_a_job_ended_in_error_before_it_started_gets_another_attempt(
     nebius.plan = {1: "lost"}  # ERROR, no code, never started
     run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
     assert run.result() == 42
-    assert [a["reason"] for a in run.attempts] == ["first", "no-capacity"]
+    assert [a["reason"] for a in run.attempts] == ["first", "not-started"]
+
+
+def test_an_error_before_start_is_tried_again_a_few_times_only(
+    backend: FakeBackend, nebius: Nebius, capsys: pytest.CaptureFixture[str]
+) -> None:
+    nebius.every = "lost"
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    with pytest.raises(ns.TaskFailed) as caught:
+        run.result()
+    limit = attempts_module.NOT_STARTED_RETRIES
+    assert len(nebius.bodies) == 1 + limit == 5
+    assert f"{limit + 1} times" in str(caught.value)
+    assert "before it started" in str(caught.value)
+    # Not what happened: Nebius did not say it had no capacity.
+    said = capsys.readouterr().err + str(caught.value)
+    assert "NotEnoughResources" not in said
+
+
+def test_the_limit_counts_only_errors_before_start(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    limit = attempts_module.NOT_STARTED_RETRIES
+    nebius.plan = {n: "preempt" for n in range(1, 9)}
+    nebius.plan |= {n: "lost" for n in range(9, 9 + limit)}
+    run = ns.Task(double, image=ns.Image(IMAGE), gpu="h100").submit(21)
+    assert run.result() == 42
+    assert len(nebius.bodies) == 9 + limit
+
+
+def test_errors_before_start_until_the_timeout_say_so(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.every = "lost"
+    run = ns.Task(double, image=ns.Image(IMAGE), timeout="8m").submit(1)
+    with pytest.raises(ns.TaskFailed, match="before it started") as caught:
+        run.result()
+    assert "timeout (8m) is used up after 2 attempts" in str(caught.value)
 
 
 def test_an_error_after_the_job_started_is_not_retried(

@@ -15,7 +15,12 @@ from ..jobs.job import Job
 from ..ui.output import Progress, call_progress, report
 from ..ui.status import Status
 from . import runtime
-from .attempts import CAPACITY_PAUSE, Attempts, retry_reason
+from .attempts import (
+    CAPACITY_PAUSE,
+    NOT_STARTED_RETRIES,
+    Attempts,
+    retry_reason,
+)
 from .storage import Bucket, SdkTaskBackend
 
 _LOG = "nebius_serverless.task"
@@ -52,8 +57,10 @@ class TaskRun:
 
     A preempted job, or one Nebius had no capacity for, is created again
     as the run's next attempt while ``result()`` waits, until the task's
-    ``timeout`` (all attempts together) runs out. ``job`` is then the
-    latest attempt's job, and ``attempts`` lists them all.
+    ``timeout`` (all attempts together) runs out. One that ends in
+    ``ERROR`` before it starts, with no code, is created again a few
+    times only. ``job`` is then the latest attempt's job, and
+    ``attempts`` lists them all.
     """
 
     _FIELDS = (
@@ -182,11 +189,12 @@ class TaskRun:
         Each is a dict with ``n`` (from 1), ``job_id``, ``name`` (the
         job's name), ``reason`` (``"first"``, ``"preempted"``, or
         ``"no-capacity"`` when Nebius could not schedule the attempt
-        before it), ``created_at``, ``timeout`` (its job's, in seconds)
-        and ``state``, and once the job has ended ``code`` and
-        ``message`` (why it failed, from Nebius) and ``platform`` and
-        ``preset`` (the machine it got). Every attempt is billed. A
-        value is ``None`` until it is known.
+        before it, or ``"not-started"`` when that one ended in ``ERROR``
+        before it started, with no code), ``created_at``, ``timeout``
+        (its job's, in seconds) and ``state``, and once the job has
+        ended ``code`` and ``message`` (why it failed, from Nebius) and
+        ``platform`` and ``preset`` (the machine it got). Every attempt
+        is billed. A value is ``None`` until it is known.
         """
         settled = self._settled()
         if settled._attempts is None:
@@ -319,13 +327,17 @@ class TaskRun:
             reason = retry_reason(record)
             if reason is None:
                 break
-            if reason == "no-capacity":
+            if attempts.gives_up(reason):
+                return False, self._never_started(_state(record))
+            if reason != "preempted":
                 poll.sleep(CAPACITY_PAUSE)
             if not attempts.may_retry():
                 return False, self._out_of_time(_state(record), reason)
-            what = "was preempted" if reason == "preempted" else (
-                "could not be scheduled (NotEnoughResources)"
-            )
+            what = {
+                "preempted": "was preempted",
+                "no-capacity": "could not be scheduled (NotEnoughResources)",
+                "not-started": "ended in ERROR before it started",
+            }[reason]
             _say(
                 progress,
                 f"Job {self._job.id} {what}; starting attempt "
@@ -361,10 +373,14 @@ class TaskRun:
         assert self._attempts is not None
         count = self._attempts.latest
         times = "1 attempt" if count == 1 else f"{count} attempts"
-        why = "was preempted" if reason == "preempted" else (
-            "could not be scheduled: Nebius had not enough resources "
-            "(NotEnoughResources)"
-        )
+        why = {
+            "preempted": "was preempted",
+            "no-capacity": (
+                "could not be scheduled: Nebius had not enough resources "
+                "(NotEnoughResources)"
+            ),
+            "not-started": "ended in ERROR before it started",
+        }[reason]
         return TaskFailed(
             f"Task {self.task} run {self.name} {why}, and its timeout "
             f"({duration(self._attempts.timeout)}) is used up after "
@@ -377,6 +393,22 @@ class TaskRun:
                 "Start the task again, or give it a longer timeout=: it "
                 "bounds all attempts together. Files the attempts wrote "
                 f"are kept in {self._output_uri}."
+            ),
+        )
+
+    def _never_started(self, state: str) -> TaskFailed:
+        """Every retry of a job that ended before it started is used."""
+        return TaskFailed(
+            f"Task {self.task} run {self.name} ended in ERROR before it "
+            f"started, {NOT_STARTED_RETRIES + 1} times, and Nebius gave no "
+            f"reason code (last job {self.job.id}).",
+            operation="task",
+            project=self._project,
+            resource_id=self.job.id,
+            state=state,
+            recovery=(
+                "Check the image reference and the machine asked for: "
+                f"nebius ai job get {self.job.id}"
             ),
         )
 

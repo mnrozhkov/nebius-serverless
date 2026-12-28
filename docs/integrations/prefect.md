@@ -103,7 +103,7 @@ Each task call is a Prefect task run. A failure raises `TaskFailed`, so Prefect 
 - `inputs`, when the job has started.
 - `outputs`, when it has ended.
 
-The same goes to the task run's log. `details` is rewritten in place, not versioned, each time an attempt is created or ends: after a preemption or a lack of capacity, the new attempt gets a row, and the old one shows how it ended. Each new attempt and each failure, with Nebius's code and message, is also logged.
+The same goes to the task run's log. `details` is rewritten in place, not versioned, each time an attempt is created or ends: after a preemption or a lack of capacity, the new attempt gets a row, and the old one shows how it ended. A job that ends in `ERROR` before it starts, with no reason code, is tried again up to 4 times. Each new attempt and each failure, with Nebius's code and message, is also logged.
 
 ```text
 ### Details of `train`

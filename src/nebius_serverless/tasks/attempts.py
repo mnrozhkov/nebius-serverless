@@ -1,10 +1,15 @@
 """A run's attempts: its first job, then one more after each preemption
 or each time Nebius had no capacity for it.
 
-There is no limit on the number of attempts. The task's ``timeout``
+There is no limit on the number of these attempts. The task's ``timeout``
 bounds the run instead, all attempts together: each attempt's job gets
 the time left until the run's deadline, and no attempt starts with less
-than ``MIN_ATTEMPT_SECONDS`` left. A job that ended for any other
+than ``MIN_ATTEMPT_SECONDS`` left.
+
+A job that ended in ``ERROR`` before it started, with no code, ran
+nothing either, so it is tried again too. Nebius does not say why it
+ended, and the cause may be permanent, so this happens at most
+``NOT_STARTED_RETRIES`` times in a run. A job that ended for any other
 reason, or a function that raised, is never retried.
 
 The attempts live in the process that submitted the run.
@@ -27,6 +32,10 @@ MIN_ATTEMPT_SECONDS = 300
 # Seconds to wait before an attempt after Nebius had no capacity. Nebius
 # has already tried to place the job for a while by then.
 CAPACITY_PAUSE = 60.0
+
+# How many times a run is tried again after a job that ended in ERROR
+# before it started, with no code.
+NOT_STARTED_RETRIES = 4
 
 # state_details.code of a preempted job, and of a job Nebius could not
 # schedule: it retried provisioning for a while, then gave up before
@@ -62,9 +71,9 @@ def end_reason(state: object, code: object) -> str | None:
 
 
 def retry_reason(record: dict[str, object]) -> str | None:
-    """``end_reason`` of a job record. A job that Nebius ended in
-    ``ERROR`` before it started, with no code, ran nothing: like a lack
-    of capacity, another attempt is safe (``"no-capacity"``)."""
+    """``end_reason`` of a job record, or ``"not-started"`` for a job
+    that Nebius ended in ``ERROR`` before it started, with no code: it
+    ran nothing, so another attempt is safe."""
     state = state_of(record)
     code = _details(record).get("code")
     reason = end_reason(state, code)
@@ -74,7 +83,7 @@ def retry_reason(record: dict[str, object]) -> str | None:
             status.get("started_at") if isinstance(status, dict) else None
         )
         if not started:
-            return "no-capacity"
+            return "not-started"
     return reason
 
 
@@ -126,6 +135,12 @@ class Attempts:
     def time_left(self) -> float:
         """Seconds until the run's deadline; negative after it."""
         return self.deadline - poll.monotonic()
+
+    def gives_up(self, reason: str) -> bool:
+        """Whether ``reason`` has used up its retries. Only
+        ``"not-started"`` has a limit."""
+        used = sum(item["reason"] == reason for item in self.items)
+        return reason == "not-started" and used >= NOT_STARTED_RETRIES
 
     def may_retry(self) -> bool:
         """Whether enough of the run's time is left for an attempt."""
