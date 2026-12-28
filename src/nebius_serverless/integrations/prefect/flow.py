@@ -130,10 +130,10 @@ class PrefectFlow:
             Defaults to a slim Python image with Prefect, built once
             per project. Not used with ``remote_job=False``.
         **job_options: Options for the flow job, as on ``JobSpec``:
-            ``timeout`` (default 24h, or until your login ends when
-            the job gets a token of ``ns-pipeline``), ``cpu``, ``disk`` and the
-            rest. With ``remote_job=False`` only ``profile`` and ``project``
-            are used: they choose where the tasks' images are built.
+            ``timeout`` (default: until your login ends, or 24h when
+            the job gets a key), ``cpu``, ``disk`` and the rest. With
+            ``remote_job=False`` only ``profile`` and ``project`` are
+            used: they choose where the tasks' images are built.
 
     Example::
 

@@ -167,6 +167,9 @@ class Driver:
         plain_name(run_name)
         # An existing image is kept as its reference: nothing to build.
         self.image = plain_image(image)
+        # validate_options fills the default timeout in; submit has its own
+        # default when the job gets a token.
+        self._timeout_given = "timeout" in job_options
         self.options = validate_options(dict(job_options))
         self.tasks, self.constants = used_names(function, operation)
         self.source = function_source(
@@ -363,7 +366,9 @@ class Driver:
         profile = options.get("profile")
         project, region = self.location()
         # Credentials first: a refused flow builds and uploads nothing.
-        if not options.get("timeout") and settings().acting_as is not None:
+        current = settings()
+        with_a_token = current.acting_as or current.use_personal_token
+        if with_a_token and not self._timeout_given:
             options["timeout"] = _until_the_login_ends(profile, progress)
         timeout = duration_seconds(
             options.get("timeout") or submit.DEFAULT_TIMEOUT
@@ -671,8 +676,9 @@ def access_token_expiry(profile: str | None) -> datetime | None:
 
 
 def _until_the_login_ends(profile: str | None, progress: Progress) -> str:
-    """The default timeout of a flow job that gets a token of
-    ``ns-pipeline``: that token ends with the login it was asked for with."""
+    """The default timeout of a flow job that gets a token, of
+    ``ns-pipeline`` or your own: it ends with your login, and the job
+    cannot renew it."""
     expires = access_token_expiry(profile)
     if expires is None:
         return submit.DEFAULT_TIMEOUT
@@ -682,8 +688,8 @@ def _until_the_login_ends(profile: str | None, progress: Progress) -> str:
     say(
         progress,
         f"The flow job may run for {duration(minutes * 60)}: its token ends "
-        "with your Nebius login. An admin of the project can sign in with "
-        'pipeline_key_expiry="72h" for longer flows.',
+        "with your Nebius login. For longer flows, an admin of the project "
+        'can use ns.login(project=..., pipeline_key_expiry="72h").',
     )
     return f"{minutes}m"
 

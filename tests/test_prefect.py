@@ -13,6 +13,7 @@ import sys
 import tarfile
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -32,6 +33,7 @@ from test_task import (  # noqa: F401  (fixtures)
 
 import nebius_serverless as ns
 from nebius_serverless.core import account as account_module
+from nebius_serverless.core import impersonation as impersonation_module
 from nebius_serverless.core import session as session_module
 from nebius_serverless.images.image import Image
 from nebius_serverless.integrations.prefect import FlowRun, PrefectFlow
@@ -1002,6 +1004,40 @@ def test_a_tasks_local_secret_reaches_the_flow_job_as_a_relay_file(
     assert LOCAL_TOKEN.encode() not in stored
     key = next(iter(relayed)).rsplit("/", 1)[1]
     assert key.encode() in stored
+
+
+@pytest.mark.parametrize("account", [None, "serviceaccount-pipeline"])
+def test_a_flow_with_a_token_may_run_until_your_login_ends(
+    backend: FakeBackend,
+    transport: RunningTransport,
+    credentials: list[dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    account: str | None,  # None: you, with use_personal_token=True
+) -> None:
+    ends = datetime.now(timezone.utc) + timedelta(hours=4, seconds=30)
+    monkeypatch.setattr(driver_module, "access_token_expiry", lambda p: ends)
+    monkeypatch.setattr(
+        impersonation_module, "token_as", lambda account_id: ("tok", ends)
+    )
+    monkeypatch.setattr(
+        session_module,
+        "_settings",
+        dataclasses.replace(
+            session_module.settings(),
+            use_personal_token=account is None,
+            acting_as=account,
+            identity=account and ("service_account", "your login"),
+        ),
+    )
+    transport.run = False
+    # No timeout: the time left on the login, not 24 hours.
+    PrefectFlow(pipeline, flow_name="f", api_url=API).submit()
+    spec = transport.bodies[-1]["spec"]
+    assert spec["timeout_seconds"] == 239 * 60  # type: ignore[index]
+    # A timeout that is given is kept, and refused when it is too long.
+    long = PrefectFlow(pipeline, flow_name="f", api_url=API, timeout="5h")
+    with pytest.raises(ns.ValidationError, match="before the flow job's 5h"):
+        long.submit()
 
 
 def test_a_remote_flow_as_you_is_refused_without_personal_token(
