@@ -129,3 +129,11 @@ Build a Dockerfile on Nebius with `ns.Image`, check the dry run, and run a GPU j
 **Uses:** Images · Jobs · **Format:** Notebook
 
 [Read walkthrough →](../quickstarts/notebooks.md#build-an-image) · [View files →](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/images/image.ipynb)
+
+### Try each way to sign in
+
+Sign in with `ns.login` in each way, see who creates jobs and pushes images, and what is refused.
+
+**Uses:** Tasks · Images · Prefect · **Format:** Notebook
+
+[Read walkthrough →](../quickstarts/notebooks.md#sign-in) · [View files →](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/auth/auth.ipynb)
