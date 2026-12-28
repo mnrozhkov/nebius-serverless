@@ -44,10 +44,9 @@ def pipeline(n: int = 3) -> int:
 
 def main() -> None:
     """Start the flow on a Nebius job and wait for its result."""
-    # The flow job may carry your own token (a quickstart). Long or team
-    # runs sign in as the project's pipeline service account, without
-    # use_personal_token.
-    ns.login(project=os.environ["NEBIUS_PROJECT"], use_personal_token=True)
+    # As you, in the active profile's project: the flow job gets your own
+    # token. Team runs use ns.login(), the project's pipeline account.
+    ns.login(use_personal_token=True)
     flow = PrefectFlow(
         pipeline,
         flow_name="sum-of-squares",

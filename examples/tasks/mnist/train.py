@@ -53,8 +53,8 @@ In both Prefect modes:
   ``{job}`` in it) to link elsewhere.
 
 Everything runs as the project's pipeline service account,
-``ns-pipeline``: ``ns.login(project=...)`` signs you in (the project is
-``NEBIUS_PROJECT``) and acts as the account from then on (for members of
+``ns-pipeline``: ``ns.login()`` signs you in (the project is the active
+Nebius profile's) and acts as the account from then on (for members of
 the group ``ns-pipeline-users``). Its jobs, and a remote flow job, are
 created as that account. The flow must end before your Nebius login does,
 12 hours at most; ``pipeline_key_expiry="72h"`` is for longer ones.
@@ -77,7 +77,6 @@ Every run does every step, including the dataset download.
 """
 
 import argparse
-import os
 
 from tasks import (
     EXPERIMENT,
@@ -140,7 +139,7 @@ def main() -> None:
     )
     mode = parser.parse_args().mode
 
-    ns.login(project=os.environ["NEBIUS_PROJECT"])
+    ns.login()
 
     if mode == "local":
         result = pipeline()

@@ -10,12 +10,11 @@ View example files ↗: [`flow_quickstart.py`](https://github.com/mnrozhkov/nebi
 ```
 
 ```bash
-export NEBIUS_PROJECT=$(nebius config get parent-id)   # the project to work in
 export PREFECT_API_URL=https://prefect.example.com/api
 uv run python examples/quickstarts/flow_quickstart.py
 ```
 
-You need a Prefect server, and the same project rights as in [First task](first-task.md). `PrefectFlow` comes from `nebius_serverless.integrations.prefect`; Prefect itself does not have to be installed on your machine.
+You need a Prefect server, and the same project rights as in [First task](first-task.md). It works in the project of the active Nebius profile. `PrefectFlow` comes from `nebius_serverless.integrations.prefect`; Prefect itself does not have to be installed on your machine.
 
 ## What happens
 
@@ -31,7 +30,7 @@ The run is named by its launch time, such as `20261125-091833-sum-of-squares`, i
 
 When the server asks for a login, set `PREFECT_API_AUTH_STRING` to `user:password`, or put that line in `~/.config/prefect/auth`. `submit` checks it with the server first, so a wrong login fails at once and not inside the job.
 
-The flow job starts jobs as the account you signed in as. As you, as here, it gets your access token as an injected file, stored nowhere else, and must end before the token expires (`submit` refuses a longer `timeout`). ns warns once that your token is sent. In a project that is set up, a member of `ns-pipeline-users` signs in with `ns.login(project=…)`, which runs as its pipeline service account instead: the flow job gets a token of that account, and must also end before your login does. [Longer flows](../integrations/prefect.md#server-and-login) need a key.
+The flow job starts jobs as the account you signed in as. As you, as here, it gets your access token as an injected file, stored nowhere else, and must end before the token expires (`submit` refuses a longer `timeout`). ns warns once that your token is sent. In a project that is set up, a member of `ns-pipeline-users` signs in with `ns.login()`, which runs as its pipeline service account instead: the flow job gets a token of that account, and must also end before your login does. [Longer flows](../integrations/prefect.md#server-and-login) need a key.
 
 ## Run the flow here
 

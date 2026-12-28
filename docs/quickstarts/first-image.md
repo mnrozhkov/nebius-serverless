@@ -10,7 +10,6 @@ View example files ↗: [`image_quickstart.py`](https://github.com/mnrozhkov/neb
 ```
 
 ```bash
-export NEBIUS_PROJECT=$(nebius config get parent-id)   # the project to work in
 uv run python examples/quickstarts/image_quickstart.py
 ```
 
@@ -26,7 +25,7 @@ A build that does not end `COMPLETED` raises `ns.BuildFailed`; its `resource_id`
 
 ## Credentials
 
-The build job gets one short-lived push token, injected as kaniko's `config.json`; nothing is stored in SecretStash. As yourself, your own token pushes only after `ns.login(project=…, use_personal_token=True)`, as here; a member of the project's group `ns-pipeline-users` pushes as `image-pusher` instead. After `ns.login(project=…)` the token is always `image-pusher`'s and can touch only registries. See [Push credentials](../reference/images.md#push-credentials). `RUN` steps share the build container, so build only Dockerfiles you trust.
+The build job gets one short-lived push token, injected as kaniko's `config.json`; nothing is stored in SecretStash. As yourself, your own token pushes only after `ns.login(use_personal_token=True)`, as here; a member of the project's group `ns-pipeline-users` pushes as `image-pusher` instead. After `ns.login(project=…)` the token is always `image-pusher`'s and can touch only registries. See [Push credentials](../reference/images.md#push-credentials). `RUN` steps share the build container, so build only Dockerfiles you trust.
 
 ## Limits
 

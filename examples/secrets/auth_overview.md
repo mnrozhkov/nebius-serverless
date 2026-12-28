@@ -1,7 +1,7 @@
 # How ns signs in: accounts, groups, tokens
 
-You sign in as yourself. ns then works as a service account, and your own
-token stays on your machine.
+You sign in as yourself with `ns.login()`. ns then works as a service
+account, and your own token stays on your machine.
 
 ```text
                      ┌─▶  ns-pipeline   ─▶  flow and task jobs
@@ -48,14 +48,20 @@ Neither is ever stored in SecretStash.
 
 ```python
 # A flow that ends today: no key
-ns.login(project="project-…")
+ns.login()
 
 # A flow that runs for days: a temporary key, for project admins
-ns.login(project="project-…", pipeline_key_expiry="72h")
+ns.login(pipeline_key_expiry="72h")
 
 # A project that is not set up: you, with your own token
-ns.login(project="project-…", use_personal_token=True)
+ns.login(use_personal_token=True)
 ```
+
+These work in the project of the active Nebius CLI profile. For another
+project, pass `project="project-…"` or `profile="name"`. In code that others
+run, always name the project.
+
+Without `ns.login`, everything runs as you.
 
 The flow's `timeout` must be shorter than its token or key lives. ns
 refuses a longer one before any job starts.
@@ -68,8 +74,12 @@ refuses a longer one before any job starts.
 | Image build | a token of `image-pusher` |
 | Task | none: only the secrets named in `secrets=[…]` |
 
-With `use_personal_token=True`, a flow gets your own token instead, and so
-does an image build when you may not act as `image-pusher`.
+As yourself this is different, and ns warns:
+
+- **Flow:** it gets your own token, with `use_personal_token=True` and also
+  without `ns.login`.
+- **Image build:** when you may not act as `image-pusher`, it gets your own
+  token with `use_personal_token=True`. Without `ns.login` it is refused.
 
 ## 6. Set up a project
 
