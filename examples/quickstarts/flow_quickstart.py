@@ -51,7 +51,6 @@ def main() -> None:
         pipeline,
         flow_name="sum-of-squares",
         api_url=os.environ.get("PREFECT_API_URL"),
-        timeout="1h",  # the flow job's limit
     )
     run = flow.submit(n=3)
     print(f"sum of squares: {run.result()}")

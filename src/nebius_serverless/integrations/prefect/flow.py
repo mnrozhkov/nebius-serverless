@@ -97,11 +97,12 @@ class PrefectFlow:
     temporary key and renews its own tokens. Started as you, without
     ``ns.login`` or with ``use_personal_token=True``, it gets your own
     access token, with a warning. Each goes to the job as an injected
-    file, stored nowhere else. ``submit`` refuses a flow job whose
-    timeout outlives it. The
-    Prefect server's login, when there is one, is kept in a SecretStash
-    secret ``ns-flow-<variable>``, reused while unchanged, and reaches
-    the job pinned to that version. A flow run here as you warns.
+    file, stored nowhere else. The flow job runs until that token or key
+    ends, and ``submit`` warns how long that is: there is no
+    ``timeout=``. The Prefect server's login, when there is one, is kept
+    in a SecretStash secret ``ns-flow-<variable>``, reused while
+    unchanged, and reaches the job pinned to that version. A flow run
+    here as you warns.
     The login is read from ``PREFECT_API_AUTH_STRING``, from
     your local Prefect settings, or from the file
     ``~/.config/prefect/auth`` (one line, ``user:password``). ``submit``
@@ -130,8 +131,7 @@ class PrefectFlow:
             Defaults to a slim Python image with Prefect, built once
             per project. Not used with ``remote_job=False``.
         **job_options: Options for the flow job, as on ``JobSpec``:
-            ``timeout`` (default: until your login ends, or 24h when
-            the job gets a key), ``cpu``, ``disk`` and the rest. With
+            ``cpu``, ``disk`` and the rest, without ``timeout``. With
             ``remote_job=False`` only ``profile`` and ``project`` are
             used: they choose where the tasks' images are built.
 
@@ -148,7 +148,6 @@ class PrefectFlow:
             pipeline,
             flow_name="mnist-baseline",
             secrets=[ns.Secret.existing(name="prefect")],
-            timeout="3h",
         )
         run = flow.submit(epochs=5)
     """

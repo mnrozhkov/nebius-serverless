@@ -63,8 +63,8 @@ run, always name the project.
 
 Without `ns.login`, everything runs as you.
 
-The flow's `timeout` must be shorter than its token or key lives. ns
-refuses a longer one before any job starts.
+A flow runs until its token or key ends. ns warns how long that is when the
+flow starts.
 
 ## 5. What each job gets
 

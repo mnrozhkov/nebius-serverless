@@ -32,15 +32,19 @@ import threading
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from ..core.cli_flags import duration
 from ..core.machines import resolve_machine
-from ..core.poll import duration_seconds
 from ..core.profile import resolve_location
-from ..core.recipe import resolved_pricing, validate_image
+from ..core.recipe import (
+    MAX_TIMEOUT,
+    MIN_TIMEOUT,
+    resolved_pricing,
+    validate_image,
+)
 from ..errors import AccessError, ValidationError
 from ..images.image import Image, plain_image
 from ..secrets.secret import RELAY_DIR, Delivery, LocalFile, Secret
@@ -167,9 +171,16 @@ class Driver:
         plain_name(run_name)
         # An existing image is kept as its reference: nothing to build.
         self.image = plain_image(image)
-        # validate_options fills the default timeout in; submit has its own
-        # default when the job gets a token.
-        self._timeout_given = "timeout" in job_options
+        if "timeout" in job_options:
+            raise ValidationError(
+                f"{operation} takes no timeout: its job runs until its token "
+                "or key ends.",
+                operation=operation,
+                recovery=(
+                    "Remove timeout=. Each ns.Task has its own timeout, and "
+                    "cancel() on the run stops the flow job."
+                ),
+            )
         self.options = validate_options(dict(job_options))
         self.tasks, self.constants = used_names(function, operation)
         self.source = function_source(
@@ -272,17 +283,16 @@ class Driver:
         _warn_that_your_token_is_sent(profile)
 
     def _identity_secrets(
-        self, profile: str | None, timeout: float | None = None
-    ) -> tuple[Secret, ...]:
+        self, profile: str | None
+    ) -> tuple[tuple[Secret, ...], datetime | None]:
         """How the driver job acts as this process's identity: an access
         token of the account in use, or the service-account key that
         ``ns.login(pipeline_key_expiry=...)`` made, as an injected file
         (``from_value``), never kept in SecretStash. For a person that is
         their own token: ``check_identity`` warns.
 
-        Refused when what the job signs in with ends before ``timeout``
-        (seconds) can: the key, or an access token, which the job cannot
-        renew."""
+        Also returns when that token or key ends, and warns how long it is
+        valid: the flow cannot run longer."""
         from ..core.impersonation import token_as
         from ..core.session import settings
         from ..secrets.secret import library_value
@@ -290,36 +300,17 @@ class Driver:
         acting_as = settings().acting_as
         if acting_as is not None:
             value, expires = token_as(acting_as)
-            _check_lasts(
-                expires,
-                timeout,
-                "The flow job's access token",
-                "It ends with your Nebius login. Pass a shorter timeout; or, "
-                "as an admin of the project, sign in with a key: "
-                'ns.login(..., pipeline_key_expiry="72h").',
-                self.operation,
-            )
-            return (library_value(value, env=TOKEN_ENV),)
+            _warn_how_long("token", expires)
+            return (library_value(value, env=TOKEN_ENV),), expires
         if settings().credentials_file is not None:
-            _check_lasts(
-                settings().key_expires,
-                timeout,
-                "The login's key",
-                "The key must last longer than the timeout: pass a shorter "
-                "timeout, or ns.login(..., pipeline_key_expiry=...).",
-                self.operation,
-            )
+            expires = settings().key_expires
+            _warn_how_long("key", expires)
         else:
-            _check_lasts(
-                access_token_expiry(profile),
-                timeout,
-                "The access token",
-                "Run long flows as the pipeline service account "
-                "(ns.login(project=...)), or pass a shorter timeout.",
-                self.operation,
-            )
+            expires = access_token_expiry(profile)
+            _warn_how_long("token", expires)
         own = driver_credentials(profile)
-        return tuple(library_value(own[name], env=name) for name in own)
+        found = tuple(library_value(own[name], env=name) for name in own)
+        return found, expires
 
     def submit(
         self,
@@ -351,8 +342,6 @@ class Driver:
         of the driver job (``RELAY_DIR``), which passes them on to the
         task jobs: their content is never in a record or the bucket.
         """
-        from ..core.session import settings
-
         module = getattr(entrypoint, "__module__", "") or ""
         if not module.startswith(f"{ROOT_PACKAGE}."):
             raise ValidationError(
@@ -363,13 +352,7 @@ class Driver:
         profile = options.get("profile")
         project, region = self.location()
         # Credentials first: a refused flow builds and uploads nothing.
-        gets_a_token = settings().credentials_file is None
-        if gets_a_token and not self._timeout_given:
-            options["timeout"] = _until_the_login_ends(profile, progress)
-        timeout = duration_seconds(
-            options.get("timeout") or submit.DEFAULT_TIMEOUT
-        )
-        identity = self._identity_secrets(profile, timeout)
+        identity, expires = self._identity_secrets(profile)
         bucket, storage = self.bucket(progress)
         relay: dict[str, bytes] = {}
         records = {
@@ -407,6 +390,8 @@ class Driver:
                     f"{name} is given twice to the flow job.",
                     operation=self.operation,
                 )
+        # Last, because building the images takes time.
+        options["timeout"] = _until(expires)
         runner = task_from_record(
             {
                 "name": self.name,
@@ -640,7 +625,7 @@ def driver_credentials(profile: str | None) -> dict[str, str]:
     """What the driver job authenticates with, as secret values.
 
     With a service-account key file in the session, the key itself: the
-    job's SDK renews its tokens, so a run may last as long as its timeout.
+    job's SDK renews its tokens, so a run may last until the key ends.
     Otherwise an access token of the account in use, which the job cannot
     renew: a run must end before it expires.
     """
@@ -665,23 +650,33 @@ def access_token_expiry(profile: str | None) -> datetime | None:
     return expires if isinstance(expires, datetime) else None
 
 
-def _until_the_login_ends(profile: str | None, progress: Progress) -> str:
-    """The default timeout of a flow job that gets a token, of
-    ``ns-pipeline`` or your own: it ends with your login, and the job
-    cannot renew it."""
-    expires = access_token_expiry(profile)
+def _until(expires: datetime | None) -> str:
+    """The flow job's ``timeout``: until its token or key ends, within
+    what Nebius allows. The default when the end is not known."""
     if expires is None:
         return submit.DEFAULT_TIMEOUT
-    left = expires - datetime.now(timezone.utc)
-    # Whole minutes, and one less: the check that follows comes later.
-    minutes = max(int(left.total_seconds() // 60) - 1, 1)
-    say(
-        progress,
-        f"The flow job may run for {duration(minutes * 60)}: its token ends "
-        "with your Nebius login. For longer flows, an admin of the project "
-        'can use ns.login(project=..., pipeline_key_expiry="72h").',
+    left = (expires - datetime.now(timezone.utc)).total_seconds()
+    return f"{int(min(max(left, MIN_TIMEOUT), MAX_TIMEOUT) // 60)}m"
+
+
+def _warn_how_long(what: str, expires: datetime | None) -> None:
+    """Warn how long the flow job's ``token`` or ``key`` is valid."""
+    if expires is None:
+        return
+    left = (expires - datetime.now(timezone.utc)).total_seconds()
+    longer = (
+        "a longer pipeline_key_expiry"
+        if what == "key"
+        else 'ns.login(..., pipeline_key_expiry="72h"), as an admin of the '
+        "project"
     )
-    return f"{minutes}m"
+    warnings.warn(
+        f"The flow's {what} is valid for "
+        f"{duration(max(int(left // 60), 0) * 60)} more, until "
+        f"{expires.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC. The flow "
+        f"stops then. For a longer flow, use {longer}.",
+        stacklevel=2,
+    )
 
 
 def _warn_that_your_token_is_sent(profile: str | None) -> None:
@@ -738,27 +733,6 @@ def warn_without_service_account(profile: str | None) -> None:
         "service account: ns.login(project=...) before submit "
         "(docs/guides/project-setup.md).",
         stacklevel=4,
-    )
-
-
-def _check_lasts(
-    expires: datetime | None,
-    timeout: float | None,
-    what: str,
-    recovery: str,
-    operation: str,
-) -> None:
-    """Refuse a run whose credentials end before its timeout can."""
-    if expires is None or timeout is None:
-        return
-    left = expires - datetime.now(timezone.utc)
-    if left >= timedelta(seconds=timeout):
-        return
-    raise ValidationError(
-        f"{what} expires in {duration(max(left.total_seconds(), 0))}, "
-        f"before the flow job's {duration(timeout)} timeout ends.",
-        operation=operation,
-        recovery=recovery,
     )
 
 

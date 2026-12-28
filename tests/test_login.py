@@ -422,44 +422,40 @@ def test_login_works_in_a_notebook(
 # --- handing the identity to a flow job ------------------------------------
 
 
-def _identity(timeout: float | None = None) -> tuple[ns.Secret, ...]:
+def _identity() -> tuple[ns.Secret, ...]:
     driver = SimpleNamespace(operation="PrefectFlow")
-    return driver_module.Driver._identity_secrets(driver, None, timeout)  # type: ignore[arg-type]
+    found, _ = driver_module.Driver._identity_secrets(driver, None)  # type: ignore[arg-type]
+    return found
 
 
 def test_a_flow_job_gets_a_token_of_the_pipeline_account(
     nebius: Nebius, stash: FakeStash
 ) -> None:
     ns.login(P, quiet=True)
-    (item,) = _identity(11 * 3600)
+    (item,) = _identity()
     assert (item.kind, item.env) == ("value", "NEBIUS_IAM_TOKEN")
     sent = item._resolve(None, P, None)
     assert [f.value for f in sent.local] == [f"tok-{SA_ID}".encode()]
     assert "tok-" not in repr(item) and stash.calls == []
-    # It ends with your login, so a longer flow needs a key.
-    nebius.login_ends = _in(hours=4)
-    with pytest.raises(ns.ValidationError, match="access token") as caught:
-        _identity(5 * 3600)
-    assert "pipeline_key_expiry" in (caught.value.recovery or "")
+    # It ends with your login: ns says when, and never refuses.
+    nebius.login_ends = _in(hours=4, seconds=9)
+    with pytest.warns(UserWarning, match="token is valid for 4h more") as said:
+        assert _identity()
+    assert "pipeline_key_expiry" in str(said[0].message)
 
 
-def test_a_flows_default_timeout_ends_with_your_login(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    said: list[str] = []
-    monkeypatch.setattr(
-        driver_module, "say", lambda progress, text: said.append(text)
-    )
-    monkeypatch.setattr(
-        driver_module, "access_token_expiry", lambda p: _in(hours=4, seconds=9)
-    )
-    assert driver_module._until_the_login_ends(None, None) == "239m"
-    assert "may run for 3h59m" in said[0]
+def test_a_flow_job_runs_until_its_token_or_key_ends() -> None:
+    until = driver_module._until
+    assert until(_in(hours=4, seconds=9)) == "240m"
+    # Within what Nebius allows a job: 5 minutes to 168 hours.
+    assert until(_in(seconds=20)) == "5m"
+    assert until(_in(hours=200)) == f"{168 * 60}m"
+    assert until(None) == "24h"  # the end is not known
 
 
 def test_a_flow_job_gets_the_logins_key_as_a_file(stash: FakeStash) -> None:
     ns.login(P, pipeline_key_expiry="72h", quiet=True)
-    (item,) = _identity(71 * 3600)
+    (item,) = _identity()
     assert (item.kind, item.env) == ("value", driver_module.KEY_ENV)
     path = session_module.settings().credentials_file
     assert path is not None
@@ -469,12 +465,11 @@ def test_a_flow_job_gets_the_logins_key_as_a_file(stash: FakeStash) -> None:
     assert stash.calls == []  # never stored
 
 
-def test_a_flow_job_longer_than_the_key_is_refused() -> None:
+def test_a_flow_with_a_key_says_how_long_the_key_is_valid() -> None:
     ns.login(P, pipeline_key_expiry="12h", quiet=True)
-    assert _identity(11 * 3600)
-    with pytest.raises(ns.ValidationError, match="The login's key") as caught:
-        _identity(12 * 3600)
-    assert "pipeline_key_expiry" in (caught.value.recovery or "")
+    with pytest.warns(UserWarning, match="key is valid for 1[12]h") as said:
+        assert _identity()
+    assert "a longer pipeline_key_expiry" in str(said[0].message)
 
 
 def test_with_personal_token_the_flow_job_gets_your_token_as_a_file(
@@ -486,14 +481,13 @@ def test_with_personal_token_the_flow_job_gets_your_token_as_a_file(
         driver_module, "access_token_expiry", lambda profile: soon
     )
     _personal(monkeypatch)
-    local = _identity(3 * 3600)
+    with pytest.warns(UserWarning, match="token is valid for 10h59m more"):
+        local = _identity()
     assert [(item.kind, item.env) for item in local] == [
         ("value", "NEBIUS_IAM_TOKEN")
     ]
     assert "tok" not in repr(local)
     assert stash.calls == []
-    with pytest.raises(ns.ValidationError, match="The access token"):
-        _identity(24 * 3600)
 
 
 def _personal(monkeypatch: pytest.MonkeyPatch) -> None:

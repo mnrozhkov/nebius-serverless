@@ -52,9 +52,9 @@ The account names are the same in every project: `ns-pipeline` runs jobs, and `i
 | `ns-pipeline` | everything this process creates | this process, and each flow job it starts |
 | `image-pusher` | image builds | the build job |
 
-**Such a token ends when your own Nebius login does**, at most 12 hours after you signed in; Nebius gives no longer one. On your machine ns asks for a new one while your login lasts. A flow job cannot, so your login's end is the longest `timeout` of a flow.
+**Such a token ends when your own Nebius login does**, at most 12 hours after you signed in; Nebius gives no longer one. On your machine ns asks for a new one while your login lasts. A flow job cannot, so a flow ends with your login.
 
-**For a longer flow, pass `pipeline_key_expiry="72h"`.** The login then makes a temporary key of `ns-pipeline`, and the flow job gets the key and renews its own tokens. Making a key needs `admin` on the project. The value is a duration (`"72h"`, seconds, or a `timedelta`); the key ends exactly after that time, counted from the login. Give the flow a shorter `timeout` (`"71h"` here), because its images are built first. It is kept in a private file of this process and in the flow jobs it starts, never in SecretStash, and ends by itself. A token made from it lives 12 hours, also past the key's end.
+**For a longer flow, pass `pipeline_key_expiry="72h"`.** The login then makes a temporary key of `ns-pipeline`, and the flow job gets the key and renews its own tokens. Making a key needs `admin` on the project. The value is a duration (`"72h"`, seconds, or a `timedelta`); the key ends exactly after that time, counted from the login. It is kept in a private file of this process and in the flow jobs it starts, never in SecretStash, and ends by itself. A token made from it lives 12 hours, also past the key's end.
 
 The region is always the project's. In a project that is not set up the login raises, and says to run the setup script or to use `use_personal_token=True`.
 
@@ -64,7 +64,7 @@ Image builds push as `image-pusher`, with a token of its own ([Push credentials]
 
 A process that never calls `ns.login` runs as the active CLI profile (or `NEBIUS_IAM_TOKEN`): as you, in the profile's project or the `project=` of a call. It can run jobs, tasks and flows. A remote flow warns, because its job gets your own token. Image builds never push with your token here.
 
-A flow job gets a token of `ns-pipeline`, or the login's key, as an injected file, stored nowhere else. **Every `editor` of the project can read that file** (`nebius ai job get --view secret`, also after the run) and act as `ns-pipeline` until it ends. The same goes for your own token. Started as you, without `ns.login` or with `use_personal_token=True`, a flow job gets your access token, which it cannot renew, and ns warns. A flow run in your own process (`remote_job=False`) needs your login for as long as it starts tasks. `submit` refuses a flow job whose `timeout` ends after what it signs in with. Pass a shorter `timeout`, or sign in with a longer `pipeline_key_expiry`. Without a `timeout`, a flow job that gets a token, of `ns-pipeline` or your own, may run until your login ends, and `submit` says how long that is.
+A flow job gets a token of `ns-pipeline`, or the login's key, as an injected file, stored nowhere else. **Every `editor` of the project can read that file** (`nebius ai job get --view secret`, also after the run) and act as `ns-pipeline` until it ends. The same goes for your own token. Started as you, without `ns.login` or with `use_personal_token=True`, a flow job gets your access token, which it cannot renew, and ns warns. A flow run in your own process (`remote_job=False`) needs your login for as long as it starts tasks. A flow takes no `timeout`: its job runs until the token or key ends, and `submit` warns how long that is.
 
 !!! note "The `ns-pipeline` key is a temporary solution"
     The right way is a flow job that renews its own token from

@@ -35,7 +35,7 @@ PrefectFlow(
 | `api_url` | no | The Prefect server's API address, such as `https://prefect.example.com/api`. Defaults to `PREFECT_API_URL`; one of the two is required. |
 | `remote_job` | no | `True` (default) runs the flow on a Nebius job. `False` runs it in this process. |
 | `image` | no | An [`ns.Image`](../reference/images.md) or an image reference for the flow job. Defaults to a slim Python image with Prefect, built once per project. Not used with `remote_job=False`. |
-| `**job_options` | no | Options of the flow job, as on [`JobSpec`](../reference/jobs.md#jobspec): `timeout` (default `24h`), `cpu`, `disk`, and the rest. Without `gpu` or `cpu` it runs on the smallest CPU machine. With `remote_job=False` only `profile` and `project` are used. |
+| `**job_options` | no | Options of the flow job, as on [`JobSpec`](../reference/jobs.md#jobspec): `cpu`, `disk`, and the rest. There is no `timeout`: the flow job runs until its token or key ends ([below](#server-and-login)), and `cancel()` stops it sooner. Without `gpu` or `cpu` it runs on the smallest CPU machine. With `remote_job=False` only `profile` and `project` are used. |
 
 Constructing a `PrefectFlow` does not contact Nebius. After construction these attributes are readable: `function`, `flow_name`, `run_name`, `api_url`, `remote_job`, `image`.
 
@@ -55,7 +55,7 @@ def pipeline(epochs: int = 5) -> dict:
     runs = [train.submit(data=data, lr=lr, epochs=epochs) for lr in RATES]
     return pick(runs=runs)
 
-flow = PrefectFlow(pipeline, flow_name="mnist-baseline", timeout="3h")
+flow = PrefectFlow(pipeline, flow_name="mnist-baseline")
 run = flow.submit(epochs=5)
 ```
 
@@ -148,10 +148,12 @@ The flow job starts jobs as the account you signed in as ([`ns.login`](../refere
 
 | You signed in with | The flow job gets | How long a run may last |
 | --- | --- | --- |
-| `ns.login(project=…)` | An access token of `ns-pipeline`, as an injected file, stored nowhere else. The job starts its tasks with it and cannot renew it. | Until your Nebius login ends, at most 12 hours after you signed in. That is the default `timeout`; `submit` refuses a longer one. |
-| `ns.login(project=…, pipeline_key_expiry="72h")` | The temporary `ns-pipeline` key that the login made, as an injected file, stored nowhere else. The job renews its own tokens. Only an admin of the project can make the key. | Until the key ends; `submit` refuses a longer `timeout`. |
-| `ns.login(project=…, use_personal_token=True)`, or no `ns.login` | Your access token, as an injected file, stored nowhere else, with a warning. The job cannot renew it. | Until that token expires. That is the default `timeout`; `submit` refuses a longer one. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+| `ns.login(project=…)` | An access token of `ns-pipeline`, as an injected file, stored nowhere else. The job starts its tasks with it and cannot renew it. | Until your Nebius login ends, at most 12 hours after you signed in. |
+| `ns.login(project=…, pipeline_key_expiry="72h")` | The temporary `ns-pipeline` key that the login made, as an injected file, stored nowhere else. The job renews its own tokens. Only an admin of the project can make the key. | Until the key ends. |
+| `ns.login(project=…, use_personal_token=True)`, or no `ns.login` | Your access token, as an injected file, stored nowhere else, with a warning. The job cannot renew it. | Until that token expires. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
 | A service-account CLI profile | Its access token, as an injected file. | Until that token expires, as above. |
+
+The flow job stops at that time, and `submit` warns how long it is: `The flow's token is valid for 6h30m more, until 2026-12-28 21:48 UTC.` Nebius stops any job after 168 hours.
 
 For runs of more than 12 hours, an admin of the project signs in with a key:
 
@@ -164,7 +166,6 @@ flow = PrefectFlow(
     pipeline,
     flow_name="training",
     secrets=[ns.Secret.existing(name="prefect")],
-    timeout="95h",  # shorter than the key
 )
 flow.submit()
 ```

@@ -205,7 +205,6 @@ def test_submit_sends_the_function_the_tasks_and_the_credentials(
         flow_name="My Flow",
         run_name="LR Sweep",
         api_url=API,
-        timeout="3h",
         env={"A": "b"},
     )
     run = flow.submit(epochs=3)
@@ -225,7 +224,6 @@ def test_submit_sends_the_function_the_tasks_and_the_credentials(
     }
     image = PrefectFlow.default_image
     assert spec["image"] == f"cr.test/r/prefect-flow:{image.tag}"
-    assert spec["timeout_seconds"] == 3 * 3600
     variables = {item["name"]: item for item in spec["environment_variables"]}
     assert variables["A"]["value"] == "b"
     assert variables["PREFECT_API_URL"]["value"] == API
@@ -898,7 +896,6 @@ def test_secrets_give_the_address_and_login_pinned_to_the_job(
         pipeline,
         flow_name="f",
         secrets=[ns.Secret.existing(name="prefect")],
-        timeout="1h",
     )
     run = flow.submit(epochs=1)
     # The server is checked with the secret's address and login, not a
@@ -965,7 +962,6 @@ def test_local_values_give_the_address_and_login_as_files(
             ns.Secret.from_value(API, env="PREFECT_API_URL"),
             ns.Secret.from_value("srv:pw", env="PREFECT_API_AUTH_STRING"),
         ],
-        timeout="1h",
     )
     flow.submit(epochs=1)
     assert checked == [(API, "srv:pw")]
@@ -1028,14 +1024,18 @@ def test_a_flow_with_a_token_may_run_until_your_login_ends(
         ),
     )
     transport.run = False
-    # No timeout: the time left on the login, not 24 hours.
-    PrefectFlow(pipeline, flow_name="f", api_url=API).submit()
+    # The time left on the login, and a warning that says it.
+    flow = PrefectFlow(pipeline, flow_name="f", api_url=API)
+    with pytest.warns(UserWarning, match="token is valid for 4h more"):
+        flow.submit()
     spec = transport.bodies[-1]["spec"]
-    assert spec["timeout_seconds"] == 239 * 60  # type: ignore[index]
-    # A timeout that is given is kept, and refused when it is too long.
-    long = PrefectFlow(pipeline, flow_name="f", api_url=API, timeout="5h")
-    with pytest.raises(ns.ValidationError, match="before the flow job's 5h"):
-        long.submit()
+    assert spec["timeout_seconds"] == 240 * 60  # type: ignore[index]
+
+
+def test_a_flow_takes_no_timeout() -> None:
+    with pytest.raises(ns.ValidationError, match="takes no timeout") as said:
+        PrefectFlow(pipeline, flow_name="f", api_url=API, timeout="3h")
+    assert "Remove timeout=" in (said.value.recovery or "")
 
 
 def test_a_remote_flow_without_a_login_warns_and_starts(
@@ -1060,7 +1060,7 @@ def test_a_remote_flow_without_a_login_warns_and_starts(
     assert len([w for w in said if "own access" in str(w.message)]) == 1
     assert len(transport.bodies) == 1
     spec = transport.bodies[0]["spec"]
-    assert spec["timeout_seconds"] == 239 * 60  # type: ignore[index]
+    assert spec["timeout_seconds"] == 240 * 60  # type: ignore[index]
 
 
 def test_a_login_that_does_not_work_leaves_no_prefect_run(

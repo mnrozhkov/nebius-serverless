@@ -151,7 +151,6 @@ def main() -> None:
         flow_name=EXPERIMENT,
         secrets=[ns.Secret.existing(name="prefect")],
         remote_job=(mode == "prefect-remote"),
-        timeout="3h",  # The flow job's limit. Not used by prefect-local.
     )
     run = flow.submit()
     if run.flow_run_url:
