@@ -21,6 +21,9 @@ PROJECT=${1:?usage: new_project.sh <project-id> [member-id ...]}
 shift
 
 say() { echo "$*" >&2; }
+# Bash ignores set -e inside $(...), so the functions below that return an id
+# stop with this when a step fails. The CLI has printed why.
+fail() { say "FAILED  $*"; exit 1; }
 ident() { jq -r '.metadata.id // empty'; }
 # The id of what a get-by-name finds, or nothing.
 found() { "$@" --format json 2>/dev/null | ident || true; }
@@ -29,7 +32,8 @@ group() { # group <project-id> <name>: its id, made when missing
   local id
   id=$(found nebius iam group get-by-name --parent-id "$1" --name "$2")
   if [ -z "$id" ]; then
-    id=$(nebius iam group create --parent-id "$1" --name "$2" --format json | ident)
+    id=$(nebius iam group create --parent-id "$1" --name "$2" --format json | ident) &&
+      [ -n "$id" ] || fail "to create group $2"
     say "created group $2"
   else
     say "exists  group $2"
@@ -41,7 +45,8 @@ account() { # account <project-id> <name>: the service account's id, made when m
   local id
   id=$(found nebius iam service-account get-by-name --parent-id "$1" --name "$2")
   if [ -z "$id" ]; then
-    id=$(nebius iam service-account create --parent-id "$1" --name "$2" --format json | ident)
+    id=$(nebius iam service-account create --parent-id "$1" --name "$2" --format json | ident) &&
+      [ -n "$id" ] || fail "to create service account $2"
     say "created service account $2"
   else
     say "exists  service account $2"
@@ -72,8 +77,10 @@ registry() { # registry <name>: its id, made when missing
   local id
   id=$(found nebius registry get-by-name --parent-id "$PROJECT" --name "$1")
   if [ -z "$id" ]; then
-    nebius registry create --parent-id "$PROJECT" --name "$1" >/dev/null
+    nebius registry create --parent-id "$PROJECT" --name "$1" >/dev/null ||
+      fail "to create registry $1"
     id=$(found nebius registry get-by-name --parent-id "$PROJECT" --name "$1")
+    [ -n "$id" ] || fail "to find registry $1 after creating it"
     say "created registry $1"
   else
     say "exists  registry $1"
