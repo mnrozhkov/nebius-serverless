@@ -40,17 +40,21 @@ pytestmark = pytest.mark.skipif(
 
 
 def _run(
-    folder: Path, *, refused: str = "", empty: str = ""
+    folder: Path,
+    *args: str,
+    refused: str = "",
+    empty: str = "",
+    path: str = os.environ["PATH"],
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """The finished script, and the creates that Nebius accepted."""
     cli = folder / "nebius"
     cli.write_text(FAKE_CLI)
     cli.chmod(0o755)
     done = subprocess.run(
-        ["bash", str(SCRIPT), "project-x", "useraccount-x"],
+        ["bash", str(SCRIPT), *args],
         env={
             **os.environ,
-            "PATH": f"{folder}:{os.environ['PATH']}",
+            "PATH": f"{folder}:{path}",
             "REFUSED": refused,
             "EMPTY": empty,
         },
@@ -63,11 +67,33 @@ def _run(
 
 
 def test_a_new_project_is_set_up(tmp_path: Path) -> None:
-    done, created = _run(tmp_path)
+    done, created = _run(tmp_path, "project-x")
     assert done.returncode == 0, done.stderr
     assert "Done." in done.stdout
-    # 3 groups, 2 accounts, 1 registry, 3 members, 4 permits.
-    assert len(created) == 13
+    # 3 groups, 2 accounts, 1 registry, 2 members, 4 permits.
+    assert len(created) == 12
+    # People are added by hand: it says how, and adds none.
+    assert "--member-id useraccount-..." in done.stdout
+    assert not any("useraccount" in line for line in created)
+
+
+@pytest.mark.parametrize("args", [(), ("project-x", "useraccount-x")])
+def test_it_takes_a_project_only(
+    tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    done, created = _run(tmp_path, *args)
+    assert done.returncode == 2 and "usage" in done.stderr
+    assert created == []
+
+
+def test_without_jq_nothing_is_made(tmp_path: Path) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("bash", "dirname", "grep"):
+        (tools / name).symlink_to(shutil.which(name) or name)
+    done, created = _run(tmp_path, "project-x", path=str(tools))
+    assert done.returncode != 0 and "jq is not installed" in done.stderr
+    assert created == []
 
 
 @pytest.mark.parametrize(
@@ -83,7 +109,7 @@ def test_a_new_project_is_set_up(tmp_path: Path) -> None:
 def test_a_refused_step_stops_the_script(
     tmp_path: Path, step: str, before: int
 ) -> None:
-    done, created = _run(tmp_path, refused=step)
+    done, created = _run(tmp_path, "project-x", refused=step)
     assert done.returncode != 0
     assert "Done." not in done.stdout
     assert "PERMISSION_DENIED" in done.stderr  # why, from the CLI itself
@@ -97,7 +123,7 @@ def test_a_refused_step_stops_the_script(
 def test_an_answer_without_an_id_stops_the_script(
     tmp_path: Path, step: str
 ) -> None:
-    done, created = _run(tmp_path, empty=step)
+    done, created = _run(tmp_path, "project-x", empty=step)
     assert done.returncode != 0
     assert "Done." not in done.stdout
     assert created[-1].startswith(step)  # no later step used an empty id

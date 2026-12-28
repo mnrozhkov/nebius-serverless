@@ -9,16 +9,18 @@
 #   ns-pipeline-users    group of the people who run pipelines: admin on the two
 #                        accounts only, so ns.login can get their tokens
 #
-# Usage: new_project.sh <project-id> [member-id ...]
-#   member-id: useraccount-... of each person. They also need editor on the
-#   project itself, which this script does not give.
+# Usage: new_project.sh <project-id>
 #
-# It makes no keys. Safe to run again: what exists is kept, and only what is
-# missing is made. Details: docs/guides/project-setup.md
+# It adds no people and makes no keys. At the end it prints how to add people.
+# Safe to run again: what exists is kept, and only what is missing is made.
+# Details: docs/guides/project-setup.md
 set -euo pipefail
 
-PROJECT=${1:?usage: new_project.sh <project-id> [member-id ...]}
-shift
+[ $# -eq 1 ] || { echo "usage: new_project.sh <project-id>" >&2; exit 2; }
+PROJECT=$1
+for tool in nebius jq; do
+  command -v "$tool" >/dev/null || { echo "$tool is not installed" >&2; exit 1; }
+done
 
 say() { echo "$*" >&2; }
 # Bash ignores set -e inside $(...), so the functions below that return an id
@@ -55,7 +57,7 @@ account() { # account <project-id> <name>: the service account's id, made when m
 }
 
 member() { # member <group-id> <member-id>
-  if nebius iam group-membership list-members --parent-id "$1" --format json |
+  if nebius iam group-membership list-members --parent-id "$1" --page-size 1000 --format json |
     jq -e --arg m "$2" '(.memberships // .items // []) | any(.spec.member_id == $m)' >/dev/null; then
     return
   fi
@@ -64,7 +66,7 @@ member() { # member <group-id> <member-id>
 }
 
 permit() { # permit <group-id> <resource-id> <role>
-  if nebius iam access-permit list --parent-id "$1" --format json |
+  if nebius iam access-permit list --parent-id "$1" --page-size 1000 --format json |
     jq -e --arg r "$2" --arg role "$3" \
       '(.items // []) | any(.spec.resource_id == $r and .spec.role == $role)' >/dev/null; then
     return
@@ -101,13 +103,20 @@ member "$PUSHERS" "$PUSHER"
 REGISTRY=$(registry generated-images)
 permit "$PUSHERS" "$REGISTRY" registry.editor
 
-# 3. People: admin on the two accounts, to act as them
+# 3. The group for people: admin on the two accounts, to act as them
 USERS=$(group "$PROJECT" ns-pipeline-users)
 permit "$USERS" "$PIPELINE" admin
 permit "$USERS" "$PUSHER" admin
-for person in "$@"; do
-  member "$USERS" "$person"
-done
 
-echo "Done. Members of ns-pipeline-users sign in with:"
-echo "  ns.login(project=\"$PROJECT\")"
+cat <<END
+Done. Now, by hand:
+
+Add each person who runs pipelines (they also need editor on the project):
+  nebius iam group-membership create --parent-id $USERS --member-id useraccount-...
+
+Let ns-pipeline read each shared secret that your tasks and flows use:
+  nebius iam access-permit create --parent-id $RUNNERS --role secretstash.payload-viewer --resource-id mbsec-...
+
+Then they sign in with:
+  ns.login(project="$PROJECT")
+END

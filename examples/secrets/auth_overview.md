@@ -83,11 +83,14 @@ As yourself this is different, and ns warns:
 
 ## 6. Set up a project
 
-An admin runs this once, and again to add people:
+An admin runs this once. It makes the accounts, groups and registry:
 
 ```bash
-examples/setup/new_project.sh project-… useraccount-…
+examples/setup/new_project.sh project-…
 ```
+
+Then the admin adds each person to `ns-pipeline-users`, with the command that
+the script prints.
 
 ## 7. Limits today
 

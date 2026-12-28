@@ -5,11 +5,11 @@ a service account for pipelines, the shared secrets, and an account for
 image pushes. An admin of the project runs these steps; afterwards each
 developer only needs to [install and sign in](../quickstarts/install.md).
 
-Everything but the shared secrets (step 3, which stay yours to add) in one
-script:
+The script makes the accounts, their groups and the registry. You add the
+people (step 2) and the shared secrets (step 3) after it:
 
 ```bash
-examples/setup/new_project.sh project-… useraccount-… useraccount-…
+examples/setup/new_project.sh project-…
 ```
 
 It makes two service accounts, `ns-pipeline` and `image-pusher`, and three
@@ -23,8 +23,8 @@ accounts only:
 | `ns-image-pushers` | `image-pusher` | `registry.editor` on `generated-images` |
 
 It is safe to run again, also on a project that is set up in part: it
-keeps what exists and makes only what is missing, so run it again to add
-people. It makes no keys: [`ns.login`](../reference/session.md#login) asks
+keeps what exists and makes only what is missing. At the end it prints the
+commands that add a person and give `ns-pipeline` a secret. It makes no keys: [`ns.login`](../reference/session.md#login) asks
 for tokens of the accounts as the person who signs in.
 The names it gives are the same in every project (`ns-pipeline`,
 `image-pusher`), so code changes only its project.
