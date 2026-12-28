@@ -164,7 +164,7 @@ flow = PrefectFlow(
     pipeline,
     flow_name="training",
     secrets=[ns.Secret.existing(name="prefect")],
-    timeout="96h",
+    timeout="95h",  # shorter than the key
 )
 flow.submit()
 ```

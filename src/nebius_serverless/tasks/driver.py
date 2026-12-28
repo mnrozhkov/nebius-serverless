@@ -305,8 +305,8 @@ class Driver:
                 settings().key_expires,
                 timeout,
                 "The login's key",
-                "Sign in for longer (ns.login(..., pipeline_key_expiry=...)), "
-                "or pass a shorter timeout.",
+                "The key must last longer than the timeout: pass a shorter "
+                "timeout, or ns.login(..., pipeline_key_expiry=...).",
                 self.operation,
             )
         else:

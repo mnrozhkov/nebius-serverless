@@ -39,9 +39,6 @@ PERSONAL_WARNING = (
 # How whoami names the credentials of a service-account login.
 LOGIN_LABEL = "your login"
 KEY_LABEL = "a temporary key"
-# Added to the pipeline key's lifetime: a flow with the same timeout is
-# submitted a little after the login (its images are built first).
-KEY_MARGIN = timedelta(hours=1)
 
 
 def login(
@@ -75,9 +72,10 @@ def login(
     and its default. For a longer flow, pass
     ``pipeline_key_expiry="72h"``: the login makes a temporary key of
     ``ns-pipeline``, and the flow job gets that and renews its tokens. Only
-    an admin of the project may make a key. It ends after that time (and
-    one hour more, to build and submit), and is stored nowhere but in a
-    private file of this process and in the flow jobs it starts.
+    an admin of the project may make a key. It ends exactly after that
+    time, counted from the login, so give the flow a shorter ``timeout``.
+    The key is stored nowhere but in a private file of this
+    process and in the flow jobs it starts.
 
     ``ns.login(..., use_personal_token=True)`` is you instead, for a
     project without these accounts or when you are not in that group: with one
@@ -90,8 +88,9 @@ def login(
 
     ``ns.login`` can be called again, to be another account, to work in
     another project, or for a new key: the new login replaces the old one.
-    The same call again does nothing while its key still lasts, and
-    returns ``ns.whoami()`` (a notebook cell run twice). A login that fails
+    The same call again does nothing while your login lasts, and
+    returns ``ns.whoami()`` (a notebook cell run twice); with
+    ``pipeline_key_expiry`` it makes a new key. A login that fails
     changes nothing: the process stays as it was. A new login closes the
     connections of the old one, so let runs you are waiting on finish
     first.
@@ -161,7 +160,7 @@ def _login(
 
     before = session.settings()
     asked = (profile, project, personal, key_lasts)
-    if before.login == asked and _still_good(before, key_lasts):
+    if before.login == asked and _still_good(key_lasts):
         return whoami(quiet=quiet)
     had = list(_key_folders)
     made: list[str] = []
@@ -210,22 +209,18 @@ def _duration(name: str, value: object) -> timedelta:
     return timedelta(seconds=seconds)
 
 
-def _still_good(
-    current: session.Settings, key_lasts: timedelta | None
-) -> bool:
-    """The login's key, if it made one, still lasts as long as it promised:
-    a flow of ``key_lasts`` fits. And you are still signed in."""
+def _still_good(key_lasts: timedelta | None) -> bool:
+    """The same login again can do nothing: you are still signed in. One
+    with a key always makes a new key, which lasts its full time."""
     from ..core import impersonation
 
-    now = datetime.now(timezone.utc)
-    ends = current.key_expires
-    if key_lasts is not None and ends is not None and ends - now < key_lasts:
+    if key_lasts is not None:
         return False
     try:
         _, until = impersonation.token(session.push_sdk())
     except AccessError:
         return False
-    return until is None or until > now
+    return until is None or until > datetime.now(timezone.utc)
 
 
 def _act_as_the_pipeline_account(
@@ -264,7 +259,7 @@ def _act_as_the_pipeline_account(
         )
         impersonation.token_as(account.id)  # refused here, if at all
         return
-    new = keys.make_key(you, project, account.id, name, key_lasts + KEY_MARGIN)
+    new = keys.make_key(you, project, account.id, name, key_lasts)
     made.append(new.id)
     path = _key_file(new.text)
     keys.key_token(path, wait=True)  # IAM knows it now

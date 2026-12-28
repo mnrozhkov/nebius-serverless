@@ -218,9 +218,8 @@ def test_a_key_is_made_only_when_asked_for(
     found = ns.login(P, pipeline_key_expiry="72h", quiet=True)
     assert found["auth"]["detail"] == "a temporary key"
     assert found["image_pusher"].startswith("service account image-pusher")
-    # An hour more, so that a 72 h flow submitted after it fits.
     ((_, name, lasts),) = nebius.made
-    assert (name, lasts) == ("ns-pipeline", timedelta(hours=73))
+    assert (name, lasts) == ("ns-pipeline", timedelta(hours=72))
     current = session_module.settings()
     path = current.credentials_file
     assert current.acting_as is None
@@ -231,7 +230,7 @@ def test_a_key_is_made_only_when_asked_for(
 
 def test_a_keys_lifetime_is_a_duration(nebius: Nebius) -> None:
     ns.login(P, pipeline_key_expiry=600, quiet=True)
-    assert nebius.made[-1][2] == timedelta(minutes=70)
+    assert nebius.made[-1][2] == timedelta(minutes=10)
     for bad in ("soon", 0, -5):
         with pytest.raises(ns.ValidationError, match="key_expiry is a"):
             ns.login(P, pipeline_key_expiry=bad, quiet=True)
@@ -266,14 +265,11 @@ def test_the_same_login_again_signs_in_when_your_login_ended(
     assert nebius.signed_in == [None]
 
 
-def test_the_same_login_again_makes_a_key_when_the_old_one_is_short(
+def test_the_same_login_again_with_a_key_makes_a_new_one(
     nebius: Nebius,
 ) -> None:
-    ns.login(P, pipeline_key_expiry="72h", quiet=True)
-    ns.login(P, pipeline_key_expiry="72h", quiet=True)
-    assert len(nebius.made) == 1
-    session_module.update(key_expires=_in(hours=71))
-    ns.login(P, pipeline_key_expiry="72h", quiet=True)
+    for _ in range(2):  # so that it lasts its full time
+        ns.login(P, pipeline_key_expiry="72h", quiet=True)
     assert len(nebius.made) == 2
 
 
@@ -431,7 +427,7 @@ def test_a_flows_default_timeout_ends_with_your_login(
 
 def test_a_flow_job_gets_the_logins_key_as_a_file(stash: FakeStash) -> None:
     ns.login(P, pipeline_key_expiry="72h", quiet=True)
-    (item,) = _identity(72 * 3600)
+    (item,) = _identity(71 * 3600)
     assert (item.kind, item.env) == ("value", driver_module.KEY_ENV)
     path = session_module.settings().credentials_file
     assert path is not None
@@ -443,9 +439,9 @@ def test_a_flow_job_gets_the_logins_key_as_a_file(stash: FakeStash) -> None:
 
 def test_a_flow_job_longer_than_the_key_is_refused() -> None:
     ns.login(P, pipeline_key_expiry="12h", quiet=True)
-    assert _identity(12 * 3600)
+    assert _identity(11 * 3600)
     with pytest.raises(ns.ValidationError, match="The login's key") as caught:
-        _identity(24 * 3600)
+        _identity(12 * 3600)
     assert "pipeline_key_expiry" in (caught.value.recovery or "")
 
 
