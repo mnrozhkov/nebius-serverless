@@ -523,6 +523,10 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
     from ..core.session import configure
 
     location = {"project": program["project"], "region": program["region"]}
+    # NOTE: the key is a temporary solution. The job should renew its own
+    # token from http://metadata.nebius.internal/v1/iam/sa/token, which does
+    # not work right in jobs now. When it does, open the SDK here with
+    # nebius.aio.token.imds.Bearer(<that address>) and send no key.
     key = os.environ.pop(KEY_ENV, None)
     if key:
         from ..secrets.session import sign_in_with_key

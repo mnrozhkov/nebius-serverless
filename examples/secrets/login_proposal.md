@@ -112,7 +112,11 @@ ns.login(project="project-…", pipeline_key_expiry="24h")  # pusher_key_expiry 
 - The flow job reads its token from the metadata address and asks again
   before it ends. `pipeline_key_expiry` and the injected file go away.
 - Needed from Nebius: a job that runs as a chosen service account, and a
-  working metadata address in it.
+  working metadata address in it. Getting a token there does not work right
+  now, so nothing is built on it yet.
+- The Nebius SDK can already read that address
+  (`nebius.aio.token.imds.Bearer`, not tried in a job). The change in ns is
+  in `job_tasks` (`tasks/driver.py`), where the flow job signs in.
 
 ### To decide: where the accounts live
 
