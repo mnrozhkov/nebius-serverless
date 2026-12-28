@@ -265,6 +265,38 @@ def test_the_same_login_again_signs_in_when_your_login_ended(
     assert nebius.signed_in == [None]
 
 
+def test_the_same_login_as_you_signs_in_when_nebius_rejects_it(
+    nebius: Nebius,
+) -> None:
+    _me()
+    before = session_module.settings()
+    nebius.user_rejected = 1  # overnight, in a notebook left open
+    _me()
+    assert nebius.signed_in == [None]
+    assert session_module.settings() is before
+
+
+def test_the_same_login_signs_in_when_nebius_rejects_the_person(
+    nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ns.login(P, quiet=True)
+    known = account_module._account
+    rejected = [LAUNCHER, YOU]  # whoami's look, then the login's own
+
+    def account(sdk: object) -> dict[str, object]:
+        if sdk in rejected and (
+            sdk is LAUNCHER or session_module.settings().identity is None
+        ):
+            rejected.remove(sdk)
+            raise ns.AccessError("Nebius did not accept these credentials.")
+        return known(sdk)
+
+    monkeypatch.setattr(account_module, "_account", account)
+    found = ns.login(P, quiet=True)
+    assert nebius.signed_in == [None]
+    assert found["account"]["id"] == SA_ID  # type: ignore[index]
+
+
 def test_the_same_login_again_with_a_key_makes_a_new_one(
     nebius: Nebius,
 ) -> None:

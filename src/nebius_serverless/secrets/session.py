@@ -160,8 +160,14 @@ def _login(
 
     before = session.settings()
     asked = (profile, project, personal, key_lasts)
-    if before.login == asked and _still_good(key_lasts):
+    if before.login == asked and personal:
+        _ensure_signed_in(profile)
         return whoami(quiet=quiet)
+    if before.login == asked and _still_good(key_lasts):
+        try:
+            return whoami(quiet=quiet)
+        except AccessError:
+            pass  # Nebius rejects a login that has not ended: sign in again
     had = list(_key_folders)
     made: list[str] = []
     # You first: the profile, signed in when needed.
