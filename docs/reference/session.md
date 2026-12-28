@@ -58,6 +58,12 @@ A process that never calls `ns.login` runs as the active CLI profile (or `NEBIUS
 
 A flow job gets the login's `ns-pipeline` key as an injected file, stored nowhere else, and renews its tokens from it. **Every `editor` of the project can read that file** (`nebius ai job get --view secret`, also after the run) and act as `ns-pipeline` until the key ends. The same goes for your token in personal token mode. Started as you, it is refused, unless you signed in with `ns.login(project=…, use_personal_token=True)`: then it gets your access token as an injected file, stored nowhere else, which it cannot renew. A flow run in your own process (`remote_job=False`) as you warns: tasks it starts after your login ends fail. `submit` refuses a flow job that could outlive what it signs in with: a key or an access token that ends before the flow job's `timeout`. Pass a longer `pipeline_key_expiry`, sign in as the service account for long runs, or pass a shorter `timeout`.
 
+!!! note "The `ns-pipeline` key is a temporary solution"
+    The right way is a flow job that renews its own token from
+    `http://metadata.nebius.internal/v1/iam/sa/token`, so that no key
+    leaves your machine. That address does not work right in Nebius jobs
+    yet. When it does, ns will stop making the key.
+
 ## Which credentials a call uses
 
 The first that applies:

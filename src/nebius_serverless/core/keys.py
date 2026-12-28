@@ -8,6 +8,11 @@ key for an account needs the admin role on the project the account is in.
 The expiry is the key's. An access token made from it lives its own 12
 hours, also past the key's end: IAM takes no shorter lifetime.
 
+Handing a key to the flow job is a temporary solution. The right way is a
+flow job that renews its own token, from
+http://metadata.nebius.internal/v1/iam/sa/token, with no key at all. That
+address does not work right in jobs yet; when it does, drop the key.
+
 Keys pass through here and are never logged or put in errors.
 """
 

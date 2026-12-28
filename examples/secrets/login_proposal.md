@@ -76,6 +76,58 @@ images, and remote flows of 12 hours at most.
 - Never keep static registry keys, or a service account in the
   tenant-wide `editors` group.
 
+## Plan: fewer keys
+
+Status: planned, not implemented.
+
+**Goal.** No key at all. A flow job runs as `ns-pipeline` and renews its own
+token from `http://metadata.nebius.internal/v1/iam/sa/token`. This does not
+work right in jobs yet, so the `ns-pipeline` key is a temporary solution.
+
+| Step | `image-pusher` | `ns-pipeline` in a flow job |
+| --- | --- | --- |
+| Now | key (2 hours) on your machine, token to the build | key as an injected file |
+| 1. Next | **no key**: a token by impersonation, as you, at each build | unchanged |
+| 2. When the metadata address works | unchanged | **no key**: the job renews its own token |
+
+### Step 1: no key for `image-pusher`
+
+```python
+ns.login(project="project-…")                             # one key: ns-pipeline
+ns.login(project="project-…", pipeline_key_expiry="24h")  # pusher_key_expiry is gone
+```
+
+- At a build, ns asks IAM as you for a token of `image-pusher` (12 hours)
+  and gives the build job only that. Impersonation needs `admin` on the
+  service account; making a key needs it on the whole project.
+- `ns.login` tries this once, so that a missing right shows at login and
+  not at the first build.
+- Your own token goes to a build only with `use_personal_token=True`.
+- Remove `pusher_key_expiry`, `Settings.pusher_file` and `pusher_expires`.
+- Test first: a CI service account that impersonates `image-pusher`. If
+  IAM refuses it, CI uses images built before.
+
+### Step 2: no key for `ns-pipeline`
+
+- The flow job reads its token from the metadata address and asks again
+  before it ends. `pipeline_key_expiry` and the injected file go away.
+- Needed from Nebius: a job that runs as a chosen service account, and a
+  working metadata address in it.
+
+### To decide: where the accounts live
+
+`<project's name>-accounts` exists only because making a key needs `admin`
+on the project of the account. After step 2 nobody makes keys, so it is
+temporary too.
+
+- **A. Keep the accounts project** until step 2. Everyone in
+  `ns-pipeline-users` can start flows of 72 hours.
+- **B. Put the accounts in the project itself.** `ns-pipeline-users` is
+  `admin` on the two accounts only. By default the flow job gets a token
+  by impersonation, so flows end within 12 hours. Longer flows need a key
+  (`pipeline_key_expiry="72h"`), which only an admin of the project can
+  make.
+
 ## Open questions
 
 1. Jobs that renew their own identity's token, so that no key is sent to
