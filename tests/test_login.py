@@ -1,6 +1,7 @@
 """ns.login: the pipeline service account, through your own login or with a
 temporary key, or you with use_personal_token=True."""
 
+import asyncio
 import json
 import os
 import stat
@@ -22,6 +23,7 @@ from nebius_serverless.core import session as session_module
 from nebius_serverless.secrets import session as secret_session
 from nebius_serverless.secrets import stash as stash_module
 from nebius_serverless.tasks import driver as driver_module
+from nebius_serverless.ui.loop import loop_running
 
 SA_ID = "serviceaccount-e00pipeline"
 PUSHER_ID = "serviceaccount-e00pusher"
@@ -366,6 +368,27 @@ def test_a_per_call_profile_is_refused_while_acting_as_a_service_account(
     ns.login(P, quiet=True)
     with pytest.raises(ns.ValidationError, match="service account"):
         session_module.get_sdk("work")
+
+
+def test_login_works_in_a_notebook(
+    nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The Nebius SDK refuses blocking calls in a running event loop.
+    account = nebius.account
+
+    def refuses_a_loop(sdk: object) -> dict[str, object]:
+        assert not loop_running()
+        return account(sdk)
+
+    monkeypatch.setattr(account_module, "_account", refuses_a_loop)
+
+    async def cell() -> None:
+        ns.login(P, quiet=True)
+        assert session_module.settings().acting_as == SA_ID
+        with pytest.warns(UserWarning, match="Personal token mode"):
+            ns.login(P, use_personal_token=True, quiet=True)
+
+    asyncio.run(cell())
 
 
 # --- handing the identity to a flow job ------------------------------------

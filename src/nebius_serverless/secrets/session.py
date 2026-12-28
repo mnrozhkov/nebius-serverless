@@ -25,6 +25,7 @@ from pathlib import Path
 
 from ..core import session
 from ..errors import AccessError, ValidationError
+from ..ui.loop import off_loop
 
 _OP = "login"
 PERSONAL_WARNING = (
@@ -101,8 +102,6 @@ def login(
         ns.login(profile="work")              # the profile's project
         ns.login(project="project-...", pipeline_key_expiry="72h")
     """
-    from ..core.account import whoami
-
     if project is not None and (
         not isinstance(project, str) or not project.strip()
     ):
@@ -140,6 +139,27 @@ def login(
             recovery="Pass one of the two.",
         )
     before = session.settings()
+    # In a notebook, on a worker thread: the Nebius SDK refuses blocking
+    # calls inside the notebook's event loop.
+    found = off_loop(
+        lambda: _login(project, profile, personal, key_lasts, quiet)
+    )
+    if personal and session.settings() is not before:
+        warnings.warn(PERSONAL_WARNING, stacklevel=2)
+    return found
+
+
+def _login(
+    project: str | None,
+    profile: str | None,
+    personal: bool,
+    key_lasts: timedelta | None,
+    quiet: bool,
+) -> dict[str, object]:
+    """``login`` with checked arguments."""
+    from ..core.account import whoami
+
+    before = session.settings()
     asked = (profile, project, personal, key_lasts)
     if before.login == asked and _still_good(before, key_lasts):
         return whoami(quiet=quiet)
@@ -162,8 +182,6 @@ def login(
 
         session.remember_push(push.describe(None, project, check=True))
         found = whoami(quiet=quiet)
-        if personal:
-            warnings.warn(PERSONAL_WARNING, stacklevel=2)
     except BaseException:
         # A login that fails changes nothing: the session as it was, with
         # its key files, and no new key left on disk or in Nebius.
