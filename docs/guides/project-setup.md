@@ -2,8 +2,8 @@
 
 What a project needs, once, before a team runs ns in it: who may do what,
 a service account for pipelines, the shared secrets, and an account for
-image pushes. A tenant admin runs these steps; afterwards each developer
-only needs to [install and sign in](../quickstarts/install.md).
+image pushes. An admin of the project runs these steps; afterwards each
+developer only needs to [install and sign in](../quickstarts/install.md).
 
 Everything but the shared secrets (step 3, which stay yours to add) in one
 script:
@@ -12,22 +12,20 @@ script:
 examples/setup/new_project.sh project-… useraccount-… useraccount-…
 ```
 
-It makes a second project, `<project's name>-accounts`, that holds only the
-two service accounts. People need the `admin` role to make keys of a
-service account, and Nebius checks it on the project the account is in. So
-the people who run pipelines are admins of that small project, and stay
-editors of the real one:
+It makes two service accounts, `ns-pipeline` and `image-pusher`, and three
+groups. People stay editors of the project, and are admins of the two
+accounts only:
 
-| Group | In | Members | Role |
-| --- | --- | --- | --- |
-| `ns-pipeline-users` | the accounts project | people who run pipelines | `admin` on the accounts project |
-| `ns-pipeline-runners` | the project | `ns-pipeline` | `editor` on the project |
-| `ns-image-pushers` | the project | `image-pusher` | `registry.editor` on `generated-images` |
+| Group | Members | Role |
+| --- | --- | --- |
+| `ns-pipeline-users` | people who run pipelines | `admin` on the two accounts |
+| `ns-pipeline-runners` | `ns-pipeline` | `editor` on the project |
+| `ns-image-pushers` | `image-pusher` | `registry.editor` on `generated-images` |
 
 It is safe to run again, also on a project that is set up in part: it
 keeps what exists and makes only what is missing, so run it again to add
-people. It makes no keys: [`ns.login`](../reference/session.md#login) makes
-temporary ones.
+people. It makes no keys: [`ns.login`](../reference/session.md#login) asks
+for tokens of the accounts as the person who signs in.
 The names it gives are the same in every project (`ns-pipeline`,
 `image-pusher`), so code changes only its project.
 The steps below say what it does, one by one. The commands use the Nebius
@@ -35,10 +33,6 @@ CLI and `jq`. Set the project once:
 
 ```bash
 PROJECT=project-…            # nebius iam project list
-TENANT=tenant-…
-ACCOUNTS=$(nebius iam v2 project create --parent-id $TENANT \
-  --name my-project-accounts --region eu-north1 \
-  --format json | jq -r .metadata.id)   # named after the project, in its region
 ```
 
 !!! note "Why each piece"
@@ -80,7 +74,7 @@ started as a person is refused, unless they sign in with
 which expires about 12 hours after their sign-in.
 
 ```bash
-SA=$(nebius iam service-account create --parent-id $ACCOUNTS --name ns-pipeline \
+SA=$(nebius iam service-account create --parent-id $PROJECT --name ns-pipeline \
   --format json | jq -r .metadata.id)
 RUNNERS=$(nebius iam group create --parent-id $PROJECT --name ns-pipeline-runners \
   --format json | jq -r .metadata.id)
@@ -88,19 +82,22 @@ nebius iam group-membership create --parent-id $RUNNERS --member-id $SA
 nebius iam access-permit create --parent-id $RUNNERS --resource-id $PROJECT --role editor
 ```
 
-**Who may sign in as it.** `ns.login(project=…)` makes a temporary key of
-the account as the person who calls it. That needs `admin` on the accounts
-project, through its own group (a group gets roles only in its own
-project):
+**Who may sign in as it.** `ns.login(project=…)` asks for tokens of the
+account as the person who calls it. That needs `admin` on the account
+itself, not on the project:
 
 ```bash
-USERS=$(nebius iam group create --parent-id $ACCOUNTS --name ns-pipeline-users \
+USERS=$(nebius iam group create --parent-id $PROJECT --name ns-pipeline-users \
   --format json | jq -r .metadata.id)
-nebius iam access-permit create --parent-id $USERS --resource-id $ACCOUNTS --role admin
+nebius iam access-permit create --parent-id $USERS --resource-id $SA --role admin
 nebius iam group-membership create --parent-id $USERS --member-id useraccount-…   # each person
 ```
 
-Keep nothing else in the accounts project: its admins control all of it.
+Such a token ends with the person's own Nebius login, at most 12 hours
+after they signed in, and so does a flow started with it. For a longer
+flow, an admin of the project signs in with
+`ns.login(project=…, pipeline_key_expiry="72h")`, which makes a temporary
+key. `admin` on the account alone is not enough for that.
 
 ## 3. Shared secrets
 
@@ -145,7 +142,7 @@ Without it, a build is refused, unless the builder signed in with
 `ns.login(project=…, use_personal_token=True)`; then it pushes with their own token.
 
 ```bash
-PUSHER=$(nebius iam service-account create --parent-id $ACCOUNTS --name image-pusher \
+PUSHER=$(nebius iam service-account create --parent-id $PROJECT --name image-pusher \
   --format json | jq -r .metadata.id)
 PUSHERS=$(nebius iam group create --parent-id $PROJECT --name ns-image-pushers \
   --format json | jq -r .metadata.id)
@@ -154,24 +151,23 @@ nebius registry create --parent-id $PROJECT --name generated-images
 REGISTRY=$(nebius registry get-by-name --parent-id $PROJECT --name generated-images \
   --format json | jq -r .metadata.id)
 nebius iam access-permit create --parent-id $PUSHERS --resource-id $REGISTRY --role registry.editor
+nebius iam access-permit create --parent-id $USERS --resource-id $PUSHER --role admin
 ```
 
-`ns.login(project=…)` makes a temporary key of `image-pusher` too (2 hours
-by default), and builds push with a token made from it. The key stays on
-the builder's machine; only the token goes to the build job. The token
-lives 12 hours, whatever the key's lifetime: Nebius gives no shorter one.
+The last line lets the people in `ns-pipeline-users` get its tokens. ns
+asks for one at each build, as the person who signed in. No key is made.
 
 ## 5. Check it
 
 ```bash
-nebius iam whoami -I $PUSHER        # an admin may impersonate image-pusher
+nebius iam whoami -I $PUSHER        # you may act as image-pusher
 ```
 
 ```python
 import nebius_serverless as ns
 
 ns.whoami()                                   # you, and where jobs go
-ns.login(project="project-…")                 # ns-pipeline, with new temporary keys
+ns.login(project="project-…")                 # ns-pipeline, through your login
 mlflow = ns.Secret.existing(name="mlflow")
 print(mlflow.resolve())                       # {ENV: version id}, no values
 
@@ -183,7 +179,7 @@ print(hello.submit().result())                # a small CPU job, as the account
 `login` prints the account and its project:
 
 ```text
-Signed in as service account ns-pipeline (serviceaccount-…) via a temporary key. Jobs go to project-… in eu-north1. Images are pushed as service account image-pusher (key until 2026-12-25 15:58 UTC).
+Signed in as service account ns-pipeline (serviceaccount-…) via your login. Jobs go to project-… in eu-north1. Images are pushed as service account image-pusher (through you@example.com).
 ```
 
 What each failure means:
@@ -191,7 +187,8 @@ What each failure means:
 | Error | Fix |
 | --- | --- |
 | `project-… is not set up for ns-pipeline` | step 2, or run the script |
-| `You may not make a key for …` | step 2: add the person to `ns-pipeline-users` |
+| `You may not act as the service account …` | step 2: add the person to `ns-pipeline-users` |
+| `You may not make a key for …` | leave `pipeline_key_expiry` out, or ask an admin of the project |
 | `AccessError` reading a secret | step 3: `secretstash.payload-viewer` on that secret |
 | `may not use the task bucket` | step 1 or 2: `editor` on the project |
 
@@ -214,12 +211,12 @@ flow.submit()
 
 ## Keeping it healthy
 
-- **No key to rotate.** Each login has its own keys, and they end by
-  themselves. To stop one early, for example when a flow job was
-  cancelled for a leak, delete it: `nebius iam auth-public-key
-  list-by-account --account-service-account-id $SA`, then
+- **No key to rotate.** A login makes none, and one made with
+  `pipeline_key_expiry` ends by itself. To stop it early, for example
+  when a flow job was cancelled for a leak, delete it: `nebius iam
+  auth-public-key list-by-account --account-service-account-id $SA`, then
   `nebius iam auth-public-key delete --id publickey-…`. A token already
-  made from it works until its own 12 hours end.
+  made works until its own end.
 - **No tenant-wide roles** for service accounts, and no project-wide
   `secretstash.payload-viewer`: either lets one leaked key reach far more
   than it needs.
@@ -232,8 +229,8 @@ flow.submit()
 ## Checklist
 
 - [ ] Developers have `editor` on the project
-- [ ] `ns-pipeline`, in the accounts project, is in `ns-pipeline-runners` (`editor` on the project)
-- [ ] People who start pipelines are in `ns-pipeline-users` too (`admin` on the accounts project)
+- [ ] `ns-pipeline` is in `ns-pipeline-runners` (`editor` on the project)
+- [ ] People who start pipelines are in `ns-pipeline-users` (`admin` on the two accounts)
 - [ ] Shared secrets as text; `payload-viewer` per secret for whoever creates jobs that use them
 - [ ] `image-pusher` with `registry.editor` on `generated-images`
 - [ ] `ns.login(project=…)` and a small task succeed

@@ -2,17 +2,16 @@
 
 ``ns.login(project=...)`` runs the process as that project's pipeline
 service account, ``ns-pipeline``. You sign in through the Nebius CLI, and
-as you it makes two temporary keys (``core.keys``): one of
-``ns-pipeline`` for this process and the flow jobs it starts, and one of
-``image-pusher`` for image builds. Each login has its own keys; they are
-in no SecretStash secret, and end by themselves.
+as you it asks for access tokens of that account (``core.impersonation``):
+no key is made. With ``pipeline_key_expiry=`` it makes a temporary key of
+the account instead (``core.keys``), for flows longer than a token lives.
+Images push as ``image-pusher``, with a token asked for in the same way.
 ``ns.login(project=..., use_personal_token=True)`` is you instead. The
 account names are the same in every project
 (``session.PIPELINE_ACCOUNT``, ``session.PUSHER_ACCOUNT``).
 
-A flow job gets the ``ns-pipeline`` key as an injected file and signs in
-through ``sign_in_with_key``, as here. The ``ns-pipeline`` key and its
-tokens never reach a build job.
+A flow job gets a token of ``ns-pipeline``, or its key, as an injected
+file. Neither ever reaches a build job or a SecretStash secret.
 """
 
 import atexit
@@ -37,6 +36,7 @@ PERSONAL_WARNING = (
     "sign in without use_personal_token."
 )
 # How whoami names the credentials of a service-account login.
+LOGIN_LABEL = "your login"
 KEY_LABEL = "a temporary key"
 # Added to the pipeline key's lifetime: a flow with the same timeout is
 # submitted a little after the login (its images are built first).
@@ -48,8 +48,7 @@ def login(
     *,
     profile: str | None = None,
     use_personal_token: bool = False,
-    pipeline_key_expiry: str | int | float | timedelta = "72h",
-    pusher_key_expiry: str | int | float | timedelta = "2h",
+    pipeline_key_expiry: str | int | float | timedelta | None = None,
     quiet: bool = False,
 ) -> dict[str, object]:
     """Sign in to work in a project. Returns ``ns.whoami()``.
@@ -63,34 +62,34 @@ def login(
     By default the process then runs as that project's pipeline service
     account, ``ns-pipeline``. You sign in first, through the profile (the
     CLI opens the browser only when the login is missing or expired, and
-    only where a person can answer). As you, the login makes two new keys,
-    which needs membership of the group ``ns-pipeline-users``:
+    only where a person can answer). As you, ns then asks Nebius for access
+    tokens of the account, which needs membership of the group
+    ``ns-pipeline-users``. No key is made. Images push as the service
+    account ``image-pusher``, with a token asked for in the same way. The
+    region is always the project's.
 
-    - one of ``ns-pipeline``, which ends after ``pipeline_key_expiry`` (72
-      hours, and one hour more to build and submit). Everything this
-      process creates is created with it. A remote flow job is handed it,
-      and starts its tasks with it, so it must last as long as the flow's
-      ``timeout``.
-    - one of ``image-pusher``, which ends after ``pusher_key_expiry`` (2
-      hours). Image builds push with a token made from it. The token
-      itself lives 12 hours: Nebius gives no shorter one.
-
-    The keys are this login's own, and are stored nowhere but in a private
-    file of this process and in the flow jobs it starts. They end by
-    themselves. The region is always the project's.
+    A remote flow job is handed a token of ``ns-pipeline``. The token ends
+    with your own Nebius login, at most 12 hours after you signed in, and
+    the job cannot renew it. That is the longest ``timeout`` of the flow,
+    and its default. For a longer flow, pass
+    ``pipeline_key_expiry="72h"``: the login makes a temporary key of
+    ``ns-pipeline``, and the flow job gets that and renews its tokens. Only
+    an admin of the project may make a key. It ends after that time (and
+    one hour more, to build and submit), and is stored nowhere but in a
+    private file of this process and in the flow jobs it starts.
 
     ``ns.login(..., use_personal_token=True)`` is you instead, for a
     project without these accounts or when you are not in that group: with one
     warning, builds push with your own token when you may not act as
     ``image-pusher``, and a remote flow job gets your token (as an injected
-    file, until it expires). It makes no keys.
+    file, until it expires).
 
     The two accounts are made once for a project by
     ``examples/setup/new_project.sh``.
 
     ``ns.login`` can be called again, to be another account, to work in
-    another project, or for new keys: the new login replaces the old one.
-    The same call again does nothing while its keys still last, and
+    another project, or for a new key: the new login replaces the old one.
+    The same call again does nothing while its key still lasts, and
     returns ``ns.whoami()`` (a notebook cell run twice). A login that fails
     changes nothing: the process stays as it was. A new login closes the
     connections of the old one, so let runs you are waiting on finish
@@ -100,7 +99,7 @@ def login(
 
         ns.login(project="project-...")       # the active profile signs in
         ns.login(profile="work")              # the profile's project
-        ns.login(project="project-...", pipeline_key_expiry="12h")
+        ns.login(project="project-...", pipeline_key_expiry="72h")
     """
     from ..core.account import whoami
 
@@ -129,12 +128,20 @@ def login(
                 'CLI profile whose project to use: ns.login(profile="name").'
             ),
         )
-    pipeline_lasts = _duration("pipeline_key_expiry", pipeline_key_expiry)
-    pusher_lasts = _duration("pusher_key_expiry", pusher_key_expiry)
+    key_lasts = None
+    if pipeline_key_expiry is not None:
+        key_lasts = _duration("pipeline_key_expiry", pipeline_key_expiry)
     personal = bool(use_personal_token)
+    if personal and key_lasts is not None:
+        raise ValidationError(
+            "pipeline_key_expiry is for a login as ns-pipeline, not for "
+            "use_personal_token=True.",
+            operation=_OP,
+            recovery="Pass one of the two.",
+        )
     before = session.settings()
-    asked = (profile, project, personal, pipeline_lasts, pusher_lasts)
-    if before.login == asked and _still_good(before, pipeline_lasts):
+    asked = (profile, project, personal, key_lasts)
+    if before.login == asked and _still_good(before, key_lasts):
         return whoami(quiet=quiet)
     had = list(_key_folders)
     made: list[str] = []
@@ -149,13 +156,11 @@ def login(
             project = _profile_project(profile)
             session.update(project=project)
         if not personal:
-            _sign_in_with_new_keys(
-                project, profile, pipeline_lasts, pusher_lasts, made
-            )
+            _act_as_the_pipeline_account(project, profile, key_lasts, made)
         # Who image builds will push as, kept for whoami.
         from ..core import push
 
-        session.remember_push(push.describe(None, project))
+        session.remember_push(push.describe(None, project, check=True))
         found = whoami(quiet=quiet)
         if personal:
             warnings.warn(PERSONAL_WARNING, stacklevel=2)
@@ -187,47 +192,42 @@ def _duration(name: str, value: object) -> timedelta:
     return timedelta(seconds=seconds)
 
 
-def _still_good(current: session.Settings, pipeline_lasts: timedelta) -> bool:
-    """The login's keys still last as long as it promised: a flow of
-    ``pipeline_lasts`` fits, and images can be pushed."""
+def _still_good(
+    current: session.Settings, key_lasts: timedelta | None
+) -> bool:
+    """The login's key, if it made one, still lasts as long as it promised:
+    a flow of ``key_lasts`` fits. And you are still signed in."""
+    from ..core import impersonation
+
     now = datetime.now(timezone.utc)
-    pipeline, pusher = current.key_expires, current.pusher_expires
-    return (pipeline is None or pipeline - now >= pipeline_lasts) and (
-        pusher is None or pusher > now
-    )
+    ends = current.key_expires
+    if key_lasts is not None and ends is not None and ends - now < key_lasts:
+        return False
+    try:
+        _, until = impersonation.token(session.push_sdk())
+    except AccessError:
+        return False
+    return until is None or until > now
 
 
-def _sign_in_with_new_keys(
+def _act_as_the_pipeline_account(
     project: str,
     profile: str | None,
-    pipeline_lasts: timedelta,
-    pusher_lasts: timedelta,
+    key_lasts: timedelta | None,
     made: list[str],
 ) -> None:
-    """Make a key of each account as you, check them, and act as the
-    pipeline account. The ids of the keys go to ``made``."""
-    from ..core import keys, push
+    """Act as ``ns-pipeline``: with tokens asked for as you, or, with
+    ``key_lasts``, with a new key of it, whose id goes to ``made``."""
+    from ..core import impersonation, keys, push
 
+    name = session.PIPELINE_ACCOUNT
     you = session.get_sdk(None)
-    accounts = {}
-    for name in (session.PIPELINE_ACCOUNT, session.PUSHER_ACCOUNT):
-        accounts[name] = push.find_account(you, project, name)
-        if not accounts[name].known:
-            raise push.unknown(accounts[name], name, project, _OP)
-
-    def key(name: str, lasts: timedelta) -> tuple[keys.NewKey, Path]:
-        account_id = accounts[name].id
-        assert account_id is not None
-        new = keys.make_key(you, accounts[name].home, account_id, name, lasts)
-        made.append(new.id)
-        path = _key_file(new.text)
-        keys.key_token(path, wait=True)  # IAM knows it now
-        return new, path
-
-    if accounts[session.PIPELINE_ACCOUNT].id is None:
+    account = push.find_account(you, project, name)
+    if not account.known:
+        raise push.unknown(account, name, project, _OP)
+    if account.id is None:
         raise ValidationError(
-            f"{project} is not set up for {session.PIPELINE_ACCOUNT}: "
-            f"{accounts[session.PIPELINE_ACCOUNT].why}.",
+            f"{project} is not set up for {name}: {account.why}.",
             operation=_OP,
             project=project,
             recovery=(
@@ -236,20 +236,26 @@ def _sign_in_with_new_keys(
                 "ns.login(project=..., use_personal_token=True)."
             ),
         )
-    pipeline, path = key(session.PIPELINE_ACCOUNT, pipeline_lasts + KEY_MARGIN)
-    # Without the push account only image builds are refused.
-    pusher_file, pusher_expires = None, None
-    if accounts[session.PUSHER_ACCOUNT].id is not None:
-        pusher, pusher_file = key(session.PUSHER_ACCOUNT, pusher_lasts)
-        pusher_expires = pusher.expires
+    launcher = session.Launcher(profile=profile)
+    if key_lasts is None:
+        session.configure(
+            project=project,
+            identity=("service_account", LOGIN_LABEL),
+            launcher=launcher,
+            acting_as=account.id,
+        )
+        impersonation.token_as(account.id)  # refused here, if at all
+        return
+    new = keys.make_key(you, project, account.id, name, key_lasts + KEY_MARGIN)
+    made.append(new.id)
+    path = _key_file(new.text)
+    keys.key_token(path, wait=True)  # IAM knows it now
     session.configure(
         credentials_file=path,
         project=project,
         identity=("service_account", KEY_LABEL),
-        key_expires=pipeline.expires,
-        launcher=session.Launcher(profile=profile),
-        pusher_file=pusher_file,
-        pusher_expires=pusher_expires,
+        launcher=launcher,
+        key_expires=new.expires,
     )
 
 

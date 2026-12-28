@@ -568,8 +568,7 @@
       "project:POSITIONAL_OR_KEYWORD=None",
       "profile:KEYWORD_ONLY=None",
       "use_personal_token:KEYWORD_ONLY=False",
-      "pipeline_key_expiry:KEYWORD_ONLY='72h'",
-      "pusher_key_expiry:KEYWORD_ONLY='2h'",
+      "pipeline_key_expiry:KEYWORD_ONLY=None",
       "quiet:KEYWORD_ONLY=False"
     ]
   },

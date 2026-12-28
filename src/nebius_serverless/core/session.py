@@ -28,9 +28,6 @@ NO_PROFILE_ENV = "NEBIUS_SERVERLESS_NO_PROFILE_ENV"
 # runs as, and the one image builds push as.
 PIPELINE_ACCOUNT = "ns-pipeline"
 PUSHER_ACCOUNT = "image-pusher"
-# Both live in a project of their own, "<project's name>-accounts", in the
-# same tenant: who may make their keys is admin there, not of the project.
-ACCOUNTS_SUFFIX = "-accounts"
 CONFIG_FILE = Path("~/.nebius/config.yaml")
 
 _lock = threading.Lock()
@@ -57,16 +54,15 @@ class Settings:
     project: str | None = None
     region: str | None = None
     # Set by ``ns.login(project=...)``: how whoami names the
-    # credentials, ("service_account", "a temporary key"). The key itself
-    # is ``credentials_file``, and a flow job is handed it.
+    # credentials, ("service_account", "your login").
     identity: tuple[str, str] | None = None
-    # When that key ends (None: never, or unknown), and who signed in to
-    # make it.
-    key_expires: datetime | None = None
+    # Who signed in, and the id of the service account the process acts as
+    # with tokens it gets as them (impersonation).
     launcher: Launcher | None = None
-    # The push account's own temporary key: a file, and when it ends.
-    pusher_file: Path | None = None
-    pusher_expires: datetime | None = None
+    acting_as: str | None = None
+    # Instead of ``acting_as``, with ``pipeline_key_expiry=``: the
+    # account's temporary key is ``credentials_file``, and ends then.
+    key_expires: datetime | None = None
     # Who a build pushes as, as ns.login found it.
     push_as: str | None = None
     # ns.login(project=..., use_personal_token=True): a person's own token
@@ -88,10 +84,9 @@ def configure(
     project: str | None = None,
     region: str | None = None,
     identity: tuple[str, str] | None = None,
-    key_expires: datetime | None = None,
     launcher: Launcher | None = None,
-    pusher_file: Path | None = None,
-    pusher_expires: datetime | None = None,
+    acting_as: str | None = None,
+    key_expires: datetime | None = None,
     push_as: str | None = None,
     use_personal_token: bool = False,
     login: tuple[object, ...] | None = None,
@@ -125,10 +120,9 @@ def configure(
         project=project,
         region=region,
         identity=identity,
-        key_expires=key_expires,
         launcher=launcher,
-        pusher_file=pusher_file,
-        pusher_expires=pusher_expires,
+        acting_as=acting_as,
+        key_expires=key_expires,
         push_as=push_as,
         use_personal_token=use_personal_token,
         login=login,
@@ -202,7 +196,10 @@ def get_sdk(profile: str | None) -> object:
     with _lock:
         sdk = _sdks.get(key)
         if sdk is None:
-            sdk = _open(chosen, current.credentials_file)
+            if current.acting_as is not None:
+                sdk = _open_acting(current.acting_as)
+            else:
+                sdk = _open(chosen, current.credentials_file)
             _sdks[key] = sdk
             _hook()
         return sdk
@@ -212,8 +209,8 @@ def push_sdk(profile: str | None = None) -> object:
     """The SDK image builds push with: the launcher's after
     ``ns.login(project=...)``, else the one in use.
 
-    Used when the login made no key for the push account, so the service
-    account the process runs as never pushes."""
+    So the service account the process runs as never pushes. The tokens
+    of an account the process acts as are asked for with it too."""
     launcher = _settings.launcher
     if launcher is None:
         return get_sdk(profile)
@@ -266,6 +263,14 @@ def _open(profile: str | None, credentials_file: Path | None) -> object:
     from .sdk_transport import open_sdk
 
     return open_sdk(profile, credentials_file=credentials_file)
+
+
+def _open_acting(account_id: str) -> object:
+    from .impersonation import token_as
+    from .sdk_transport import open_sdk_with
+
+    launcher = _settings.launcher or Launcher()
+    return open_sdk_with(lambda: token_as(account_id), launcher.profile)
 
 
 def _hook() -> None:

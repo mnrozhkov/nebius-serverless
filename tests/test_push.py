@@ -2,19 +2,17 @@
 
 One row per case: who pushes (a person or a service account), whether
 the project has image-pusher (found, absent, or the lookup failed), and
-whether the person may impersonate it. After ns.login(project=...), the
-key that the login made decides instead.
+whether they may impersonate it.
 """
 
 import dataclasses
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
 import nebius_serverless as ns
-from nebius_serverless.core import keys, push
+from nebius_serverless.core import push
 from nebius_serverless.core import session as session_module
 
 WHEN = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
@@ -74,28 +72,6 @@ def _world(
     return world
 
 
-def test_a_build_pushes_with_the_key_the_login_made(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    key = tmp_path / "key.json"
-    monkeypatch.setattr(keys, "key_token", lambda path: (path.name, WHEN))
-    now = datetime.now(timezone.utc)
-    end = now + timedelta(hours=2)
-    _session(monkeypatch, pusher_file=key, pusher_expires=end)
-    minted = push.mint(None, "project-1")
-    assert (minted.token, minted.who) == (
-        "key.json",
-        "service account image-pusher",
-    )
-    assert "key until" in push.describe(None, "project-1")
-    # Its time is over: refused, with what to do.
-    _session(monkeypatch, pusher_file=key, pusher_expires=now)
-    with pytest.raises(ns.AccessError, match="has expired") as caught:
-        push.mint(None, "project-1")
-    assert "pusher_key_expiry" in (caught.value.recovery or "")
-    assert push.describe(None, "project-1").startswith("nobody")
-
-
 def test_an_admin_pushes_as_image_pusher(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -150,6 +126,32 @@ def test_a_dry_run_says_who_would_push(
     assert push.describe(None, "project-1").startswith("nobody")
 
 
+def test_a_service_account_that_signed_in_asks_for_the_push_accounts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # CI: ns.login(profile="ci"), where the profile is a service account's.
+    world = _world(monkeypatch, ROBOT, FOUND, True)
+    _session(monkeypatch, launcher=session_module.Launcher(profile="ci"))
+    assert push.mint(None, "project-1").token == "pusher-token"
+    # Refused: never its own token.
+    world.impersonates = False
+    with pytest.raises(ns.AccessError, match="you may not act as"):
+        push.mint(None, "project-1")
+
+
+def test_the_login_finds_out_whether_you_may_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = _world(monkeypatch, PERSON, FOUND, False)
+    assert push.describe(None, "project-1").startswith("service account")
+    assert world.exchanged == 0  # a dry run asks for no token
+    said = push.describe(None, "project-1", check=True)
+    assert said.startswith("nobody: you may not act as image-pusher")
+    world.impersonates = True
+    said = push.describe(None, "project-1", check=True)
+    assert said == "service account image-pusher (through me)"
+
+
 def test_the_push_account_has_one_name() -> None:
     assert session_module.PUSHER_ACCOUNT == "image-pusher"
     assert session_module.PIPELINE_ACCOUNT == "ns-pipeline"
@@ -173,7 +175,7 @@ def test_after_a_service_account_login_the_advice_is_the_pusher_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _world(monkeypatch, PERSON, ABSENT)
-    _session(monkeypatch, identity=("service_account", "a temporary key"))
+    _session(monkeypatch, identity=("service_account", "your login"))
     with pytest.raises(ns.AccessError) as caught:
         push.mint(None, "project-1")
     assert "use_personal_token" not in (caught.value.recovery or "")
@@ -186,51 +188,22 @@ class Refused(Exception):
 
 
 @pytest.mark.parametrize(
-    ("fails", "code", "expected"),
+    ("code", "expected"),
     [
-        ("", "", push.Account(PUSHER_ID, home="project-accounts")),
-        ("home", "NOT_FOUND", push.Account(None, "no project team-accounts")),
+        ("", push.Account(PUSHER_ID)),
         (
-            "account",
             "NOT_FOUND",
-            push.Account(
-                None, "no image-pusher service account in team-accounts"
-            ),
+            push.Account(None, "no image-pusher service account in project-1"),
         ),
-        # The project itself, or no answer: not known, never "absent".
-        ("own", "NOT_FOUND", push.Account(None, "NOT_FOUND", known=False)),
-        ("home", "INTERNAL", push.Account(None, "INTERNAL", known=False)),
+        # No answer: not known, never "absent".
+        ("INTERNAL", push.Account(None, "INTERNAL", known=False)),
     ],
 )
-def test_the_accounts_are_in_the_projects_own_accounts_project(
-    monkeypatch: pytest.MonkeyPatch,
-    fails: str,
-    code: str,
-    expected: push.Account,
+def test_the_accounts_are_in_the_project(
+    monkeypatch: pytest.MonkeyPatch, code: str, expected: push.Account
 ) -> None:
     from nebius.aio import service_error
-    from nebius.api.nebius.iam import v1, v2
-
-    def answer(step: str, ident: str, name: str) -> object:
-        def wait() -> object:
-            if step == fails:
-                raise Refused(code)
-            meta = SimpleNamespace(id=ident, name=name, parent_id="tenant-1")
-            return SimpleNamespace(metadata=meta)
-
-        return SimpleNamespace(wait=wait)
-
-    class Projects:
-        def __init__(self, sdk: object) -> None:
-            pass
-
-        def get(self, request: v2.GetProjectRequest) -> object:
-            return answer("own", request.id, "team")
-
-        def get_by_name(self, request: v2.GetProjectByNameRequest) -> object:
-            asked = (request.parent_id, request.name)
-            assert asked == ("tenant-1", "team-accounts")
-            return answer("home", "project-accounts", "team-accounts")
+    from nebius.api.nebius.iam import v1
 
     class Accounts:
         def __init__(self, sdk: object) -> None:
@@ -239,10 +212,15 @@ def test_the_accounts_are_in_the_projects_own_accounts_project(
         def get_by_name(
             self, request: v1.GetServiceAccountByNameRequest
         ) -> object:
-            assert request.parent_id == "project-accounts"
-            return answer("account", PUSHER_ID, request.name)
+            asked = (request.parent_id, request.name)
+            assert asked == ("project-1", "image-pusher")
+            return SimpleNamespace(wait=self._answer)
+
+        def _answer(self) -> object:
+            if code:
+                raise Refused(code)
+            return SimpleNamespace(metadata=SimpleNamespace(id=PUSHER_ID))
 
     monkeypatch.setattr(service_error, "RequestError", Refused)
-    monkeypatch.setattr(v2, "ProjectServiceClient", Projects)
     monkeypatch.setattr(v1, "ServiceAccountServiceClient", Accounts)
     assert push.find_account(1, "project-1", "image-pusher") == expected

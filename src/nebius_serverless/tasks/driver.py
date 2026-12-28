@@ -116,9 +116,9 @@ DRIVER_FOLDER = "flow"
 # reads them as environment variables pinned to those versions.
 SECRET_PREFIX = "ns-flow-"
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
-# The service-account key ns.login made (its file's text), sent instead of
-# a token: the job's SDK then renews its own tokens. Both go to the job as
-# injected files, never through SecretStash.
+# The service-account key that ns.login(pipeline_key_expiry=...) made, sent
+# instead of a token: the job's SDK then renews its own tokens. Both go to
+# the job as injected files, never through SecretStash.
 KEY_ENV = "NS_SERVICE_ACCOUNT_KEY"
 _TOKEN_TIMEOUT = 30.0
 
@@ -271,19 +271,34 @@ class Driver:
     def _identity_secrets(
         self, profile: str | None, timeout: float | None = None
     ) -> tuple[Secret, ...]:
-        """How the driver job acts as this process's identity: the
-        service-account key ``ns.login`` made, or an access token of the
-        account in use, as an injected file (``from_value``), never kept in
-        SecretStash. A person's token is sent only in personal token mode
+        """How the driver job acts as this process's identity: an access
+        token of the account in use, or the service-account key that
+        ``ns.login(pipeline_key_expiry=...)`` made, as an injected file
+        (``from_value``), never kept in SecretStash. A person's token is
+        sent only in personal token mode
         (``ns.login(project=..., use_personal_token=True)``); otherwise
         the flow is refused.
 
         Refused when what the job signs in with ends before ``timeout``
         (seconds) can: the key, or an access token, which the job cannot
         renew."""
+        from ..core.impersonation import token_as
         from ..core.session import settings
         from ..secrets.secret import library_value
 
+        acting_as = settings().acting_as
+        if acting_as is not None:
+            value, expires = token_as(acting_as)
+            _check_lasts(
+                expires,
+                timeout,
+                "The flow job's access token",
+                "It ends with your Nebius login. Pass a shorter timeout; or, "
+                "as an admin of the project, sign in with a key: "
+                'ns.login(..., pipeline_key_expiry="72h").',
+                self.operation,
+            )
+            return (library_value(value, env=TOKEN_ENV),)
         _refuse_a_person_without_the_flag(profile, self.operation)
         if settings().credentials_file is not None:
             _check_lasts(
@@ -336,6 +351,8 @@ class Driver:
         of the driver job (``RELAY_DIR``), which passes them on to the
         task jobs: their content is never in a record or the bucket.
         """
+        from ..core.session import settings
+
         module = getattr(entrypoint, "__module__", "") or ""
         if not module.startswith(f"{ROOT_PACKAGE}."):
             raise ValidationError(
@@ -346,6 +363,8 @@ class Driver:
         profile = options.get("profile")
         project, region = self.location()
         # Credentials first: a refused flow builds and uploads nothing.
+        if not options.get("timeout") and settings().acting_as is not None:
+            options["timeout"] = _until_the_login_ends(profile, progress)
         timeout = duration_seconds(
             options.get("timeout") or submit.DEFAULT_TIMEOUT
         )
@@ -651,6 +670,24 @@ def access_token_expiry(profile: str | None) -> datetime | None:
     return expires if isinstance(expires, datetime) else None
 
 
+def _until_the_login_ends(profile: str | None, progress: Progress) -> str:
+    """The default timeout of a flow job that gets a token of
+    ``ns-pipeline``: that token ends with the login it was asked for with."""
+    expires = access_token_expiry(profile)
+    if expires is None:
+        return submit.DEFAULT_TIMEOUT
+    left = expires - datetime.now(timezone.utc)
+    # Whole minutes, and one less: the check that follows comes later.
+    minutes = max(int(left.total_seconds() // 60) - 1, 1)
+    say(
+        progress,
+        f"The flow job may run for {duration(minutes * 60)}: its token ends "
+        "with your Nebius login. An admin of the project can sign in with "
+        'pipeline_key_expiry="72h" for longer flows.',
+    )
+    return f"{minutes}m"
+
+
 def _refuse_a_person_without_the_flag(
     profile: str | None, operation: str
 ) -> None:
@@ -661,7 +698,7 @@ def _refuse_a_person_without_the_flag(
     from ..core.session import get_sdk, settings
 
     current = settings()
-    if current.credentials_file is not None:
+    if current.identity is not None or current.credentials_file is not None:
         return
     if current.use_personal_token:
         return

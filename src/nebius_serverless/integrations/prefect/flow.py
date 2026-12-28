@@ -90,12 +90,14 @@ class PrefectFlow:
     of the tasks' code.
 
     A flow job starts jobs as the account in use. After
-    ``ns.login(project=...)`` it gets the key version by
-    reference and renews its own tokens, so a run may last as long as
-    its timeout. Started as you, it needs ``ns.login(use_personal_token=
-    True)``: it then gets your access token as an injected file, stored
-    nowhere else, which it cannot renew (a CLI login's token lives 12
-    hours from when it was issued); ``submit`` refuses a flow job whose
+    ``ns.login(project=...)`` it gets an access token of ``ns-pipeline``,
+    which ends with your Nebius login (12 hours after you signed in, at
+    most) and which it cannot renew. With
+    ``ns.login(..., pipeline_key_expiry="72h")`` it gets the login's
+    temporary key and renews its own tokens. Started as you, it needs
+    ``ns.login(use_personal_token=True)``: it then gets your access token.
+    Each goes to the job as an injected file, stored nowhere else.
+    ``submit`` refuses a flow job whose
     timeout outlives it. Without ``use_personal_token`` it is refused. The
     Prefect server's login, when there is one, is kept in a SecretStash
     secret ``ns-flow-<variable>``, reused while unchanged, and reaches
@@ -128,8 +130,9 @@ class PrefectFlow:
             Defaults to a slim Python image with Prefect, built once
             per project. Not used with ``remote_job=False``.
         **job_options: Options for the flow job, as on ``JobSpec``:
-            ``timeout`` (default 24h), ``cpu``, ``disk`` and the rest.
-            With ``remote_job=False`` only ``profile`` and ``project``
+            ``timeout`` (default 24h, or until your login ends when
+            the job gets a token of ``ns-pipeline``), ``cpu``, ``disk`` and the
+            rest. With ``remote_job=False`` only ``profile`` and ``project``
             are used: they choose where the tasks' images are built.
 
     Example::

@@ -54,10 +54,10 @@ In both Prefect modes:
 
 Everything runs as the project's pipeline service account,
 ``ns-pipeline``: ``ns.login(project=...)`` signs you in (the project is
-``NEBIUS_PROJECT``), makes a temporary key of the account (for members of
-the group ``ns-pipeline-users``), and acts as the account from then on.
-Its jobs, and a remote flow job, are created as that account, so a run may
-last 72 hours, or longer with ``pipeline_key_expiry=``.
+``NEBIUS_PROJECT``) and acts as the account from then on (for members of
+the group ``ns-pipeline-users``). Its jobs, and a remote flow job, are
+created as that account. The flow must end before your Nebius login does,
+12 hours at most; ``pipeline_key_expiry="72h"`` is for longer ones.
 
 Each training run is logged to MLflow as a run ``lr-<lr>`` in the
 experiment ``mnist-baseline``, with its loss per epoch; the evaluation

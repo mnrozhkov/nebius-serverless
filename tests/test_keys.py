@@ -1,4 +1,4 @@
-"""core.keys: temporary service-account keys made at ns.login."""
+"""core.keys: temporary keys, for ns.login(pipeline_key_expiry=...)."""
 
 import json
 from datetime import datetime, timedelta, timezone
@@ -83,7 +83,7 @@ def test_the_key_file_is_one_the_nebius_sdk_reads(
 @pytest.mark.parametrize(
     ("code", "match", "recovery"),
     [
-        ("PERMISSION_DENIED", "needs the admin role", "use_personal_token"),
+        ("PERMISSION_DENIED", "needs the admin role", "Leave pipeline_key"),
         ("UNAVAILABLE", "UNAVAILABLE", "Retry"),
     ],
 )

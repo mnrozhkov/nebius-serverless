@@ -1,4 +1,8 @@
-"""Temporary service-account keys, made at ``ns.login``.
+"""Temporary service-account keys, for ``ns.login(pipeline_key_expiry=)``.
+
+Without that argument a login makes no key (``core.impersonation``). A key
+is for a flow job that runs longer than the person's own Nebius login lasts,
+at most 12 hours.
 
 A key is an RSA pair made on this machine: the public half goes to
 Nebius IAM with an expiry, the private half stays with this process (and
@@ -98,9 +102,9 @@ def make_key(
                 operation=_OP,
                 project=project,
                 recovery=(
-                    "Ask to be added to the group ns-pipeline-users "
-                    "(examples/setup/new_project.sh), or work as yourself: "
-                    "ns.login(project=..., use_personal_token=True)."
+                    "Leave pipeline_key_expiry out: a flow that ends before "
+                    "your Nebius login does needs no key. Or ask an admin of "
+                    "the project to start the longer flow."
                 ),
             ) from None
         raise AccessError(

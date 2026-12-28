@@ -1,5 +1,5 @@
-"""ns.login: the pipeline service account, with keys made at the login, or
-you with use_personal_token=True."""
+"""ns.login: the pipeline service account, through your own login or with a
+temporary key, or you with use_personal_token=True."""
 
 import json
 import os
@@ -15,6 +15,7 @@ from test_secret import FakeStash
 
 import nebius_serverless as ns
 from nebius_serverless.core import account as account_module
+from nebius_serverless.core import impersonation as impersonation_module
 from nebius_serverless.core import keys as keys_module
 from nebius_serverless.core import push as push_module
 from nebius_serverless.core import session as session_module
@@ -35,6 +36,10 @@ def _key_text(kid: str, account_id: str) -> str:
     return json.dumps({"subject-credentials": {"kid": kid, "sub": account_id}})
 
 
+def _in(**kwargs: float) -> datetime:
+    return datetime.now(timezone.utc) + timedelta(**kwargs)
+
+
 class Nebius:
     """Who Nebius says the credentials are: you, or the key's account."""
 
@@ -48,8 +53,11 @@ class Nebius:
         }
         self.accounts = {"ns-pipeline": SA_ID, "image-pusher": PUSHER_ID}
         self.unknown: set[str] = set()  # lookups that fail
-        self.refuses: set[str] = set()  # accounts you may make no key for
-        self.rejects: set[str] = set()  # accounts whose keys do not work
+        self.refuses: set[str] = set()  # accounts you may not act as
+        self.no_key = False  # you may make no key
+        self.bad_key = False  # a new key does not work
+        self.login_ends = _in(hours=12)  # your own login
+        self.tokens: list[str] = []  # accounts whose token was asked for
         self.made: list[tuple[str, str, timedelta]] = []  # id, name, lasts
         self.deleted: list[str] = []
         self.user_rejected = 0
@@ -61,7 +69,21 @@ class Nebius:
         found = self.accounts.get(name)
         if found is None:
             return push_module.Account(None, f"no {name}")
-        return push_module.Account(found, home="project-accounts")
+        return push_module.Account(found)
+
+    def token(self, sdk: object) -> tuple[str, datetime]:
+        if self.login_ends <= datetime.now(timezone.utc):
+            raise ns.AccessError("Could not get an access token")
+        return "yours", self.login_ends
+
+    def impersonate(
+        self, sdk: object, account_id: str, actor: str
+    ) -> tuple[str, datetime] | None:
+        assert sdk is _push_sdk() and actor == "yours"  # as you
+        if account_id in {self.accounts.get(name) for name in self.refuses}:
+            return None
+        self.tokens.append(account_id)
+        return f"tok-{account_id}", self.login_ends
 
     def make_key(
         self,
@@ -72,8 +94,8 @@ class Nebius:
         lasts: timedelta,
     ) -> keys_module.NewKey:
         assert sdk is YOU  # made as the person
-        assert project == "project-accounts"  # where the account is
-        if name in self.refuses:
+        assert name == "ns-pipeline"  # the only one with a key
+        if self.no_key:
             raise ns.AccessError(f"You may not make a key for {name}")
         kid = f"publickey-e00key{len(self.made)}"
         self.made.append((kid, name, lasts))
@@ -83,8 +105,7 @@ class Nebius:
         )
 
     def key_token(self, path: Path, wait: bool = False) -> tuple[str, None]:
-        owner = json.loads(path.read_text())["subject-credentials"]["sub"]
-        if owner in {self.accounts.get(name) for name in self.rejects}:
+        if self.bad_key:
             raise ns.AccessError("Nebius does not accept the temporary key.")
         return "tok", None
 
@@ -105,6 +126,10 @@ def nebius(monkeypatch: pytest.MonkeyPatch) -> Iterator[Nebius]:
     session_module.configure(project="project-1")
     monkeypatch.setattr(session_module, "get_sdk", _get_sdk_checked)
     monkeypatch.setattr(session_module, "_open", lambda *a: LAUNCHER)
+    monkeypatch.setattr(session_module, "push_sdk", _push_sdk)
+    for module in (impersonation_module, push_module):
+        monkeypatch.setattr(module, "token", fake.token)
+        monkeypatch.setattr(module, "impersonate", fake.impersonate)
     monkeypatch.setattr(push_module, "find_account", fake.find)
     monkeypatch.setattr(keys_module, "make_key", fake.make_key)
     monkeypatch.setattr(keys_module, "key_token", fake.key_token)
@@ -119,6 +144,10 @@ def nebius(monkeypatch: pytest.MonkeyPatch) -> Iterator[Nebius]:
     )
     yield fake
     session_module.configure()
+
+
+def _push_sdk(profile: str | None = None) -> object:
+    return YOU if session_module.settings().launcher is None else LAUNCHER
 
 
 def _get_sdk_checked(profile: str | None) -> object:
@@ -165,85 +194,127 @@ def test_an_expired_cli_login_is_signed_in_again(
 # --- as a service account ---------------------------------------------------
 
 
-def test_login_makes_two_keys_and_acts_as_the_pipeline_account(
+def test_login_acts_as_the_pipeline_account_and_makes_no_key(
     nebius: Nebius, stash: FakeStash
 ) -> None:
     found = ns.login(P, quiet=True)
     assert found["account"]["name"] == "ns-pipeline"
-    assert found["auth"]["detail"] == "a temporary key"
-    assert found["image_pusher"].startswith("service account image-pusher")
-    assert [(name, lasts) for _, name, lasts in nebius.made] == [
-        # An hour more, so that a 72 h flow submitted after it fits.
-        ("ns-pipeline", timedelta(hours=73)),
-        ("image-pusher", timedelta(hours=2)),
-    ]
+    assert found["auth"]["detail"] == "your login"
+    assert found["image_pusher"] == "service account image-pusher (through me)"
     current = session_module.settings()
-    assert current.project == P  # the project of the login, always
-    for path, owner in (
-        (current.credentials_file, SA_ID),
-        (current.pusher_file, PUSHER_ID),
-    ):
-        assert path is not None and owner in path.read_text()
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert (current.project, current.acting_as) == (P, SA_ID)
+    assert current.credentials_file is None and nebius.made == []
+    assert secret_session._key_folders == []
+    # Both rights are known at the login, not at the first build.
+    assert nebius.tokens == [SA_ID, PUSHER_ID]
     assert stash.calls == []  # nothing goes through SecretStash
 
 
-def test_the_lifetimes_can_be_chosen(nebius: Nebius) -> None:
-    ns.login(P, pipeline_key_expiry="12h", pusher_key_expiry=600, quiet=True)
-    assert [lasts for *_, lasts in nebius.made] == [
-        timedelta(hours=13),
-        timedelta(minutes=10),
-    ]
-    for bad in ("soon", 0, -5, None):
-        with pytest.raises(ns.ValidationError, match="pusher_key_expiry is a"):
-            ns.login(P, pusher_key_expiry=bad, quiet=True)  # type: ignore[arg-type]
+def test_a_key_is_made_only_when_asked_for(
+    nebius: Nebius, stash: FakeStash
+) -> None:
+    found = ns.login(P, pipeline_key_expiry="72h", quiet=True)
+    assert found["auth"]["detail"] == "a temporary key"
+    assert found["image_pusher"].startswith("service account image-pusher")
+    # An hour more, so that a 72 h flow submitted after it fits.
+    ((_, name, lasts),) = nebius.made
+    assert (name, lasts) == ("ns-pipeline", timedelta(hours=73))
+    current = session_module.settings()
+    path = current.credentials_file
+    assert current.acting_as is None
+    assert path is not None and SA_ID in path.read_text()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stash.calls == []
 
 
-def test_the_same_login_again_does_nothing_while_its_keys_last(
+def test_a_keys_lifetime_is_a_duration(nebius: Nebius) -> None:
+    ns.login(P, pipeline_key_expiry=600, quiet=True)
+    assert nebius.made[-1][2] == timedelta(minutes=70)
+    for bad in ("soon", 0, -5):
+        with pytest.raises(ns.ValidationError, match="key_expiry is a"):
+            ns.login(P, pipeline_key_expiry=bad, quiet=True)
+    with pytest.raises(ns.ValidationError, match="use_personal_token"):
+        ns.login(P, pipeline_key_expiry="2h", use_personal_token=True)
+
+
+def test_the_same_login_again_does_nothing_while_it_lasts(
     nebius: Nebius,
 ) -> None:
     ns.login(P, quiet=True)
     before = session_module.settings()
+    asked = len(nebius.tokens)
     ns.login(P, quiet=True)  # a notebook cell run twice
-    assert session_module.settings() == before and len(nebius.made) == 2
-    now = datetime.now(timezone.utc)
-    # The push key ended: the same call makes new keys.
-    session_module.update(pusher_expires=now - timedelta(minutes=1))
+    assert session_module.settings() == before
+    assert len(nebius.tokens) == asked and nebius.signed_in == []
+
+
+def test_the_same_login_again_signs_in_when_your_login_ended(
+    nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ns.login(P, quiet=True)
-    assert len(nebius.made) == 4
-    # So does a pipeline key that a 72 h flow no longer fits in.
-    session_module.update(key_expires=now + timedelta(hours=71))
+    nebius.login_ends = _in(minutes=-1)
+    nebius.user_rejected = 1
+
+    def sign_in(profile: str | None) -> None:
+        nebius.signed_in.append(profile)
+        nebius.login_ends = _in(hours=12)
+
+    monkeypatch.setattr(account_module, "cli_sign_in", sign_in)
     ns.login(P, quiet=True)
-    assert len(nebius.made) == 6
+    assert nebius.signed_in == [None]
+
+
+def test_the_same_login_again_makes_a_key_when_the_old_one_is_short(
+    nebius: Nebius,
+) -> None:
+    ns.login(P, pipeline_key_expiry="72h", quiet=True)
+    ns.login(P, pipeline_key_expiry="72h", quiet=True)
+    assert len(nebius.made) == 1
+    session_module.update(key_expires=_in(hours=71))
+    ns.login(P, pipeline_key_expiry="72h", quiet=True)
+    assert len(nebius.made) == 2
 
 
 @pytest.mark.parametrize(
-    ("trouble", "match", "deleted"),
+    ("change", "key", "match", "deleted"),
     [
-        ("refuses ns-pipeline", "may not make a key for ns-pipeline", 0),
-        ("refuses image-pusher", "may not make a key for image-pusher", 1),
-        ("rejects ns-pipeline", "does not accept the temporary key", 1),
-        ("rejects image-pusher", "does not accept the temporary key", 2),
-        ("unknown ns-pipeline", "Could not look up ns-pipeline", 0),
-        ("unknown image-pusher", "Could not look up image-pusher", 0),
+        ({"refuses": {"ns-pipeline"}}, None, "You may not act as", 0),
+        ({"unknown": {"ns-pipeline"}}, None, "Could not look up", 0),
+        ({"no_key": True}, "72h", "may not make a key", 0),
+        ({"bad_key": True}, "72h", "does not accept", 1),
     ],
 )
 def test_a_login_that_fails_changes_nothing_and_leaves_no_key(
-    nebius: Nebius, trouble: str, match: str, deleted: int
+    nebius: Nebius,
+    change: dict[str, object],
+    key: str | None,
+    match: str,
+    deleted: int,
 ) -> None:
-    ns.login(P, quiet=True)  # an earlier login, that must keep working
+    # An earlier login, that must keep working.
+    ns.login(P, pipeline_key_expiry="2h", quiet=True)
     before = session_module.settings()
     folders = list(secret_session._key_folders)
     nebius.made.clear()
-    what, name = trouble.split()
-    getattr(nebius, what).add(name)
+    for name, value in change.items():
+        setattr(nebius, name, value)
     with pytest.raises(ns.AccessError, match=match):
-        ns.login("project-other", quiet=True)
+        ns.login("project-other", pipeline_key_expiry=key, quiet=True)
     assert session_module.settings() == before
     assert secret_session._key_folders == folders
     assert all(folder.exists() for folder in folders)
     assert nebius.deleted == [kid for kid, *_ in nebius.made]
     assert len(nebius.deleted) == deleted
+
+
+@pytest.mark.parametrize("trouble", ["refuses", "unknown"])
+def test_a_push_account_you_may_not_use_shows_at_the_login(
+    nebius: Nebius, trouble: str
+) -> None:
+    getattr(nebius, trouble).add("image-pusher")
+    found = ns.login(P, quiet=True)
+    assert found["account"]["name"] == "ns-pipeline"  # jobs still work
+    assert found["image_pusher"].startswith("nobody: ")
 
 
 def test_a_project_without_the_pipeline_account_says_what_to_do(
@@ -272,8 +343,7 @@ def test_without_the_push_account_only_images_are_refused(
 
 
 def test_a_new_login_replaces_the_old_one(stash: FakeStash) -> None:
-    folders = list(secret_session._key_folders)
-    assert ns.login(P, quiet=True)["account"]["kind"] == "service_account"
+    ns.login(P, pipeline_key_expiry="72h", quiet=True)
     first = session_module.settings().credentials_file
     assert first is not None and first.exists()
     # As you now: the old login's key file is removed, and its project
@@ -284,12 +354,10 @@ def test_a_new_login_replaces_the_old_one(stash: FakeStash) -> None:
     assert current.use_personal_token is True
     assert not first.exists()
     assert secret_session._key_folders == []
-    # And the pipeline account again, with a new key file.
+    # And the pipeline account again.
     found = ns.login(P, quiet=True)
     assert found["account"]["kind"] == "service_account"
     assert session_module.settings().use_personal_token is False
-    mine = [f for f in secret_session._key_folders if f not in folders]
-    assert len(mine) == 2 and all(f.exists() for f in mine)
 
 
 def test_a_per_call_profile_is_refused_while_acting_as_a_service_account(
@@ -308,9 +376,39 @@ def _identity(timeout: float | None = None) -> tuple[ns.Secret, ...]:
     return driver_module.Driver._identity_secrets(driver, None, timeout)  # type: ignore[arg-type]
 
 
-def test_a_flow_job_gets_the_logins_key_as_a_file(stash: FakeStash) -> None:
+def test_a_flow_job_gets_a_token_of_the_pipeline_account(
+    nebius: Nebius, stash: FakeStash
+) -> None:
     ns.login(P, quiet=True)
-    (item,) = _identity(72 * 3600)  # the default key fits a 72 h flow
+    (item,) = _identity(11 * 3600)
+    assert (item.kind, item.env) == ("value", "NEBIUS_IAM_TOKEN")
+    sent = item._resolve(None, P, None)
+    assert [f.value for f in sent.local] == [f"tok-{SA_ID}".encode()]
+    assert "tok-" not in repr(item) and stash.calls == []
+    # It ends with your login, so a longer flow needs a key.
+    nebius.login_ends = _in(hours=4)
+    with pytest.raises(ns.ValidationError, match="access token") as caught:
+        _identity(5 * 3600)
+    assert "pipeline_key_expiry" in (caught.value.recovery or "")
+
+
+def test_a_flows_default_timeout_ends_with_your_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    said: list[str] = []
+    monkeypatch.setattr(
+        driver_module, "say", lambda progress, text: said.append(text)
+    )
+    monkeypatch.setattr(
+        driver_module, "access_token_expiry", lambda p: _in(hours=4, seconds=9)
+    )
+    assert driver_module._until_the_login_ends(None, None) == "239m"
+    assert "may run for 3h59m" in said[0]
+
+
+def test_a_flow_job_gets_the_logins_key_as_a_file(stash: FakeStash) -> None:
+    ns.login(P, pipeline_key_expiry="72h", quiet=True)
+    (item,) = _identity(72 * 3600)
     assert (item.kind, item.env) == ("value", driver_module.KEY_ENV)
     path = session_module.settings().credentials_file
     assert path is not None
@@ -375,21 +473,22 @@ def test_a_dry_run_says_who_would_create_the_job(stash: FakeStash) -> None:
     ns.login(P, quiet=True)
     assert job.dry_run()["created_as"] == {
         "source": "service_account",
-        "detail": "a temporary key",
+        "detail": "your login",
     }
 
 
 # --- two identities: run as the account, push as the person ---------------
 
 
-def test_images_push_with_the_push_accounts_own_key() -> None:
-    found = ns.login(P, quiet=True)
+@pytest.mark.parametrize("key", [None, "72h"])
+def test_images_push_as_the_push_account_through_you(key: str | None) -> None:
+    found = ns.login(P, pipeline_key_expiry=key, quiet=True)
     assert found["account"]["kind"] == "service_account"  # jobs
     assert found["push"]["kind"] == "user"  # who signed in
     minted = push_module.mint(None, P)
     assert (minted.token, minted.who) == (
-        "tok",
-        "service account image-pusher",
+        f"tok-{PUSHER_ID}",
+        "service account image-pusher (through me)",
     )
 
 

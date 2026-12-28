@@ -68,14 +68,14 @@ The build job gets one short-lived token, injected as kaniko's `config.json`. No
 
 The key and tokens of the service account the process runs as never reach a build job.
 
-- **After `ns.login(project=…)`** the token is made from the temporary key of `image-pusher` that the login made ([`login`](session.md#login)), so a build can touch only registries, not jobs, secrets or buckets. The key stays on your machine and ends after `pusher_key_expiry` (2 hours); then a build is refused until you sign in again.
+- **After `ns.login(project=…)`** it is a token of `image-pusher`, asked for as you, so a build can touch only registries, not jobs, secrets or buckets. No key is made. You need to be in the group `ns-pipeline-users`; the login says when you may not push.
 - **As yourself, and in the group `ns-pipeline-users`**: its token too, by impersonating it.
 - **As yourself otherwise**, the build is refused, unless you signed in with `ns.login(project=…, use_personal_token=True)`: then the token is your own.
 - **As a service account** without a login, such as in a flow job: always refused. So is a build when `image-pusher` cannot be looked up.
 
 The build message says which: `Building <ref> as service account image-pusher.` `dry_run()` shows who would push under `push_as`, and `ns.whoami()` after `ns.login` shows it under `image_pusher`.
 
-A token lasts about 12 hours, also when the key it was made from ends sooner. kaniko pushes last, so a build whose `timeout` runs past the push token's end is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
+The token ends when your own Nebius login does, at most 12 hours after you signed in. kaniko pushes last, so a build whose `timeout` runs past the push token's end is refused before it starts. Pass a shorter `timeout=`, or build after signing in again.
 
 To set up `image-pusher` once (placeholders in `<>`):
 

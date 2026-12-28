@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Set up a Nebius project for nebius_serverless, as an admin of its tenant.
+# Set up a Nebius project for nebius_serverless, as an admin of it.
 #
-# In the project:
+#   ns-pipeline          service account that ns.login(project=...) runs as
+#   image-pusher         service account that image builds push as
 #   ns-pipeline-runners  group of ns-pipeline: editor
 #   ns-image-pushers     group of image-pusher: registry.editor on
 #                        generated-images only
-# In a new project "<project's name>-accounts", which holds only the accounts:
-#   ns-pipeline          service account that ns.login(project=...) runs as
-#   image-pusher         service account that image builds push as
-#   ns-pipeline-users    group of the people who run pipelines: admin there, so
-#                        ns.login can make temporary keys of the accounts for them
+#   ns-pipeline-users    group of the people who run pipelines: admin on the two
+#                        accounts only, so ns.login can get their tokens
 #
 # Usage: new_project.sh <project-id> [member-id ...]
 #   member-id: useraccount-... of each person. They also need editor on the
@@ -83,38 +81,26 @@ registry() { # registry <name>: its id, made when missing
   echo "$id"
 }
 
-# 1. The project for the accounts, next to this one
-INFO=$(nebius iam v2 project get --id "$PROJECT" --format json)
-TENANT=$(jq -r .metadata.parent_id <<<"$INFO")
-NAME=$(jq -r .metadata.name <<<"$INFO")-accounts
-ACCOUNTS=$(found nebius iam v2 project get-by-name --parent-id "$TENANT" --name "$NAME")
-if [ -z "$ACCOUNTS" ]; then
-  ACCOUNTS=$(nebius iam v2 project create --parent-id "$TENANT" --name "$NAME" \
-    --region "$(jq -r .spec.region <<<"$INFO")" --format json | ident)
-  say "created project $NAME"
-else
-  say "exists  project $NAME"
-fi
-
-# 2. People: admin where the accounts are
-USERS=$(group "$ACCOUNTS" ns-pipeline-users)
-permit "$USERS" "$ACCOUNTS" admin
-for person in "$@"; do
-  member "$USERS" "$person"
-done
-
-# 3. The pipeline service account: jobs, the task bucket
+# 1. The pipeline service account: jobs, the task bucket
 RUNNERS=$(group "$PROJECT" ns-pipeline-runners)
-PIPELINE=$(account "$ACCOUNTS" ns-pipeline)
+PIPELINE=$(account "$PROJECT" ns-pipeline)
 member "$RUNNERS" "$PIPELINE"
 permit "$RUNNERS" "$PROJECT" editor
 
-# 4. The push account: registry.editor on generated-images only
+# 2. The push account: registry.editor on generated-images only
 PUSHERS=$(group "$PROJECT" ns-image-pushers)
-PUSHER=$(account "$ACCOUNTS" image-pusher)
+PUSHER=$(account "$PROJECT" image-pusher)
 member "$PUSHERS" "$PUSHER"
 REGISTRY=$(registry generated-images)
 permit "$PUSHERS" "$REGISTRY" registry.editor
+
+# 3. People: admin on the two accounts, to act as them
+USERS=$(group "$PROJECT" ns-pipeline-users)
+permit "$USERS" "$PIPELINE" admin
+permit "$USERS" "$PUSHER" admin
+for person in "$@"; do
+  member "$USERS" "$person"
+done
 
 echo "Done. Members of ns-pipeline-users sign in with:"
 echo "  ns.login(project=\"$PROJECT\")"
