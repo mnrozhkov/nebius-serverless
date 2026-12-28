@@ -213,7 +213,7 @@ class Task:
             self.__signature__ = _keyword_signature(self.inputs)
         self.name = plain_name(name if name is not None else default_name)
         self.__name__ = self.name
-        self._built: tuple[str, str] | None = None
+        self._built: tuple[tuple[str, str], str] | None = None
         self._build_lock = threading.Lock()
 
     def __repr__(self) -> str:
@@ -679,11 +679,11 @@ class Task:
         if isinstance(self.image, str):
             return self.image
         with self._build_lock:
-            tag = self.image.tag
-            if self._built is not None and self._built[0] == tag:
+            key = submit.build_key(self.image)
+            if self._built is not None and self._built[0] == key:
                 return self._built[1]
             ref = build_image(self.image, progress)
-            self._built = (tag, ref)
+            self._built = (key, ref)
             return ref
 
     def _payload(self, bound: "_Bound", libs_key: str | None) -> bytes | None:

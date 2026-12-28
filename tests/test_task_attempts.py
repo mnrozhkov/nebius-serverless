@@ -17,6 +17,7 @@ from test_task import (  # noqa: F401  (fixtures)
 )
 
 import nebius_serverless as ns
+from nebius_serverless.core import session
 from nebius_serverless.core.transport import CreateResult
 from nebius_serverless.integrations.prefect import artifacts
 from nebius_serverless.integrations.prefect.adapter import prefect_task
@@ -24,6 +25,7 @@ from nebius_serverless.tasks import attempts as attempts_module
 from nebius_serverless.tasks import driver, runtime
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import submit as submit_module
+from nebius_serverless.tasks import task as task_module
 
 # The fixtures this module takes from test_task.
 FIXTURES = (_setup, backend)
@@ -474,3 +476,53 @@ def test_an_error_after_the_job_started_is_not_retried(
     with pytest.raises(ns.TaskFailed):
         run.result()
     assert len(nebius.bodies) == 1
+
+
+def test_a_reused_task_builds_in_the_project_in_use(
+    backend: FakeBackend, nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[str | None] = []
+
+    def build(image: object, progress: object) -> str:
+        built.append(session.settings().project)
+        return f"registry/{built[-1]}/app:1"
+
+    monkeypatch.setattr(task_module, "build_image", build)
+    image = ns.Image(dockerfile_string="FROM python:3.12-slim\n")
+    task = ns.Task(double, image=image)
+    for project in ("project-a", "project-a", "project-b"):
+        session.configure(project=project)  # as ns.login does
+        task.submit(1)
+    assert [_spec(nebius, n)["image"] for n in (1, 2, 3)] == [
+        "registry/project-a/app:1",
+        "registry/project-a/app:1",
+        "registry/project-b/app:1",
+    ]
+    assert built == ["project-a", "project-b"]  # once per project
+
+
+def test_a_reused_flow_builds_in_the_project_in_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def build(image: object, progress: object) -> str:
+        return f"registry/{session.settings().project}/app:1"
+
+    monkeypatch.setattr(submit_module, "build_image", build)
+    image = ns.Image(dockerfile_string="FROM python:3.12-slim\n")
+
+    def pipeline() -> None:
+        pass
+
+    flow = driver.Driver(
+        pipeline,
+        name="demo",
+        run_name="demo",
+        image=image,
+        job_options={},
+        operation="flow",
+    )
+    used = []
+    for project in ("project-a", "project-b"):
+        session.configure(project=project)
+        used.append(flow._image(None))  # type: ignore[arg-type]
+    assert used == ["registry/project-a/app:1", "registry/project-b/app:1"]

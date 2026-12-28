@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
+from ..core.profile import resolve_location
 from ..core.transport import Transport
 from ..errors import ValidationError
 from ..images.image import Image
@@ -141,6 +142,15 @@ def build_image(image: Image | str, progress: Progress) -> str:
     )
     assert isinstance(ref, str)
     return ref
+
+
+def build_key(image: Image) -> tuple[str, str]:
+    """What a built image's reference holds for: the project whose
+    registry it is in (``ns.login`` can change it), and the tag."""
+    project, _region = resolve_location(
+        profile=None, project=None, region=None
+    )
+    return project, image.tag
 
 
 def start_run(

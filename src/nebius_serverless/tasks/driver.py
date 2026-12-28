@@ -175,7 +175,7 @@ class Driver:
             strip_decorators=True,
         )
         self.signature = inspect.signature(function)
-        self._built: tuple[str, str] | None = None
+        self._built: tuple[tuple[str, str], str] | None = None
         self._build_lock = threading.Lock()
 
     def launch(
@@ -444,11 +444,11 @@ class Driver:
         if isinstance(self.image, str):
             return self.image
         with self._build_lock:
-            tag = self.image.tag
-            if self._built is not None and self._built[0] == tag:
+            key = submit.build_key(self.image)
+            if self._built is not None and self._built[0] == key:
                 return self._built[1]
             ref = submit.build_image(self.image, progress)
-            self._built = (tag, ref)
+            self._built = (key, ref)
             return ref
 
 
