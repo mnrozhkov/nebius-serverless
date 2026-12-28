@@ -464,12 +464,12 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     """What every attempt of a run asks Nebius for, as display text.
 
     Keys, in order: ``Image``, ``Machine`` (as requested), ``Job type``
-    (``spot`` or ``on-demand``), ``Max price`` for spot (``market
-    price``, or the pricing policy that caps it), ``Timeout`` (all
-    attempts together), ``Retries``
-    (until the timeout, without retry counts), ``Deadline`` (when the
-    run's time is up, in UTC), then ``Disk`` and ``Shared memory`` when
-    set. Empty for a run without attempts.
+    (``spot`` or ``on-demand``), ``Max price`` for spot (``market``, or
+    the pricing policy that caps it), ``Timeout`` (all attempts
+    together), ``Retries`` (``until timeout``: there is no retry count),
+    ``Deadline`` (when the run's time is up, in UTC), then ``Disk`` and
+    ``Shared memory`` when set. Values are short, to show as inline
+    code. Empty for a run without attempts.
     """
     definition = run._definition()
     if not definition:
@@ -481,9 +481,9 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     if machine.platform is not None:
         asked = f"{machine.platform} / {machine.preset}"
     elif gpu is not None:
-        asked = f"gpu {gpu} (Nebius picks the platform and preset)"
+        asked = f"gpu {gpu}"
     else:
-        asked = f"cpu {cpu} (Nebius picks the platform and preset)"
+        asked = f"cpu {cpu}"
     pricing = resolved_pricing(options.get("pricing"), gpu, cpu, platform)
     settings = {
         "Image": str(definition.get("image")),
@@ -491,17 +491,11 @@ def job_settings(run: TaskRun) -> dict[str, str]:
         "Job type": pricing,
     }
     if pricing == "spot":
-        policy = options.get("spot_policy")
-        settings["Max price"] = (
-            f"set by pricing policy {policy}" if policy else "market price"
-        )
+        settings["Max price"] = str(options.get("spot_policy") or "market")
     timeout = run._timeout()
     if timeout is not None:
-        settings["Timeout"] = f"{duration(timeout)} for all attempts together"
-    settings["Retries"] = (
-        "after every preemption or lack of capacity, until the timeout "
-        "(no retry count)"
-    )
+        settings["Timeout"] = duration(timeout)
+    settings["Retries"] = "until timeout"
     deadline = run._deadline_at()
     if deadline is not None:
         settings["Deadline"] = deadline.strftime("%Y-%m-%d %H:%M UTC")

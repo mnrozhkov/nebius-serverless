@@ -725,14 +725,12 @@ def test_the_job_settings_show_the_job_type_and_max_price(
     settings = driver_module.job_settings(run)
     assert settings["Job type"] == "spot"
     # The pricing policy that caps the price, with no billing lookup.
-    assert settings["Max price"] == "set by pricing policy pricingpolicy-a"
-    assert settings["Retries"] == (
-        "after every preemption or lack of capacity, until the timeout "
-        "(no retry count)"
-    )
+    assert settings["Max price"] == "pricingpolicy-a"
+    assert settings["Machine"] == "gpu h100"
+    assert settings["Retries"] == "until timeout"
     market = ns.Task(double, image=ns.Image(IMAGE), gpu="h100", pricing="spot")
     settings = driver_module.job_settings(market.submit(1))
-    assert settings["Max price"] == "market price"
+    assert settings["Max price"] == "market"
 
 
 def named(name, x):
@@ -799,8 +797,8 @@ def test_a_prefect_task_run_shows_its_job_and_inputs(
     monkeypatch.delenv(run_module.CONSOLE_ENV, raising=False)
     shown = artifacts_module.job_markdown(run)
     assert shown.startswith("### Details of `double`\n")
-    assert "- Machine: cpu-d3 / 2vcpu-8gb" in shown
-    assert "- Job type: on-demand" in shown
+    assert "- Machine: `cpu-d3 / 2vcpu-8gb`" in shown
+    assert "- Job type: `on-demand`" in shown
     assert "- Max price" not in shown
     assert f"- Files: `{run.output_uri}`" in shown
     assert "#### Environment" in shown

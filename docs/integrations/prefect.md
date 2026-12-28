@@ -99,7 +99,7 @@ One run of a flow, returned by `submit`.
 
 Each task call is a Prefect task run. A failure raises `TaskFailed`, so Prefect marks the task run failed. A call with `name=` (as `Task.submit` takes it), such as `generate.submit(seeds=..., name="shard0")`, names the task run `<name>` and its jobs `<name>-<UTC time>`, so runs of the same task, and their attempts (`-r2`, ...), can be told apart. Each task run gets three Markdown artifacts:
 
-- `details`: first what every attempt asks for (the image, the machine as requested, the job type, the max price for spot, the timeout for all attempts together, how it retries, the deadline, the disk and shared memory when set), then the machine Nebius gave once known and where the files are, then the `NS_*` env vars its jobs get (the bucket paths and the latest attempt's number), then a table with one row per attempt: its number, when it was made (UTC), its state (`provisioning`, `running`, `completed`, `preempted`, `no capacity`, `failed`, ...) and its job's name, linked to the job's page in the Nebius console.
+- `details`: first what every attempt asks for (the image, the machine as requested, the job type, the max price for spot, the timeout for all attempts together, the retries, the deadline, the disk and shared memory when set), with the machine Nebius gave below the one asked for once known, and where the files are, then the `NS_*` env vars its jobs get (the bucket paths and the latest attempt's number), then a table with one row per attempt: its number, when it was made (UTC), its state (`provisioning`, `running`, `completed`, `preempted`, `no capacity`, `failed`, ...) and its job's name, linked to the job's page in the Nebius console.
 - `inputs`, when the job has started.
 - `outputs`, when it has ended.
 
@@ -109,13 +109,13 @@ The same goes to the task run's log. `details` is rewritten in place, not versio
 ### Details of `train`
 
 - Image: `cr.eu-north1.nebius.cloud/.../image:sha-cffee0204e6f`
-- Machine: gpu h100 (Nebius picks the platform and preset)
-- Job type: spot
-- Max price: market price
-- Timeout: 6h for all attempts together
-- Retries: after every preemption or lack of capacity, until the timeout (no retry count)
-- Deadline: 2026-11-30 21:09 UTC
-- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb
+- Machine: `gpu h100`
+- Machine given: `gpu-h100-sxm / 1gpu-16vcpu-200gb`
+- Job type: `spot`
+- Max price: `market`
+- Timeout: `6h`
+- Retries: `until timeout`
+- Deadline: `2026-11-30 21:09 UTC`
 - Files: `s3://.../files/`
 
 #### Environment

@@ -4,13 +4,13 @@ Each task run gets three Markdown artifacts: ``details`` and
 ``inputs`` when the job has started, and ``outputs`` when it has ended.
 ``details`` first lists what every attempt asks for
 (``driver.job_settings``: image, machine, job type, max price for spot,
-timeout, retries, deadline, and disk and shared memory when set), then
-the machine Nebius gave and where the files are, then a table with one
-row per attempt: its number, when it was made (UTC), its state
-(provisioning, completed, preempted, no capacity, failed, ...) and its
-job's name, linked to the job in the console. It is rewritten in place
-each time an attempt is created or ends. The same goes to the task
-run's log.
+timeout, retries, deadline, and disk and shared memory when set), with
+the machine Nebius gave below the one asked for, and where the files
+are, then the ``NS_*`` env vars, then a table with one row per attempt:
+its number, when it was made (UTC), its state (provisioning, completed,
+preempted, no capacity, failed, ...) and its job's name, linked to the
+job in the console. It is rewritten in place each time an attempt is
+created or ends. The same goes to the task run's log.
 
 The link is ``NS_CONSOLE_JOB_URL`` when it is set (the console address
 of a job, with ``{project}`` and ``{job}`` in it), else the Nebius
@@ -158,16 +158,17 @@ def job_markdown(run: TaskRun) -> str:
     name, linked to the job in the console.
     """
     attempts = _attempts(run)
-    lines = [f"### Details of `{run.task}`", ""]
-    for label, value in job_settings(run).items():
-        shown = f"`{value}`" if label == "Image" else value
-        lines.append(f"- {label}: {shown}")
     given = [a for a in attempts if a.get("platform")]
-    if given:
-        latest = given[-1]
-        machine = f"{latest['platform']} / {latest.get('preset') or '?'}"
-        lines.append(f"- Machine given: {machine}")
-    lines.append(f"- Files: `{run.output_uri}`")
+    rows: dict[str, str] = {}
+    for label, value in job_settings(run).items():
+        rows[label] = value
+        if label == "Machine" and given:
+            latest = given[-1]
+            preset = latest.get("preset") or "?"
+            rows["Machine given"] = f"{latest['platform']} / {preset}"
+    rows["Files"] = run.output_uri
+    lines = [f"### Details of `{run.task}`", ""]
+    lines += [f"- {label}: `{value}`" for label, value in rows.items()]
     env = job_env(run)
     if env:
         lines += ["", "#### Environment", ""]

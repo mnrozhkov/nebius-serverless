@@ -279,9 +279,9 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
         "",
         f"- Image: `{IMAGE}`",
     ]
-    assert "- Job type: on-demand" in before
-    assert "- Timeout: 2h for all attempts together" in before
-    assert "- Deadline: 2026-11-24 17:39 UTC" in before
+    assert "- Job type: `on-demand`" in before
+    assert "- Timeout: `2h`" in before
+    assert "- Deadline: `2026-11-24 17:39 UTC`" in before
     assert "- Machine given" not in before
     assert before.splitlines()[-1] == (
         f"| 1 | 2026-11-24 15:39:22 | provisioning | [double-{STAMP}]"
@@ -289,7 +289,15 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
     )
     assert run.result() == 4
     after = artifacts.job_markdown(run)
-    assert "- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb" in after
+    # The machine Nebius gave is right below the one asked for.
+    assert (
+        "- Machine: `gpu h100`\n"
+        "- Machine given: `gpu-h100-sxm / 1gpu-16vcpu-200gb`\n"
+    ) in after
+    settings = after.split("####")[0].splitlines()[2:]
+    assert all(
+        line.endswith("`") and ": `" in line for line in settings if line
+    )
     assert after.splitlines()[-2:] == [
         f"| 1 | 2026-11-24 15:39:22 | no capacity | [double-{STAMP}]"
         "(https://c.test/project-1/job-1) |",
