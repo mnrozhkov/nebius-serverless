@@ -33,10 +33,11 @@ ns.login(project=None, *, profile=None, use_personal_token=False,
          pipeline_key_expiry=None, quiet=False) -> dict
 ```
 
-Who the process is, and in which project it works. Name the project or the CLI profile, one of the two; none or both raises `ValidationError`. `project=` works in that project and signs in with the active profile of `~/.nebius/config.yaml`; `profile="name"` signs in with that profile and works in its project (`parent-id`). Everything the process creates afterwards (jobs, endpoints, flow jobs) is created as that account, in that project. Returns `ns.whoami()` and prints its line.
+Who the process is, and in which project it works. `ns.login()` signs in with the active profile of `~/.nebius/config.yaml` and works in its project (`parent-id`); `profile="name"` does the same with that profile. `project=` works in that project, signed in with the active profile. Both together raise `ValidationError`, and so does `ns.login()` when no profile is active or the profile names no project. Everything the process creates afterwards (jobs, endpoints, flow jobs) is created as that account, in that project. Returns `ns.whoami()` and prints its line.
 
 | Call | Acts as |
 | --- | --- |
+| `ns.login()` | `ns-pipeline` of the active CLI profile's project. After `nebius profile activate <name>`, the same call signs in with the new profile. In code that others run, name the project: their active profile may be another one. |
 | `ns.login(project="project-…")` | That project's pipeline service account, `ns-pipeline`. You sign in first, through the active Nebius CLI profile (the CLI opens the browser only when the login is missing or expired, and only where a person can answer); then ns asks Nebius for access tokens of the account, as you. No key is made. |
 | `ns.login(project=…, pipeline_key_expiry="72h")` | The same account, with a temporary key, for flows that run longer than your Nebius login lasts. Only an admin of the project can make it. |
 | `ns.login(profile="ci")` | `ns-pipeline` of the project of the CLI profile `ci`, through that profile. A profile made for a service account (`nebius profile create ci --service-account-file …`) needs no browser. |

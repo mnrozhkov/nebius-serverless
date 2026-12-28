@@ -22,6 +22,22 @@ _REGION_IDS = sorted(
 )
 
 
+def active_profile() -> str | None:
+    """The name of the CLI config file's active profile, or ``None``."""
+    from nebius.aio.cli_config import Config
+
+    from .session import CONFIG_FILE, NO_PROFILE_ENV
+
+    try:
+        config = Config(
+            config_file=CONFIG_FILE.expanduser(), profile_env=NO_PROFILE_ENV
+        )
+    except Exception:  # no file, or no profile is active in it
+        return None
+    name = getattr(config, "_profile_name", None)
+    return name if isinstance(name, str) and name.strip() else None
+
+
 def load_profile(
     profile: str | None = None,
     *,

@@ -51,11 +51,11 @@ def login(
 ) -> dict[str, object]:
     """Sign in to work in a project. Returns ``ns.whoami()``.
 
-    Name the project or the CLI profile, one of the two.
-    ``project="project-..."`` works in that
-    project, signed in with the active profile of the Nebius CLI config
-    file (``~/.nebius/config.yaml``). ``profile="name"`` signs in with that
-    profile and works in its project (its ``parent-id``).
+    ``ns.login()`` signs in with the active profile of the Nebius CLI
+    config file (``~/.nebius/config.yaml``) and works in its project (its
+    ``parent-id``). ``profile="name"`` does the same with that profile.
+    ``project="project-..."`` works in that project, signed in with the
+    active profile. Pass one of the two at most.
 
     By default the process then runs as that project's pipeline service
     account, ``ns-pipeline``. You sign in first, through the profile (the
@@ -97,6 +97,7 @@ def login(
 
     Example::
 
+        ns.login()                            # the active profile's project
         ns.login(project="project-...")       # the active profile signs in
         ns.login(profile="work")              # the profile's project
         ns.login(project="project-...", pipeline_key_expiry="72h")
@@ -117,9 +118,9 @@ def login(
             operation=_OP,
             recovery='Pass the name: ns.login(profile="name").',
         )
-    if (project is None) == (profile is None):
+    if project is not None and profile is not None:
         raise ValidationError(
-            "ns.login needs project= or profile=, one of the two.",
+            "ns.login takes project= or profile=, not both.",
             operation=_OP,
             recovery=(
                 'Name the project: ns.login(project="project-..."), or the '
@@ -137,6 +138,10 @@ def login(
             operation=_OP,
             recovery="Pass one of the two.",
         )
+    if project is None and profile is None:
+        # By name, so that the login stays with it, and the same call after
+        # `nebius profile activate` is a new login.
+        profile = _active_profile()
     before = session.settings()
     # In a notebook, on a worker thread: the Nebius SDK refuses blocking
     # calls inside the notebook's event loop.
@@ -291,6 +296,25 @@ def _delete_keys(profile: str | None, made: list[str]) -> None:
     for kid in made:
         keys.delete_key(you, kid)
     keys._close(you)
+
+
+def _active_profile() -> str:
+    """The CLI config file's active profile."""
+    from ..core.profile import active_profile
+
+    name = active_profile()
+    if name is None:
+        raise ValidationError(
+            f"ns.login found no active Nebius CLI profile in "
+            f"{session.CONFIG_FILE}.",
+            operation=_OP,
+            recovery=(
+                "Make or choose one (nebius profile create, nebius profile "
+                'activate), or name the project: ns.login(project="project-'
+                '...").'
+            ),
+        )
+    return name
 
 
 def _profile_project(profile: str | None) -> str:

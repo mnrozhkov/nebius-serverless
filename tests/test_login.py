@@ -623,18 +623,55 @@ def _profile_gives(
     return asked
 
 
-def test_login_needs_a_project_or_a_profile(
-    monkeypatch: pytest.MonkeyPatch,
+def _config(monkeypatch: pytest.MonkeyPatch, path: Path, text: str) -> None:
+    """A CLI config file with ``text``."""
+    path.write_text(text)
+    monkeypatch.setattr(session_module, "CONFIG_FILE", path)
+
+
+def test_login_alone_uses_the_active_profile(
+    nebius: Nebius, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _profile_gives(monkeypatch, "project-1")
+    asked = _profile_gives(monkeypatch, "project-1")
+    profiles = "profiles: {work: {}, home: {}}\n"
+    _config(monkeypatch, tmp_path / "c.yaml", f"default: work\n{profiles}")
+    monkeypatch.setenv("NEBIUS_PROFILE", "home")  # never read
+    found = ns.login(quiet=True)
+    assert found["account"]["id"] == SA_ID  # type: ignore[index]
+    current = session_module.settings()
+    assert current.project == "project-1" and asked[0] == "work"
+    assert current.launcher == session_module.Launcher(profile="work")
+    # The same as naming that profile: nothing happens again.
+    times = len(nebius.tokens)
+    ns.login(quiet=True)
+    ns.login(profile="work", quiet=True)
+    assert len(nebius.tokens) == times
+    # `nebius profile activate home`, then the same call.
+    _config(monkeypatch, tmp_path / "c.yaml", f"default: home\n{profiles}")
+    _me(None)
+    current = session_module.settings()
+    assert (current.profile, current.project) == ("home", "project-1")
+
+
+@pytest.mark.parametrize(
+    "text", [None, "profiles: {}\n", "profiles: {a: {}, b: {}}\n", "- a\n"]
+)
+def test_login_alone_without_an_active_profile_says_what_to_do(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str | None
+) -> None:
+    monkeypatch.setattr(session_module, "CONFIG_FILE", tmp_path / "none")
+    if text is not None:
+        _config(monkeypatch, tmp_path / "c.yaml", text)
     before = session_module.settings()
-    for kwargs in ({}, {"use_personal_token": True}):
-        with pytest.raises(
-            ns.ValidationError, match="needs project= or profile="
-        ) as caught:
-            ns.login(quiet=True, **kwargs)  # type: ignore[arg-type]
-        assert 'ns.login(profile="name")' in (caught.value.recovery or "")
+    with pytest.raises(ns.ValidationError, match="no active") as caught:
+        ns.login(quiet=True)
+    recovery = caught.value.recovery or ""
+    assert 'ns.login(project="project-...")' in recovery
+    assert "nebius profile" in recovery
     assert session_module.settings() == before
+
+
+def test_a_profile_name_is_checked() -> None:
     for bad in ("", "  ", 3):
         with pytest.raises(ns.ValidationError, match="profile is the name"):
             ns.login(profile=bad)  # type: ignore[arg-type]
@@ -664,7 +701,7 @@ def test_project_and_profile_are_never_given_together(
     nebius: Nebius,
 ) -> None:
     before = session_module.settings()
-    with pytest.raises(ns.ValidationError, match="one of the two"):
+    with pytest.raises(ns.ValidationError, match="not both"):
         ns.login(P, profile="work", quiet=True)
     assert session_module.settings() == before and nebius.made == []
 
