@@ -30,6 +30,7 @@ PUSHER_ID = "serviceaccount-e00pusher"
 
 P = "project-1"
 USER = {"kind": "user", "id": "useraccount-e00me", "name": "me", "email": None}
+ANONYMOUS = {"kind": "anonymous", "id": None, "name": None, "email": None}
 LAUNCHER = object()  # the SDK of the person who signed in as the account
 YOU = object()  # the SDK in use
 
@@ -63,6 +64,7 @@ class Nebius:
         self.made: list[tuple[str, str, timedelta]] = []  # id, name, lasts
         self.deleted: list[str] = []
         self.user_rejected = 0
+        self.expired = False  # no token is sent: you are "anonymous"
         self.signed_in: list[str | None] = []
 
     def find(self, sdk: object, project: str, name: str) -> object:
@@ -119,6 +121,8 @@ class Nebius:
         if self.user_rejected:
             self.user_rejected -= 1
             raise ns.AccessError("Nebius did not accept these credentials.")
+        if self.expired:
+            return dict(ANONYMOUS)
         return dict(USER)
 
 
@@ -181,6 +185,35 @@ def test_login_as_you_signs_in_with_the_cli_only_when_needed(
     nebius: Nebius,
 ) -> None:
     assert _me()["account"]["kind"] == "user"
+    assert nebius.signed_in == []
+
+
+@pytest.mark.parametrize("personal", [False, True])
+def test_a_login_nebius_calls_anonymous_is_signed_in_again(
+    nebius: Nebius, monkeypatch: pytest.MonkeyPatch, personal: bool
+) -> None:
+    def sign_in(profile: str | None) -> None:
+        nebius.signed_in.append(profile)
+        nebius.expired = False
+
+    monkeypatch.setattr(account_module, "cli_sign_in", sign_in)
+    nebius.expired = True
+    found = _me() if personal else ns.login(P, quiet=True)
+    kind = "user" if personal else "service_account"
+    assert found["account"]["kind"] == kind
+    assert nebius.signed_in == [None]
+
+
+def test_an_expired_token_from_the_environment_says_so(
+    nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        session_module, "auth_source", lambda p=None: ("env", "a token")
+    )
+    nebius.expired = True
+    with pytest.raises(ns.AccessError, match="missing or expired") as caught:
+        ns.login(P, quiet=True)
+    assert "NEBIUS_IAM_TOKEN" in (caught.value.recovery or "")
     assert nebius.signed_in == []
 
 

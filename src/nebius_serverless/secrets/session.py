@@ -379,16 +379,26 @@ def sign_in_with_key(text: str, *, project: str) -> None:
 
 def _ensure_signed_in(profile: str | None) -> None:
     """Make sure the credentials in use work; a CLI profile whose login
-    expired is signed in again through the CLI."""
+    is missing or expired is signed in again through the CLI."""
     from ..core.account import _account, cli_sign_in
     from ..core.session import auth_source, get_sdk
 
+    from_profile = auth_source(profile)[0] == "profile"
     try:
-        _account(get_sdk(None))
+        # The SDK sends no token once it has expired, and Nebius then
+        # answers "anonymous", not an error.
+        if _account(get_sdk(None))["kind"] != "anonymous":
+            return
     except AccessError:
-        if auth_source(profile)[0] != "profile":
+        if not from_profile:
             raise
-        cli_sign_in(profile)
+    if not from_profile:
+        raise AccessError(
+            "The credentials in use are missing or expired.",
+            operation=_OP,
+            recovery="Set a new NEBIUS_IAM_TOKEN, or use a CLI profile.",
+        )
+    cli_sign_in(profile)
 
 
 def _key_facts(text: str) -> tuple[str, datetime]:
