@@ -11,7 +11,7 @@ from nebius_serverless.core.sdk_transport import (
     build_endpoint_request,
 )
 
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 
 
 def _job(**kwargs: object) -> ns.JobSpec:

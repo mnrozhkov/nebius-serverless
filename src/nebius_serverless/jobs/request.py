@@ -99,8 +99,18 @@ def spec_description(
     )
 
 
-def spec_body(spec: JobSpec, where: Plan, name: str) -> dict[str, object]:
-    """The create request for ``spec``. Reads the inject files."""
+def spec_body(
+    spec: JobSpec,
+    where: Plan,
+    name: str,
+    files: Sequence[dict[str, object]] = (),
+) -> dict[str, object]:
+    """The create request for ``spec``. Reads the inject files.
+
+    ``files`` are injected files whose content is already in memory
+    (``container_path``, ``content``): a task's secret files, which must
+    not be written to local disk first.
+    """
     machine = where.machine
     return request_body(
         command=spec.command,
@@ -114,7 +124,7 @@ def spec_body(spec: JobSpec, where: Plan, name: str) -> dict[str, object]:
         pricing=where.pricing,
         subnet_id=spec.subnet_id,
         volumes=spec.volumes,
-        inject_files=load_inject_files(spec.inject_files),
+        inject_files=[*load_inject_files(spec.inject_files), *files],
         env=tuple(spec.env.items()),
         name=name,
         disk=spec.disk,

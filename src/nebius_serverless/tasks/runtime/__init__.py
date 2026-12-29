@@ -60,8 +60,26 @@ FOLDER_ENV = "NS_TASK_FOLDER"
 # preemption or a lack of capacity.
 ATTEMPT_ENV = "NS_TASK_ATTEMPT"
 
+# Set in a task's job to its run's file folder, /ns/<run>/files: shared by
+# the run's attempts.
+OUTPUT_ENV = "NS_OUTPUT_DIR"
+
+
+def path_env(key: str, folder: str) -> dict[str, str]:
+    """The bucket paths a task's job gets as env vars, in its job spec:
+    the mount, the run's file folder, and in a pipeline the pipeline
+    run's folder (``folder``, relative to the mount). The runner sets
+    the first two again for the task's process."""
+    env = {MOUNT_ENV: MOUNT, OUTPUT_ENV: f"{MOUNT}/{key}/files"}
+    if folder:
+        env[FOLDER_ENV] = folder
+    return env
+
+
 # Runs a function in the job: ``runner.py`` next to this file, sent as
 # text. Standard library only, so the image needs nothing but python3.
+# ns.Secret.from_value files: the runner and run.sh set them as env vars.
+ENV_DIR = "/var/run/ns/env"
 RUNNER = (Path(__file__).parent / "runner.py").read_text()
 
 
@@ -112,6 +130,7 @@ def bash_script(
         '    exit "$code"',
         "}",
         "trap __ns_finish EXIT",
+        *env_load_lines(),
     ]
     if libs_key is not None:
         folder = shlex.quote(LIBS_DIR)
@@ -121,6 +140,20 @@ def bash_script(
             f'export PYTHONPATH={folder}"${{PYTHONPATH:+:$PYTHONPATH}}"',
         ]
     return "\n".join([*lines, "", command, ""])
+
+
+def env_load_lines(folder: str = ENV_DIR) -> list[str]:
+    """Bash that sets ``ns.Secret.from_value``'s env vars from their files,
+    byte for byte as the Python runner does (trailing newlines kept)."""
+    return [
+        "# ns.Secret.from_value: one file per env var, injected.",
+        f"for __ns_f in {shlex.quote(folder)}/*; do",
+        '    if [ -f "$__ns_f" ]; then',
+        '        IFS= read -r -d "" __ns_v < "$__ns_f" || true',
+        '        export "${__ns_f##*/}=$__ns_v"',
+        "    fi",
+        "done",
+    ]
 
 
 def _shell_text(value: object) -> str:

@@ -34,7 +34,7 @@ ns.Task(
 | `image` | yes | An [`ns.Image`](images.md): of an existing image, such as `ns.Image("python:3.12-slim-bookworm")`, or of a Dockerfile, built on the first run and reused after that. A plain string raises `ValidationError`: wrap it in `ns.Image(...)`. A function task needs `python3` in the image. |
 | `local_libs` | no | Import names of local packages or modules to send with the task, such as `["mylib"]` or `["mylib.training"]`. |
 | `name` | for a script | The task's name. Defaults to the function's name. Lowercased, with other characters turned into hyphens, at most 40 characters. Each run's job is named `<name>-<UTC time>`. |
-| `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing` (on-demand by default, on a GPU too), `timeout` (default `24h`), `disk`, `volumes`, `env`, `secrets`, `restart_attempts`, `profile`, `project`, and the rest. They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. |
+| `**job_options` | no | Options of the job, as on [`JobSpec`](jobs.md#jobspec): `gpu`, `cpu`, `pricing` (on-demand by default, on a GPU too), `timeout` (default `24h`), `disk`, `volumes`, `env`, `restart_attempts`, `profile`, `project`, and the rest. `secrets` is a list of `ns.Secret`: `existing(...)` (each payload key becomes an env var of that name, or, with `at=`, a one-entry secret becomes a read-only file), `from_file(path, at=...)` and `from_value(value, env=...)`; a dict of ids is refused. See [Secrets](../guides/secrets.md#tasks-nssecret). They are checked here, so a mistake fails at once. `inject_files` is not available: use `local_libs` for code and `volumes` for data. |
 
 Constructing a `Task` does not contact Nebius. After construction these attributes are readable: `name`, `function`, `command`, `inputs`, `image`, `local_libs`.
 
@@ -80,15 +80,17 @@ ns-workspace-<project id>/
 
 Each run has its own folder, with its payload, its result, and `files/`. A task called on its own uses `tasks/<task>/<UTC time>/`. A job can write files to `$NS_OUTPUT_DIR`, the `files/` folder of its run. `run.output_uri` is that folder as an `s3://` address.
 
-Reading results on your machine uses S3: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or the profile in `~/.aws/credentials` (`AWS_PROFILE`, default `default`).
+Reading and writing the task bucket on your machine uses S3 as the identity in use (`ns.login`), with its access token: no Object Storage access key is needed. That account needs Object Storage rights on the bucket (`storage.object-editor`, or `editor` on the project).
 
 ### Variables in a task job
 
+All four are in the job's spec, so every process in the container sees them, and so does the job's page in the console.
+
 | Variable | Value |
 | --- | --- |
-| `NS_OUTPUT_DIR` | The run's `files/` folder under `/ns`. |
+| `NS_OUTPUT_DIR` | The run's `files/` folder under `/ns`, such as `/ns/flows/<pipeline>/<run>/<job>/files`. The same for all the run's attempts. |
 | `NS_TASK_MOUNT` | Where the bucket is mounted: `/ns`. |
-| `NS_TASK_FOLDER` | In a flow's driver job: the flow run's folder, where its tasks keep their runs. |
+| `NS_TASK_FOLDER` | In a pipeline: the pipeline run's folder, relative to `/ns`, such as `flows/<pipeline>/<run>`; its driver job has it too. A task called on its own has none. |
 | `NS_TASK_ATTEMPT` | Which attempt of the run the job is: `1`, then `2` and on after a preemption or a lack of capacity. |
 
 ### Pricing, restarts and preemption
@@ -99,7 +101,7 @@ A task runs on-demand unless it sets `pricing`, on a GPU too. Jobs and endpoints
 
 A preempted spot job ends in `ERROR` (or `FAILED`) with the reason `Preempted`. A job Nebius could not find a machine for ends in `ERROR` (or `FAILED`) with `NotEnoughResources`, after Nebius has tried for a while (about 30 minutes). In both cases, while `result()` (or a bare call) waits, the task creates the job again as the next attempt of the same run: the same arguments and folder, the job named `<name>-r2`, `-r3`, ..., and `NS_TASK_ATTEMPT` set to its number. After `NotEnoughResources` it waits 60 seconds first. There is no retry count: the task's `timeout` bounds the run, all attempts together. Each attempt's job gets the time left, and no attempt starts with less than 5 minutes left; then `result()` raises `TaskFailed`, saying the timeout is used up. `run.attempts` lists the attempts, and `run.job` is the latest one's job.
 
-Only a preemption or a lack of capacity starts another attempt. A function that raises, a script that fails, and a job that ends any other way are not retried (beyond `restart_attempts`). Each attempt writes its own result, so a result a preempted attempt left behind is never returned. The process that called the task makes the attempts: if it stops, nothing more is created.
+Only a preemption or a lack of capacity starts another attempt. One exception: a job that ends in `ERROR` before it starts, with no reason code, is tried again up to 4 times in a run, each after 60 seconds. Nebius does not say why such a job ended, so after that `result()` raises `TaskFailed`. A function that raises, a script that fails, and a job that ends any other way are not retried (beyond `restart_attempts`). Each attempt writes its own result, so a result a preempted attempt left behind is never returned. The process that called the task makes the attempts: if it stops, nothing more is created.
 
 What survives between attempts is the run's `files/` folder, `$NS_OUTPUT_DIR`. To continue work, save checkpoints there and load them at the start of the function. Write a checkpoint locally, then copy it to the mount: the S3 mount does not support appends ([Storage and files](../guides/storage.md)).
 
@@ -139,7 +141,7 @@ One run of a task, returned by `submit`. One call of a task is one run: one Nebi
 | `result()` | Wait for the job, making new attempts after a preemption or a lack of capacity, and return the result. Raises `TaskFailed` when the function raised, the script exited non-zero, the job ended without a result, or the run was not started because an input failed. Later calls return or raise the same outcome without waiting. |
 | `cancel()` | Request cancellation of the run's latest job. A run still waiting for its inputs is dropped and never starts. Never raises. |
 | `job` | The [`Job`](jobs.md#job) of the run's latest attempt: `job.id`, and the rest. |
-| `attempts` | The run's attempts, oldest first, one dict per job: `n` (from 1), `job_id`, `name`, `reason` (`"first"`, `"preempted"` or `"no-capacity"`), `created_at`, `timeout` (seconds), `state`, and once the job has ended `code` and `message` (why it failed) and `platform` and `preset` (the machine it got). |
+| `attempts` | The run's attempts, oldest first, one dict per job: `n` (from 1), `job_id`, `name`, `reason` (`"first"`, `"preempted"`, `"no-capacity"`, or `"not-started"` after a job that ended in `ERROR` before it started, with no code), `created_at`, `timeout` (seconds), `state`, and once the job has ended `code` and `message` (why it failed) and `platform` and `preset` (the machine it got). |
 | `project` | The project the run's job is in. |
 | `name` | The run's name: the UTC time it started, such as `20261124-153922`, or `<name>-<UTC time>` for `submit(..., name=...)`. Its first job is `<task>-<UTC time>`, or the run's name with `name=`; later attempts add `-r2`, `-r3`, ... |
 | `task` | The task's name. |

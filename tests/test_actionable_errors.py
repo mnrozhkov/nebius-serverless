@@ -17,7 +17,7 @@ from nebius_serverless.core.sdk_transport import (
 )
 
 SECRET = "env-value-never-shown"
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 
 
 def _error(code: StatusCode, *, quota: bool = False) -> RequestError:

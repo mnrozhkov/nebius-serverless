@@ -21,6 +21,10 @@ These notebooks walk through a lifecycle one cell at a time. Synchronous calls s
 
 [`image.ipynb`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/images/image.ipynb) builds a Dockerfile with `ns.Image` on a CPU job: the dry run, the build or the reuse of an image built before, and a GPU job on the new image. It is the step-by-step version of [First image](first-image.md).
 
+## Sign in
+
+[`auth.ipynb`](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/auth/auth.ipynb) tries each way to [sign in](../reference/session.md#login): with and without a key, by project or CLI profile, and as yourself. It shows who creates jobs, who pushes images, and what is refused. It starts no jobs until you set `RUN_JOBS = True`.
+
 The job and endpoint notebooks were run end to end on an H100, and GitHub shows them with their outputs.
 
 ## Run them
@@ -32,6 +36,6 @@ uv sync
 uv run --with jupyter jupyter lab examples/quickstarts/notebooks
 ```
 
-The image notebook is in `examples/images/`, next to its `Dockerfile`.
+The image notebook is in `examples/images/`, next to its `Dockerfile`. The auth notebook is in `examples/auth/`.
 
-You need a Nebius CLI profile and quota for one on-demand H100. The task notebook also needs Object Storage credentials to read results. The endpoint notebook bills from create until its last cell deletes the endpoint: interrupting a cell does not delete it. Task jobs stop by themselves.
+You need a Nebius CLI profile and quota for one on-demand H100. The task notebook also needs Object Storage rights in the project (`editor` is enough), but no access key. The endpoint notebook bills from create until its last cell deletes the endpoint: interrupting a cell does not delete it. Task jobs stop by themselves.

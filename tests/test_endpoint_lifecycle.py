@@ -10,7 +10,7 @@ from fakes import FakeClock, FakeEndpointTransport, FakeTransport
 import nebius_serverless as ns
 
 URL = "https://ep.example.nebius.cloud"
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 
 
 @pytest.fixture(autouse=True)

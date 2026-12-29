@@ -11,7 +11,7 @@ from nebius_serverless.core.sdk_transport import SdkTransport
 from nebius_serverless.core.transport import CreateResult
 from nebius_serverless.jobs.request import name_from_key
 
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 UNCERTAIN = CreateResult(accepted=True, failure="uncertain")
 LOST_ID = CreateResult(accepted=True, resource_id=None)
 

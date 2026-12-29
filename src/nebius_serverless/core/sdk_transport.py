@@ -4,11 +4,13 @@ Imported on the call that needs it. ``JobSpec()`` and ``EndpointSpec()`` do not
 import this module.
 """
 
+import asyncio
 import json
 import os
 import time
-from collections.abc import Mapping
-from datetime import timedelta
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from .._version import USER_AGENT as _USER_AGENT
@@ -25,6 +27,8 @@ from .recipe import disk_bytes
 from .transport import CreateResult, capacity_text
 
 IDEMPOTENCY_HEADER = "x-idempotency-key"
+# One request for a service account's token, as who signed in.
+_FETCH_TIMEOUT = 60.0
 # Definite codes that mean the request itself was wrong: nothing was
 # created, and the server's reason is worth showing.
 _REJECTED = frozenset(
@@ -392,10 +396,10 @@ def open_sdk(
     file it is the only credential, and with one, ``Config`` already puts
     it first. Then the CLI profile.
 
-    A CLI profile that authenticates with federation and omits
-    ``federation-id`` uses the cached CLI token. The API host is the
-    profile endpoint without a port, so service routes stay on
-    ``cpl.<service>.<endpoint>``.
+    A CLI profile that authenticates with federation uses the token the
+    CLI cached for it (``ns.login`` signs in through the CLI), with or
+    without ``federation-id``. The API host is the profile endpoint
+    without a port, so service routes stay on ``cpl.<service>.<endpoint>``.
     """
     try:
         from nebius.aio.cli_config import Config
@@ -406,7 +410,7 @@ def open_sdk(
             "The Nebius SDK is required to resolve a profile.",
             operation="create",
         ) from None
-    from .session import TOKEN_ENV, has_cli_config
+    from .session import NO_PROFILE_ENV, TOKEN_ENV, has_cli_config
 
     kwargs: dict[str, object] = {"user_agent_prefix": _USER_AGENT}
     if credentials_file is not None:
@@ -414,14 +418,13 @@ def open_sdk(
     env_token = bool(os.environ.get(TOKEN_ENV))
     if env_token and not has_cli_config():
         return SDK(credentials=EnvBearer(TOKEN_ENV), **kwargs)
-    config = Config(profile=profile)
+    config = Config(profile=profile, profile_env=NO_PROFILE_ENV)
     profile_body = getattr(config, "_profile", {})
     # The cached-federation shortcut would shadow an env token.
     federation = (
         not env_token
         and isinstance(profile_body, dict)
         and profile_body.get("auth-type") == "federation"
-        and "federation-id" not in profile_body
     )
     if federation:
         return SDK(
@@ -430,6 +433,52 @@ def open_sdk(
             **kwargs,
         )
     return SDK(config_reader=config, **kwargs)
+
+
+def open_sdk_with(
+    fetch: Callable[[], tuple[str, datetime | None]], profile: str | None
+) -> object:
+    """Open an SDK that authenticates with the tokens ``fetch`` gives, and
+    asks for a new one before each ends. The API host is the one of the
+    CLI profile, as in ``open_sdk``."""
+    from nebius.aio.cli_config import Config
+    from nebius.aio.token.renewable import Bearer as RenewableBearer
+    from nebius.aio.token.token import Bearer, Receiver, Token
+    from nebius.sdk import SDK
+
+    from .session import NO_PROFILE_ENV, has_cli_config
+
+    # ``fetch`` blocks on another SDK. The SDK refuses that on its own loop
+    # and on its executor's threads, so it runs on a thread of ours.
+    pool = ThreadPoolExecutor(1, thread_name_prefix="ns-token")
+
+    class Fetched(Receiver):
+        async def _fetch(
+            self,
+            timeout: float | None = None,
+            options: dict[str, str] | None = None,
+        ) -> Token:
+            loop = asyncio.get_running_loop()
+            value, expires = await loop.run_in_executor(pool, fetch)
+            return Token(value, expires)
+
+        def can_retry(
+            self, err: Exception, options: dict[str, str] | None = None
+        ) -> bool:
+            return False
+
+    class Fetching(Bearer):
+        def receiver(self) -> Receiver:
+            return Fetched()
+
+    kwargs: dict[str, Any] = {"user_agent_prefix": _USER_AGENT}
+    if has_cli_config():
+        config = Config(profile=profile, profile_env=NO_PROFILE_ENV)
+        kwargs["domain"] = _domain(config)
+    renewed = RenewableBearer(
+        Fetching(), refresh_request_timeout=timedelta(seconds=_FETCH_TIMEOUT)
+    )
+    return SDK(credentials=renewed, **kwargs)
 
 
 def project_region(profile: str | None, project_id: str) -> str:

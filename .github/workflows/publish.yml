@@ -115,7 +115,11 @@ jobs:
               gpu="h100",
               timeout="1h",
           )
-          described = job.dry_run(region="eu-north1", project="project-test-0001")
+          # No credentials here: the region is set as the package's own
+          # settings do, so the dry run looks nothing up.
+          from nebius_serverless.core import session
+          session.configure(project="project-test-0001", region="eu-north1")
+          described = job.dry_run()
           assert described["gpu"] == "h100", described
           assert described["pricing"] == "spot", described
           print("ok", ns.__version__)

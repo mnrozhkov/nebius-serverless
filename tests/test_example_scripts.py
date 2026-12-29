@@ -159,7 +159,10 @@ def test_image_quickstart_builds_reuses_and_runs(
 
     monkeypatch.setattr(module.ns.Image, "build", fake_build)
     monkeypatch.setattr(module.ns.Job, "create", fake_create)
+    logins: list[dict[str, object]] = []
+    monkeypatch.setattr(module.ns, "login", lambda **kw: logins.append(kw))
     module.main()
+    assert logins == [{"use_personal_token": True}]
     assert len(built) == 2
     assert built[0].dockerfile_string == module.DOCKERFILE
     assert len(created) == 1
@@ -229,7 +232,10 @@ def test_flow_quickstart_submits_the_pipeline(
 
     monkeypatch.setattr(module.ns.Task, "submit", _fake_submit)
     monkeypatch.setattr(module.PrefectFlow, "submit", fake_flow_submit)
+    logins: list[dict[str, object]] = []
+    monkeypatch.setattr(module.ns, "login", lambda **kw: logins.append(kw))
     module.main()
+    assert logins == [{"use_personal_token": True}]
     assert len(submitted) == 1
     assert submitted[0].flow_name == "sum-of-squares"
     assert submitted[0].remote_job is True

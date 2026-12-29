@@ -13,10 +13,10 @@ pipeline: a plain function that calls ``Task`` objects.
   as JSON: the source, the arguments, the constants, and the run's
   folder in the bucket.
 - ``Driver.submit`` builds the tasks' images, uploads their libraries,
-  sends them as records, stores the credentials the job needs to start
-  jobs, and starts the driver job. That job runs an entrypoint of this
-  package with the program, and the entrypoint calls ``job_tasks`` and
-  ``bind``.
+  sends them as records, and starts the driver job with the credentials
+  it needs to start jobs, as an injected file. That job runs an
+  entrypoint of this package with the program, and the entrypoint calls
+  ``job_tasks`` and ``bind``.
 - ``Driver.prepare_here`` gets the tasks ready to run the function in
   this process instead.
 
@@ -28,20 +28,26 @@ import importlib
 import inspect
 import json
 import os
-import shutil
-import tempfile
 import threading
-from collections.abc import Callable, Mapping
+import warnings
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from ..core.cli_flags import duration
 from ..core.machines import resolve_machine
 from ..core.profile import resolve_location
-from ..core.recipe import resolved_pricing, validate_image
-from ..errors import AccessError, TransportError, ValidationError
+from ..core.recipe import (
+    MAX_TIMEOUT,
+    MIN_TIMEOUT,
+    resolved_pricing,
+    validate_image,
+)
+from ..errors import AccessError, ValidationError
 from ..images.image import Image, plain_image
+from ..secrets.secret import RELAY_DIR, Delivery, LocalFile, Secret
 from ..ui.output import Progress, call_progress
 from . import runtime, submit
 from . import storage as task_storage
@@ -55,7 +61,7 @@ from .code import (
     upload_libs,
 )
 from .run import CONSOLE_ENV, TaskRun, console_url
-from .storage import Bucket, code_of
+from .storage import Bucket
 from .submit import (
     plain_options,
     prepare_task,
@@ -73,6 +79,7 @@ __all__ = [
     "Image",
     "Launch",
     "Progress",
+    "Secret",
     "Task",
     "TaskRun",
     "bind",
@@ -80,11 +87,15 @@ __all__ = [
     "console_url",
     "forget_credentials",
     "end_reason",
+    "job_env",
     "job_settings",
     "job_tasks",
+    "local_secrets",
+    "local_values",
     "plain_name",
     "run_paths",
     "say",
+    "secret_env",
     "start_run",
     "validate_image",
     "watch_attempts",
@@ -102,16 +113,17 @@ RUNS_ROOT = "flows"
 # The folder of the driver job itself, next to the folders of its tasks.
 DRIVER_FOLDER = "flow"
 
-# The secret that holds the driver job's credentials. Each run adds a
-# version; the job reads its own version as environment variables.
-SECRET_NAME = "generated-tasks-credentials"
+# The secrets an integration gives the driver job (an orchestrator's
+# login) are each kept in a SecretStash secret of their own,
+# ``ns-flow-<variable>``: stored once, reused while the value is the same,
+# a new primary version when it changes (ns.Secret's storing). The job
+# reads them as environment variables pinned to those versions.
+SECRET_PREFIX = "ns-flow-"
 TOKEN_ENV = "NEBIUS_IAM_TOKEN"
-# A service-account key file's text, sent instead of a token when one is
-# configured: the job's SDK then renews its own tokens.
+# The service-account key that ns.login(pipeline_key_expiry=...) made, sent
+# instead of a token: the job's SDK then renews its own tokens. Both go to
+# the job as injected files, never through SecretStash.
 KEY_ENV = "NS_SERVICE_ACCOUNT_KEY"
-# The id of the driver job's version of the credentials secret, so the
-# job can delete it when it ends (``forget_credentials``). Not secret.
-VERSION_ENV = "NS_CREDENTIALS_VERSION"
 _TOKEN_TIMEOUT = 30.0
 
 
@@ -159,6 +171,16 @@ class Driver:
         plain_name(run_name)
         # An existing image is kept as its reference: nothing to build.
         self.image = plain_image(image)
+        if "timeout" in job_options:
+            raise ValidationError(
+                f"{operation} takes no timeout: its job runs until its token "
+                "or key ends.",
+                operation=operation,
+                recovery=(
+                    "Remove timeout=. Each ns.Task has its own timeout, and "
+                    "cancel() on the run stops the flow job."
+                ),
+            )
         self.options = validate_options(dict(job_options))
         self.tasks, self.constants = used_names(function, operation)
         self.source = function_source(
@@ -167,7 +189,7 @@ class Driver:
             strip_decorators=True,
         )
         self.signature = inspect.signature(function)
-        self._built: tuple[str, str] | None = None
+        self._built: tuple[tuple[str, str], str] | None = None
         self._build_lock = threading.Lock()
 
     def launch(
@@ -241,12 +263,69 @@ class Driver:
         """Get the tasks ready to run the function in this process.
 
         The images are built and the libraries uploaded now, one task
-        after another, and not by tasks that start together.
+        after another, and not by tasks that start together. A warning
+        when it runs as a person, whose login ends.
         """
+        warn_without_service_account(
+            plain_options(self.options).get("profile")
+        )
         bucket, storage = self.bucket(progress)
         for item in self.tasks.values():
             prepare_task(item, progress, storage, bucket)
         return bucket
+
+    def check_identity(self) -> None:
+        """Check who a remote flow would run as, before anything is made
+        for it (an integration's run record, images, uploads). Raises
+        when the login does not work or has ended, and warns when the flow
+        job would get a person's own token without ``ns.login``."""
+        from ..core.impersonation import token_as
+        from ..core.session import settings
+
+        profile = plain_options(self.options).get("profile")
+        current = settings()
+        if current.acting_as is not None:
+            token_as(current.acting_as)
+        elif current.credentials_file is None:
+            access_token(profile)
+        elif current.key_expires is not None:
+            if current.key_expires <= datetime.now(timezone.utc):
+                raise AccessError(
+                    "The login's key has ended.",
+                    operation=self.operation,
+                    recovery="Sign in again: ns.login(...).",
+                )
+        _warn_that_your_token_is_sent(profile)
+
+    def _identity_secrets(
+        self, profile: str | None
+    ) -> tuple[tuple[Secret, ...], datetime | None]:
+        """How the driver job acts as this process's identity: an access
+        token of the account in use, or the service-account key that
+        ``ns.login(pipeline_key_expiry=...)`` made, as an injected file
+        (``from_value``), never kept in SecretStash. For a person that is
+        their own token: ``check_identity`` warns.
+
+        Also returns when that token or key ends, and warns how long it is
+        valid: the flow cannot run longer."""
+        from ..core.impersonation import token_as
+        from ..core.session import settings
+        from ..secrets.secret import library_value
+
+        acting_as = settings().acting_as
+        if acting_as is not None:
+            value, expires = token_as(acting_as)
+            _warn_how_long("token", expires)
+            return (library_value(value, env=TOKEN_ENV),), expires
+        if settings().credentials_file is not None:
+            expires = settings().key_expires
+            _warn_how_long("key", expires)
+        else:
+            expires = access_token_expiry(profile)
+            _warn_how_long("token", expires)
+        own = driver_credentials(profile)
+        found = tuple(library_value(own[name], env=name) for name in own)
+        return found, expires
 
     def submit(
         self,
@@ -257,15 +336,26 @@ class Driver:
         entrypoint: Callable[[dict[str, Any]], Any],
         env: Mapping[str, str] | None = None,
         secrets: Mapping[str, str] | None = None,
+        secret_refs: Mapping[str, str] | None = None,
+        local_secrets: Sequence[Secret] = (),
     ) -> TaskRun:
         """Start the driver job and return its run at once.
 
         The job runs ``entrypoint(program)``, a module-level function of
         this package, with the task records, the project and the region
         added to ``program``. ``env`` is added to the job's environment.
-        ``secrets`` are stored with the job's own credentials
-        (``driver_credentials``) in a new version of the credentials
-        secret, and reach the job as environment variables.
+        ``secrets`` are each kept in a secret ``ns-flow-<variable>``,
+        reused while unchanged, and reach the job as environment
+        variables pinned to those versions. The job's own credentials
+        are the login's service-account key, or an access token, as an
+        injected file (``_identity_secrets``). ``secret_refs`` are
+        environment variables already in SecretStash, ``{name: version
+        id}`` (``secret_env``), passed as they are. ``local_secrets``
+        (``from_file``, ``from_value``) are the job's own.
+
+        The tasks' local secrets are read now and become injected files
+        of the driver job (``RELAY_DIR``), which passes them on to the
+        task jobs: their content is never in a record or the bucket.
         """
         module = getattr(entrypoint, "__module__", "") or ""
         if not module.startswith(f"{ROOT_PACKAGE}."):
@@ -276,27 +366,47 @@ class Driver:
         options = plain_options(self.options)
         profile = options.get("profile")
         project, region = self.location()
+        # Credentials first: a refused flow builds and uploads nothing.
+        identity, expires = self._identity_secrets(profile)
         bucket, storage = self.bucket(progress)
+        relay: dict[str, bytes] = {}
         records = {
-            alias: task_record(item, progress, storage, bucket)
+            alias: task_record(item, progress, storage, bucket, relay)
             for alias, item in self.tasks.items()
         }
         image = self._image(progress)
         package = upload_libs(
             own_package(), storage, bucket, progress, "this package"
         )
-        values = {**driver_credentials(profile), **dict(secrets or {})}
-        version_id = store_credentials(project, profile, values)
         job_secrets = dict(options.pop("secrets", None) or {})
-        job_secrets.update({item: version_id for item in values})
+        if secrets:
+            job_secrets.update(
+                store_credentials(project, profile, secrets, progress=progress)
+            )
+        job_secrets.update(secret_refs or {})
         job_env = dict(options.pop("env", None) or {})
         job_env.update(env or {})
         # The driver job tells its tasks where the run's folder is.
         job_env[runtime.FOLDER_ENV] = launch.folder
-        job_env[VERSION_ENV] = version_id
         template = os.environ.get(CONSOLE_ENV)
         if template:
             job_env.setdefault(CONSOLE_ENV, template)
+        own = Delivery(
+            local=tuple(
+                LocalFile(f"{RELAY_DIR}/{key}", value=content)
+                for key, content in relay.items()
+            )
+        )
+        for item in (*identity, *local_secrets):
+            own = own.merged(item._resolve(None, project, progress))
+        for name in own.variables:
+            if name in job_env or name in job_secrets:
+                raise ValidationError(
+                    f"{name} is given twice to the flow job.",
+                    operation=self.operation,
+                )
+        # Last, because building the images takes time.
+        options["timeout"] = _until(expires)
         runner = task_from_record(
             {
                 "name": self.name,
@@ -310,7 +420,8 @@ class Driver:
                 "inputs": [],
                 "parameters": None,
                 "options": {**options, "env": job_env, "secrets": job_secrets},
-            }
+            },
+            own,
         )
         full = {
             **program,
@@ -334,11 +445,11 @@ class Driver:
         if isinstance(self.image, str):
             return self.image
         with self._build_lock:
-            tag = self.image.tag
-            if self._built is not None and self._built[0] == tag:
+            key = submit.build_key(self.image)
+            if self._built is not None and self._built[0] == key:
                 return self._built[1]
             ref = submit.build_image(self.image, progress)
-            self._built = (tag, ref)
+            self._built = (key, ref)
             return ref
 
 
@@ -353,12 +464,12 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     """What every attempt of a run asks Nebius for, as display text.
 
     Keys, in order: ``Image``, ``Machine`` (as requested), ``Job type``
-    (``spot`` or ``on-demand``), ``Max price`` for spot (``market
-    price``, or the pricing policy that caps it), ``Timeout`` (all
-    attempts together), ``Retries``
-    (until the timeout, without retry counts), ``Deadline`` (when the
-    run's time is up, in UTC), then ``Disk`` and ``Shared memory`` when
-    set. Empty for a run without attempts.
+    (``spot`` or ``on-demand``), ``Max price`` for spot (``market``, or
+    the pricing policy that caps it), ``Timeout`` (all attempts
+    together), ``Retries`` (``until timeout``: there is no retry count),
+    ``Deadline`` (when the run's time is up, in UTC), then ``Disk`` and
+    ``Shared memory`` when set. Values are short, to show as inline
+    code. Empty for a run without attempts.
     """
     definition = run._definition()
     if not definition:
@@ -370,9 +481,9 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     if machine.platform is not None:
         asked = f"{machine.platform} / {machine.preset}"
     elif gpu is not None:
-        asked = f"gpu {gpu} (Nebius picks the platform and preset)"
+        asked = f"gpu {gpu}"
     else:
-        asked = f"cpu {cpu} (Nebius picks the platform and preset)"
+        asked = f"cpu {cpu}"
     pricing = resolved_pricing(options.get("pricing"), gpu, cpu, platform)
     settings = {
         "Image": str(definition.get("image")),
@@ -380,17 +491,11 @@ def job_settings(run: TaskRun) -> dict[str, str]:
         "Job type": pricing,
     }
     if pricing == "spot":
-        policy = options.get("spot_policy")
-        settings["Max price"] = (
-            f"set by pricing policy {policy}" if policy else "market price"
-        )
+        settings["Max price"] = str(options.get("spot_policy") or "market")
     timeout = run._timeout()
     if timeout is not None:
-        settings["Timeout"] = f"{duration(timeout)} for all attempts together"
-    settings["Retries"] = (
-        "after every preemption or lack of capacity, until the timeout "
-        "(no retry count)"
-    )
+        settings["Timeout"] = duration(timeout)
+    settings["Retries"] = "until timeout"
     deadline = run._deadline_at()
     if deadline is not None:
         settings["Deadline"] = deadline.strftime("%Y-%m-%d %H:%M UTC")
@@ -399,6 +504,18 @@ def job_settings(run: TaskRun) -> dict[str, str]:
     if options.get("shm"):
         settings["Shared memory"] = str(options["shm"])
     return settings
+
+
+def job_env(run: TaskRun) -> dict[str, str]:
+    """The ``NS_*`` env vars the run's jobs get, to show: the bucket
+    paths (``NS_TASK_MOUNT``, ``NS_TASK_FOLDER`` in a pipeline,
+    ``NS_OUTPUT_DIR``) and the latest attempt's ``NS_TASK_ATTEMPT``.
+    Empty for a run without attempts."""
+    env = dict(run._definition().get("env") or {})
+    if not env:
+        return {}
+    env[runtime.ATTEMPT_ENV] = str(max(len(run.attempts), 1))
+    return env
 
 
 def run_paths(launch_folder: str, bucket: Bucket) -> tuple[str, str]:
@@ -413,20 +530,22 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
     """The tasks of a submitted program, made from their records.
 
     Runs in the driver job. A job has no CLI profile, so the project
-    and region that were sent along are configured first, with the
-    service-account key when one was sent (``driver_credentials``).
+    and region that were sent along are configured first. A service-account
+    key that was handed over is taken out of the environment, where the
+    flow's own code would see it, and signed in with.
     """
     from ..core.session import configure
 
     location = {"project": program["project"], "region": program["region"]}
+    # NOTE: the key is a temporary solution. The job should renew its own
+    # token from http://metadata.nebius.internal/v1/iam/sa/token, which does
+    # not work right in jobs now. When it does, open the SDK here with
+    # nebius.aio.token.imds.Bearer(<that address>) and send no key.
     key = os.environ.pop(KEY_ENV, None)
     if key:
-        folder = Path(tempfile.mkdtemp(prefix="ns-key-"))  # only this user
-        _key_folders.append(folder)
-        path = folder / "service-account.json"
-        path.touch(mode=0o600)
-        path.write_text(key)
-        configure(credentials_file=path, **location)
+        from ..secrets.session import sign_in_with_key
+
+        sign_in_with_key(key, project=program["project"])
     else:
         configure(**location)
     return {
@@ -435,36 +554,13 @@ def job_tasks(program: Mapping[str, Any]) -> dict[str, Task]:
     }
 
 
-# Folders job_tasks wrote a service-account key to.
-_key_folders: list[Path] = []
-
-
 def forget_credentials() -> None:
     """Remove what the driver job's credentials left behind, when its
-    flow ends: the key file ``job_tasks`` wrote, and the job's own
-    version of the credentials secret (``NS_CREDENTIALS_VERSION``),
-    scheduled for deletion. Best effort: never raises.
-
-    A job stopped from outside (cancelled, timed out) cannot do this,
-    and its version stays.
+    flow ends: the key file the sign-in wrote. Best effort: never raises.
     """
-    version = os.environ.pop(VERSION_ENV, None)
-    if version:
-        # First, while the key file is still there to sign in with.
-        try:
-            from nebius.api.nebius.mysterybox.v1 import (
-                DeleteSecretVersionRequest,
-                SecretVersionServiceClient,
-            )
+    from ..secrets.session import forget_key_files
 
-            from ..core.session import get_sdk
-
-            client = SecretVersionServiceClient(get_sdk(None))  # type: ignore[arg-type]
-            client.delete(DeleteSecretVersionRequest(id=version)).wait()
-        except Exception:
-            pass
-    while _key_folders:
-        shutil.rmtree(_key_folders.pop(), ignore_errors=True)
+    forget_key_files()
 
 
 def bind(
@@ -543,10 +639,10 @@ def own_package() -> Libs:
 def driver_credentials(profile: str | None) -> dict[str, str]:
     """What the driver job authenticates with, as secret values.
 
-    With ``ns.configure(credentials_file=...)``, the service-account
-    key itself: the job's SDK renews its tokens, so a run may last as
-    long as its timeout. Otherwise an access token of the account in
-    use, which the job cannot renew: a run must end before it expires.
+    With a service-account key file in the session, the key itself: the
+    job's SDK renews its tokens, so a run may last until the key ends.
+    Otherwise an access token of the account in use, which the job cannot
+    renew: a run must end before it expires.
     """
     from ..core.session import settings
 
@@ -554,6 +650,119 @@ def driver_credentials(profile: str | None) -> dict[str, str]:
     if path is not None:
         return {KEY_ENV: path.read_text()}
     return {TOKEN_ENV: access_token(profile)}
+
+
+def access_token_expiry(profile: str | None) -> datetime | None:
+    """When the access token of the account in use expires; ``None``
+    when it cannot be told."""
+    from ..core.session import get_sdk
+
+    try:
+        sdk: Any = get_sdk(profile)
+        expires = sdk.get_token_sync(timeout=_TOKEN_TIMEOUT).expiration
+    except Exception:
+        return None
+    return expires if isinstance(expires, datetime) else None
+
+
+def _until(expires: datetime | None) -> str:
+    """The flow job's ``timeout``: until its token or key ends, within
+    what Nebius allows. The default when the end is not known."""
+    if expires is None:
+        return submit.DEFAULT_TIMEOUT
+    left = (expires - datetime.now(timezone.utc)).total_seconds()
+    return f"{int(min(max(left, MIN_TIMEOUT), MAX_TIMEOUT) // 60)}m"
+
+
+def _warn_how_long(what: str, expires: datetime | None) -> None:
+    """Warn how long the flow job may run: until its ``token`` or ``key``
+    ends, or as long as Nebius lets a job run."""
+    if expires is None:
+        warnings.warn(
+            f"ns cannot tell when the flow's {what} ends. The flow stops "
+            f"after {submit.DEFAULT_TIMEOUT}, or when the {what} ends.",
+            stacklevel=2,
+        )
+        return
+    left = (expires - datetime.now(timezone.utc)).total_seconds()
+    if left > MAX_TIMEOUT:
+        warnings.warn(
+            f"The flow stops after {duration(MAX_TIMEOUT)}, the longest a "
+            f"Nebius job may run. Its {what} is valid until "
+            f"{expires.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC.",
+            stacklevel=2,
+        )
+        return
+    longer = (
+        "a longer pipeline_key_expiry"
+        if what == "key"
+        else 'ns.login(..., pipeline_key_expiry="72h"), as an admin of the '
+        "project"
+    )
+    warnings.warn(
+        f"The flow's {what} is valid for "
+        f"{duration(max(int(left // 60), 0) * 60)} more, until "
+        f"{expires.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC. The flow "
+        f"stops then. For a longer flow, use {longer}.",
+        stacklevel=2,
+    )
+
+
+def _warn_that_your_token_is_sent(profile: str | None) -> None:
+    """Warn that a remote flow started as a person carries their token.
+    Quiet for a service account, and after ``ns.login(...,
+    use_personal_token=True)``, which has said so."""
+    from ..core.account import _account
+    from ..core.session import get_sdk, settings
+
+    current = settings()
+    if current.identity is not None or current.credentials_file is not None:
+        return
+    if current.use_personal_token:
+        return
+    account = _account(get_sdk(profile))
+    if account.get("kind") == "service_account":
+        return
+    who = account.get("email") or account.get("name") or account.get("id")
+    warnings.warn(
+        f"This remote flow runs as you ({who}): its job gets your own access "
+        "token, until the token expires (up to 12 hours). Every editor of "
+        "the project can read it there and act as you until then. To run "
+        "the flow as the pipeline service account, call ns.login() first.",
+        stacklevel=2,
+    )
+
+
+def warn_without_service_account(profile: str | None) -> None:
+    """Warn that a flow run here runs as a person, whose login ends: when,
+    and what to do. Quiet after ``ns.login(project=...)`` and for
+    a service account (its tokens renew)."""
+    from ..core.account import _account
+    from ..core.session import get_sdk, settings
+
+    if settings().identity is not None:
+        return
+    try:
+        account = _account(get_sdk(profile))
+    except Exception:
+        return
+    if account.get("kind") == "service_account":
+        return
+    who = account.get("email") or account.get("name") or "you"
+    ident = account.get("id") or ""
+    expires = access_token_expiry(profile)
+    when = "about 12 hours from sign-in"
+    if expires is not None:
+        left = (expires - datetime.now(timezone.utc)).total_seconds()
+        minutes = max(int(left // 60), 0) * 60
+        when = f"in {duration(minutes)}, at {expires:%Y-%m-%d %H:%M} UTC"
+    warnings.warn(
+        f"This flow runs here as {who} ({ident}). Tasks it starts after "
+        f"your login ends fail: {when}. Run long flows as the pipeline "
+        "service account: ns.login(project=...) before submit "
+        "(docs/guides/project-setup.md).",
+        stacklevel=4,
+    )
 
 
 def access_token(profile: str | None) -> str:
@@ -567,115 +776,108 @@ def access_token(profile: str | None) -> str:
         raise AccessError(
             "Could not get an access token for the driver job.",
             operation=_OP,
+            recovery="Sign in again: ns.login(...).",
         ) from None
     if not isinstance(value, str) or value == "":
         raise AccessError(
             "The credentials in use give no access token, so the driver "
             "job could not start jobs.",
             operation=_OP,
+            recovery="Sign in again: ns.login(...).",
         )
     return value
 
 
-def store_credentials(
-    project: str, profile: str | None, values: dict[str, str]
-) -> str:
-    """Write ``values`` as a new version of the credentials secret.
+def local_secrets(secrets: Sequence[Secret]) -> tuple[Secret, ...]:
+    """The secrets that are local files or values, not in SecretStash
+    (``from_file``, ``from_value``), for ``Driver.submit``'s
+    ``local_secrets``."""
+    return tuple(item for item in secrets if item._is_local)
 
-    Returns the version's id. Each value is stored under the name of the
-    environment variable that the job reads it as. Earlier versions are
-    left as they are, and the new one is not made the primary version.
-    """
-    from nebius.aio.service_error import RequestError
-    from nebius.api.nebius.common.v1 import ResourceMetadata
-    from nebius.api.nebius.mysterybox.v1 import (
-        CreateSecretRequest,
-        CreateSecretVersionRequest,
-        GetSecretByNameRequest,
-        GetSecretRequest,
-        Payload,
-        SecretServiceClient,
-        SecretSpec,
-        SecretVersionServiceClient,
-        SecretVersionSpec,
-    )
 
-    from ..core.session import get_sdk
-
-    sdk: Any = get_sdk(profile)
-    payload = [
-        Payload(key=key, string_value=value) for key, value in values.items()
-    ]
-    secrets = SecretServiceClient(sdk)
-    lookup = GetSecretByNameRequest(parent_id=project, name=SECRET_NAME)
-    version = ""
-    try:
-        try:
-            secret = secrets.get_by_name(lookup).wait()
-        except RequestError as exc:
-            if code_of(exc) != "NOT_FOUND":
-                raise
-            created = secrets.create(
-                CreateSecretRequest(
-                    metadata=ResourceMetadata(
-                        parent_id=project, name=SECRET_NAME
-                    ),
-                    spec=SecretSpec(
-                        description=(
-                            "Credentials of jobs that start tasks. "
-                            "Each run adds a version."
-                        ),
-                        secret_version=SecretVersionSpec(payload=payload),
-                    ),
-                )
-            ).wait()
-            created.sync_wait()
-            secret = secrets.get(
-                GetSecretRequest(id=created.resource_id)
-            ).wait()
-            version = str(secret.spec.primary_version_id or "")
-        else:
-            added = (
-                SecretVersionServiceClient(sdk)
-                .create(
-                    CreateSecretVersionRequest(
-                        metadata=ResourceMetadata(
-                            parent_id=secret.metadata.id
-                        ),
-                        spec=SecretVersionSpec(payload=payload),
-                    )
-                )
-                .wait()
-            )
-            added.sync_wait()
-            version = str(getattr(added, "resource_id", "") or "")
-    except RequestError as exc:
-        code = code_of(exc) or None
-        if code in {"UNAUTHENTICATED", "PERMISSION_DENIED"}:
-            raise AccessError(
-                f"Not allowed to write the secret {SECRET_NAME} in "
-                f"project {project}.",
+def local_values(secrets: Sequence[Secret]) -> dict[str, str]:
+    """``{env var: value}`` of the ``from_value`` secrets, for an
+    integration that needs them here too (a server's address). Never
+    logs a value."""
+    values: dict[str, str] = {}
+    for item in secrets:
+        if item.kind != "value":
+            continue
+        assert item.env is not None and item._value is not None
+        if item.env in values:
+            raise ValidationError(
+                f"Two secrets give the env var {item.env}.",
                 operation=_OP,
-                project=project,
-                recovery=(
-                    "Starting tasks from a job needs rights to manage "
-                    "MysteryBox secrets "
-                    "in this project. Run ns.whoami() to see the "
-                    "account in use."
-                ),
-                status_code=code,
-            ) from None
-        raise TransportError(
-            f"Could not write the secret {SECRET_NAME} ({code or 'unknown'}).",
+            )
+        values[item.env] = item._value.decode()
+    return values
+
+
+def secret_env(
+    secret: Secret,
+    *,
+    profile: str | None = None,
+    project: str | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """An existing secret's values and references, for an integration
+    that needs them both: the values to talk to its server from here,
+    the references (``{name: version id}``, for ``Driver.submit``'s
+    ``secret_refs``) for the driver job. Both are of the same version.
+    Never logs a value.
+    """
+    from ..core.profile import resolve_location
+    from ..secrets import stash as secret_stash
+
+    if (
+        not isinstance(secret, Secret)
+        or secret.kind != "existing"
+        or secret.at is not None
+    ):
+        raise ValidationError(
+            "Pass an existing secret given as env vars: "
+            "ns.Secret.existing(...) without at=.",
             operation=_OP,
-            project=project,
-            recovery="Submit again.",
-            status_code=code,
-        ) from None
-    if not version:
-        raise TransportError(
-            f"The new version of {SECRET_NAME} has no id.",
-            operation=_OP,
-            project=project,
         )
-    return version
+    where, _region = resolve_location(
+        profile=profile, project=project, region=None
+    )
+    store = secret_stash.stash(profile)
+    delivery = secret._resolve(store, where, None)
+    refs = dict(delivery.env)
+    if not refs:
+        return {}, {}
+    version = next(iter(refs.values()))
+    _version, entries = store.payload(store.secret_of(version), version)
+    values = {
+        item.key: item.value.decode()
+        if isinstance(item.value, bytes)
+        else item.value
+        for item in entries
+    }
+    return values, refs
+
+
+def store_credentials(
+    project: str,
+    profile: str | None,
+    values: Mapping[str, str],
+    progress: Progress | None = None,
+) -> dict[str, str]:
+    """Keep each value in its own secret ``ns-flow-<variable>`` and return
+    ``{variable: version id}``. For an integration's login: the token or
+    key a flow job signs in with is never stored.
+
+    A value that is already the secret's primary version is reused; a
+    changed one becomes a new primary version (``ns.Secret``'s storing).
+    Nothing is deleted when the run ends.
+    """
+    from ..secrets import stash as secret_stash
+    from ..secrets.secret import store_values
+
+    return store_values(
+        secret_stash.stash(profile),
+        project,
+        values,
+        progress,
+        SECRET_PREFIX,
+    )

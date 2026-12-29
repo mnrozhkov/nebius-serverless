@@ -10,6 +10,7 @@ from typing import Any, Literal, overload
 
 from ..core import poll
 from ..core.poll import Timeout, state_of, wait_seconds, wait_until
+from ..core.session import auth_source
 from ..core.transport import (
     EndpointTransport,
     call_dry_run,
@@ -316,7 +317,6 @@ class Endpoint:
         self,
         *,
         server: bool = False,
-        region: str | None = None,
         project: str | None = None,
         transport: EndpointTransport | None = None,
     ) -> dict[str, object]:
@@ -332,9 +332,12 @@ class Endpoint:
         spec = self.spec
 
         def work(progress: Progress) -> dict[str, object]:
-            where = request.plan(spec, region=region, project=project)
+            where = request.plan(spec, region=None, project=project)
             name = spec.name or request.name_from_key(str(uuid.uuid4()))
             description = request.spec_description(spec, where, name)
+            # Who would create it: how this process signs in (ns.login).
+            source, detail = auth_source(spec.profile)
+            description["created_as"] = {"source": source, "detail": detail}
             if server:
                 chosen = transport or _sdk_transport(
                     spec.profile, where.project
@@ -370,7 +373,6 @@ class Endpoint:
     def create(
         self,
         *,
-        region: str | None = None,
         project: str | None = None,
         idempotency_key: str | None = None,
         quiet: bool = False,
@@ -388,7 +390,7 @@ class Endpoint:
 
         def work(progress: Progress) -> Endpoint:
             return self._create(
-                region=region,
+                region=None,
                 project=project,
                 transport=transport,
                 progress=progress,
@@ -402,7 +404,6 @@ class Endpoint:
     async def create_async(
         self,
         *,
-        region: str | None = None,
         project: str | None = None,
         idempotency_key: str | None = None,
         quiet: bool = False,
@@ -416,7 +417,7 @@ class Endpoint:
 
         def work(progress: Progress) -> Endpoint:
             return self._create(
-                region=region,
+                region=None,
                 project=project,
                 transport=transport,
                 progress=progress,
@@ -433,7 +434,7 @@ class Endpoint:
         Nebius returns ``spec.auth_token`` to anyone allowed to read the
         endpoint, so a handle from ``endpoints.get`` can recover the
         token after a restart. Also sets ``token``. ``None`` when the
-        endpoint is public or reads its token from MysteryBox
+        endpoint is public or reads its token from SecretStash
         (``token_secret``). One fetch; the value is never logged or
         kept in ``record``.
         """

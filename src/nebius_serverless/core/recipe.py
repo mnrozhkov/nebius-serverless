@@ -364,13 +364,13 @@ def validate_secret_ref(
     *,
     operation: str = "JobSpec",
 ) -> str:
-    """Accept a MysteryBox secret id or secret version id."""
+    """Accept a SecretStash secret id or secret version id."""
     if not isinstance(value, str) or not (
         value.startswith(_SECRET_ID_PREFIX)
         or value.startswith(_SECRET_VERSION_PREFIX)
     ):
         raise ValidationError(
-            f"{field} must be a MysteryBox secret id (mbsec-...) "
+            f"{field} must be a SecretStash secret id (mbsec-...) "
             "or secret version id (mbsecver-...).",
             operation=operation,
         )
@@ -382,7 +382,7 @@ def validate_registry_secret(
     *,
     operation: str = "JobSpec",
 ) -> str | None:
-    """A MysteryBox secret version with the registry username and
+    """A SecretStash secret version with the registry username and
     password."""
     if registry_secret is None:
         return None
@@ -390,7 +390,7 @@ def validate_registry_secret(
         _SECRET_VERSION_PREFIX
     ):
         raise ValidationError(
-            "registry_secret must be a MysteryBox secret version id "
+            "registry_secret must be a SecretStash secret version id "
             "(mbsecver-...). The API pins registry credentials to one "
             "version. The CLI resolves a name or secret id to a version "
             "for you; this client does not yet.",
@@ -400,7 +400,7 @@ def validate_registry_secret(
 
 
 def secret_ref(value: str) -> dict[str, str]:
-    """Map a MysteryBox id to the ``MysteryBoxSecretRef`` field it fills."""
+    """Map a SecretStash id to the ``MysteryBoxSecretRef`` field it fills."""
     if value.startswith(_SECRET_VERSION_PREFIX):
         return {"version_id": value}
     return {"secret_id": value}
@@ -412,12 +412,12 @@ def validate_secrets(
     *,
     operation: str = "JobSpec",
 ) -> tuple[tuple[str, str], ...]:
-    """Copy env-name to MysteryBox-id pairs. Names must not repeat env."""
+    """Copy env-name to SecretStash-id pairs. Names must not repeat env."""
     if secrets is None:
         return ()
     if not isinstance(secrets, Mapping):
         raise ValidationError(
-            "secrets must be a dict of env names to MysteryBox ids.",
+            "secrets must be a dict of env names to SecretStash ids.",
             operation=operation,
         )
     env_keys = {key for key, _value in env}

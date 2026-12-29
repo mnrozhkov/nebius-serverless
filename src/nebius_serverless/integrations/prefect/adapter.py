@@ -154,8 +154,8 @@ def run_flow(program: Mapping[str, Any], tasks: Mapping[str, Task]) -> Any:
 def run_in_job(program: dict[str, Any]) -> Any:
     """The flow job's entrypoint: the tasks come back from their records.
 
-    When the flow ends, however it ends, the job's credentials are
-    removed (``forget_credentials``).
+    When the flow ends, however it ends, the key file its credentials
+    left is removed (``forget_credentials``).
     """
     try:
         return run_flow(program, job_tasks(program))

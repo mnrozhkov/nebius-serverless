@@ -21,7 +21,6 @@ The configs are data in the script: `BASE_CONFIG`, and the learning rate and LoR
 
 - A Nebius profile that can create jobs: see [Install and authenticate](https://mnrozhkov.github.io/nebius-serverless/quickstarts/install/).
 - Spot quota for three H100 jobs at the same time.
-- Object Storage credentials to read the results: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or a profile in `~/.aws/credentials`.
 - For `--mode prefect-local`: `pip install "nebius-serverless[prefect]"`, and `PREFECT_API_URL` set to the Prefect server's API address.
 
 ## Runtime and compute

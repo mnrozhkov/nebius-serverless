@@ -17,13 +17,15 @@ from test_task import (  # noqa: F401  (fixtures)
 )
 
 import nebius_serverless as ns
+from nebius_serverless.core import session
 from nebius_serverless.core.transport import CreateResult
 from nebius_serverless.integrations.prefect import artifacts
 from nebius_serverless.integrations.prefect.adapter import prefect_task
 from nebius_serverless.tasks import attempts as attempts_module
-from nebius_serverless.tasks import driver
+from nebius_serverless.tasks import driver, runtime
 from nebius_serverless.tasks import run as run_module
 from nebius_serverless.tasks import submit as submit_module
+from nebius_serverless.tasks import task as task_module
 
 # The fixtures this module takes from test_task.
 FIXTURES = (_setup, backend)
@@ -45,7 +47,9 @@ class Nebius(RunningTransport):
     ``late-preempt``: runs and writes its result, then ends ``ERROR``
     with ``Preempted``. ``failed-preempt``: not run, ends ``FAILED``
     with ``Preempted``. ``refuse``: not run, ends ``ERROR`` with
-    ``NotEnoughResources``. ``fail``: not run, ends ``FAILED``. Any
+    ``NotEnoughResources``. ``fail``: not run, ends ``FAILED``. ``lost``:
+    not run, ends ``ERROR`` with no code. ``late-error``: runs, then ends
+    ``ERROR`` with no code. Any
     other number runs. ``every`` applies to every create. Each ``get``
     takes a minute on ``clock``.
     """
@@ -55,13 +59,17 @@ class Nebius(RunningTransport):
         self.clock = clock
         self.plan: dict[int, str] = {}
         self.every: str | None = None
+        self.started: set[int] = set()
+        self.ids: list[str] = []
         self.machine: dict[str, str] = {}
 
     def create(
         self, body: Mapping[str, object], idempotency_key: str = ""
     ) -> CreateResult:
         kind = self.every or self.plan.get(len(self.bodies) + 1)
-        self.run = kind in (None, "late-preempt")
+        self.run = kind in (None, "late-preempt", "late-error")
+        if self.run:
+            self.started.add(len(self.bodies) + 1)
         result = super().create(body, idempotency_key)
         ended = {
             "preempt": "ERROR:Preempted",
@@ -70,9 +78,12 @@ class Nebius(RunningTransport):
             "refuse": "ERROR:NotEnoughResources",
             "failed-refuse": "FAILED:NotEnoughResources",
             "fail": "FAILED",
+            "lost": "ERROR",
+            "late-error": "ERROR",
         }.get(kind or "")
         if ended is not None:
             self.ended[str(result.resource_id)] = ended
+        self.ids.append(str(result.resource_id))
         return result
 
     def get(self, job_id: str) -> dict[str, object]:
@@ -85,6 +96,8 @@ class Nebius(RunningTransport):
             if code == "NotEnoughResources":
                 details["message"] = REFUSAL
             status["state_details"] = details
+        if self.ids.index(job_id) + 1 in self.started:
+            status["started_at"] = "2026-11-24T15:40:00Z"
         record["status"] = status
         record["spec"] = dict(self.machine)
         return record
@@ -266,9 +279,9 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
         "",
         f"- Image: `{IMAGE}`",
     ]
-    assert "- Job type: on-demand" in before
-    assert "- Timeout: 2h for all attempts together" in before
-    assert "- Deadline: 2026-11-24 17:39 UTC" in before
+    assert "- Job type: `on-demand`" in before
+    assert "- Timeout: `2h`" in before
+    assert "- Deadline: `2026-11-24 17:39 UTC`" in before
     assert "- Machine given" not in before
     assert before.splitlines()[-1] == (
         f"| 1 | 2026-11-24 15:39:22 | provisioning | [double-{STAMP}]"
@@ -276,7 +289,15 @@ def test_the_job_artifact_lists_the_settings_then_every_attempt(
     )
     assert run.result() == 4
     after = artifacts.job_markdown(run)
-    assert "- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb" in after
+    # The machine Nebius gave is right below the one asked for.
+    assert (
+        "- Machine: `gpu h100`\n"
+        "- Machine given: `gpu-h100-sxm / 1gpu-16vcpu-200gb`\n"
+    ) in after
+    settings = after.split("####")[0].splitlines()[2:]
+    assert all(
+        line.endswith("`") and ": `" in line for line in settings if line
+    )
     assert after.splitlines()[-2:] == [
         f"| 1 | 2026-11-24 15:39:22 | no capacity | [double-{STAMP}]"
         "(https://c.test/project-1/job-1) |",
@@ -377,3 +398,139 @@ def test_one_rule_decides_a_new_attempt_and_the_artifact_label(
         assert label == reason.replace("-", " ")
     else:
         assert label not in ("preempted", "no capacity")
+
+
+def test_every_attempt_gets_the_bucket_paths_in_its_job_spec(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "preempt"}
+    run = ns.Task(
+        double, image=ns.Image(IMAGE), gpu="h100", timeout="2h"
+    ).submit(21)
+    run.result()
+    for n in (1, 2):
+        env = _env(nebius, n)
+        assert env["NS_TASK_MOUNT"] == runtime.MOUNT
+        # One folder for the run, shared by its attempts.
+        assert env["NS_OUTPUT_DIR"] == run.output_path
+        assert "NS_TASK_FOLDER" not in env  # no pipeline
+
+
+def test_a_task_in_a_pipeline_gets_the_pipeline_runs_folder(
+    backend: FakeBackend, nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NS_TASK_FOLDER", "flows/demo/20261222-0900-demo")
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    run.result()
+    env = _env(nebius, 1)
+    assert env["NS_TASK_FOLDER"] == "flows/demo/20261222-0900-demo"
+    assert env["NS_OUTPUT_DIR"] == (
+        f"{runtime.MOUNT}/flows/demo/20261222-0900-demo/double-{STAMP}/files"
+    )
+    assert env["NS_OUTPUT_DIR"] == run.output_path
+
+
+def test_a_job_ended_in_error_before_it_started_gets_another_attempt(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "lost"}  # ERROR, no code, never started
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    assert run.result() == 42
+    assert [a["reason"] for a in run.attempts] == ["first", "not-started"]
+
+
+def test_an_error_before_start_is_tried_again_a_few_times_only(
+    backend: FakeBackend, nebius: Nebius, capsys: pytest.CaptureFixture[str]
+) -> None:
+    nebius.every = "lost"
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    with pytest.raises(ns.TaskFailed) as caught:
+        run.result()
+    limit = attempts_module.NOT_STARTED_RETRIES
+    assert len(nebius.bodies) == 1 + limit == 5
+    assert f"{limit + 1} times" in str(caught.value)
+    assert "before it started" in str(caught.value)
+    # Not what happened: Nebius did not say it had no capacity.
+    said = capsys.readouterr().err + str(caught.value)
+    assert "NotEnoughResources" not in said
+
+
+def test_the_limit_counts_only_errors_before_start(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    limit = attempts_module.NOT_STARTED_RETRIES
+    nebius.plan = {n: "preempt" for n in range(1, 9)}
+    nebius.plan |= {n: "lost" for n in range(9, 9 + limit)}
+    run = ns.Task(double, image=ns.Image(IMAGE), gpu="h100").submit(21)
+    assert run.result() == 42
+    assert len(nebius.bodies) == 9 + limit
+
+
+def test_errors_before_start_until_the_timeout_say_so(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.every = "lost"
+    run = ns.Task(double, image=ns.Image(IMAGE), timeout="8m").submit(1)
+    with pytest.raises(ns.TaskFailed, match="before it started") as caught:
+        run.result()
+    assert "timeout (8m) is used up after 2 attempts" in str(caught.value)
+
+
+def test_an_error_after_the_job_started_is_not_retried(
+    backend: FakeBackend, nebius: Nebius
+) -> None:
+    nebius.plan = {1: "late-error"}  # it ran: maybe the code failed
+    run = ns.Task(double, image=ns.Image(IMAGE)).submit(21)
+    with pytest.raises(ns.TaskFailed):
+        run.result()
+    assert len(nebius.bodies) == 1
+
+
+def test_a_reused_task_builds_in_the_project_in_use(
+    backend: FakeBackend, nebius: Nebius, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built: list[str | None] = []
+
+    def build(image: object, progress: object) -> str:
+        built.append(session.settings().project)
+        return f"registry/{built[-1]}/app:1"
+
+    monkeypatch.setattr(task_module, "build_image", build)
+    image = ns.Image(dockerfile_string="FROM python:3.12-slim\n")
+    task = ns.Task(double, image=image)
+    for project in ("project-a", "project-a", "project-b"):
+        session.configure(project=project)  # as ns.login does
+        task.submit(1)
+    assert [_spec(nebius, n)["image"] for n in (1, 2, 3)] == [
+        "registry/project-a/app:1",
+        "registry/project-a/app:1",
+        "registry/project-b/app:1",
+    ]
+    assert built == ["project-a", "project-b"]  # once per project
+
+
+def test_a_reused_flow_builds_in_the_project_in_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def build(image: object, progress: object) -> str:
+        return f"registry/{session.settings().project}/app:1"
+
+    monkeypatch.setattr(submit_module, "build_image", build)
+    image = ns.Image(dockerfile_string="FROM python:3.12-slim\n")
+
+    def pipeline() -> None:
+        pass
+
+    flow = driver.Driver(
+        pipeline,
+        name="demo",
+        run_name="demo",
+        image=image,
+        job_options={},
+        operation="flow",
+    )
+    used = []
+    for project in ("project-a", "project-b"):
+        session.configure(project=project)
+        used.append(flow._image(None))  # type: ignore[arg-type]
+    assert used == ["registry/project-a/app:1", "registry/project-b/app:1"]

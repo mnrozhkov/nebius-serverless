@@ -1,10 +1,9 @@
 """The task quickstart: run a Python function and a bash script as jobs.
 
 Each task call is one small CPU job. Arguments and results travel
-through the project's task bucket, which the first run creates. Reading
-the results here needs Object Storage credentials: ``AWS_ACCESS_KEY_ID``
-and ``AWS_SECRET_ACCESS_KEY``, or a profile in ``~/.aws/credentials``.
-Uses the active Nebius profile.
+through the project's task bucket, which the first run creates and this
+machine reads as you, with your access token. Uses the active Nebius
+profile.
 """
 
 import nebius_serverless as ns

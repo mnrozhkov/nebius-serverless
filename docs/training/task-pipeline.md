@@ -25,7 +25,9 @@ The code is in [`examples/tasks/mnist/`](https://github.com/mnrozhkov/nebius-ser
 
 ## Run it
 
-From `examples/tasks/mnist/`, with [Object Storage credentials](../reference/tasks.md#files-and-the-task-bucket) set:
+You need a project that is [set up](../guides/project-setup.md) (the script signs in as its `ns-pipeline`), and in it the SecretStash secret `mlflow`, which the training and evaluation tasks read. The two Prefect modes also need the secret `prefect`, with the server's address and login ([Shared secrets](../guides/project-setup.md#3-shared-secrets)). No Object Storage access key is needed.
+
+Run it from `examples/tasks/mnist/`. It works in the project of the active Nebius profile.
 
 === "Plain Python"
 
@@ -38,7 +40,6 @@ From `examples/tasks/mnist/`, with [Object Storage credentials](../reference/tas
 === "Prefect, flow here"
 
     ```bash
-    export PREFECT_API_URL=https://prefect.example.com/api
     python train.py --mode prefect-local
     ```
 
@@ -47,7 +48,6 @@ From `examples/tasks/mnist/`, with [Object Storage credentials](../reference/tas
 === "Prefect, flow on a job"
 
     ```bash
-    export PREFECT_API_URL=https://prefect.example.com/api
     python train.py --mode prefect-remote
     ```
 

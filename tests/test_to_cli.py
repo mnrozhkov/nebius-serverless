@@ -12,7 +12,7 @@ from nebius_serverless.core.cli_flags import FLAGS
 
 SECRET = "env-value-never-printed"
 TOKEN = "token-never-printed"
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 
 
 def _parse(text: str) -> list[tuple[str, str | None]]:

@@ -26,10 +26,10 @@ def _job() -> ns.Job:
 
 def test_a_dry_run_inside_a_loop_matches_one_outside() -> None:
     spec = _spec().clone(name="same")
-    outside = ns.Job(spec).dry_run(region="eu-north1", project="p")
+    outside = ns.Job(spec).dry_run(project="p")
 
     async def inside() -> dict[str, object]:
-        return ns.Job(spec).dry_run(region="eu-north1", project="p")
+        return ns.Job(spec).dry_run(project="p")
 
     assert asyncio.run(inside()) == outside
 
@@ -48,7 +48,7 @@ def test_sync_calls_inside_a_loop_run_off_the_loop() -> None:
 
     async def inside() -> tuple[ns.Job, str, str]:
         job = _job().create(
-            region="eu-north1", project="p", transport=fake, quiet=True
+            project="p", transport=fake, quiet=True
         )
         first = job.get(quiet=True)["status"]["state"]  # type: ignore[index]
         last = job.wait(quiet=True)["status"]["state"]  # type: ignore[index]
@@ -67,7 +67,7 @@ def test_ctrl_c_in_a_loop_stops_polling_and_cancels_nothing(
     fake = FakeTransport()
     fake.states = ["RUNNING"]
     job = _job().create(
-        region="eu-north1", project="p", transport=fake, quiet=True
+        project="p", transport=fake, quiet=True
     )
     original = fake.get
 
@@ -107,12 +107,11 @@ def test_awaited_twins_match_the_sync_calls() -> None:
     sync_fake = FakeTransport()
     awaited_fake = FakeTransport()
     sync = ns.Job(spec).create(
-        region="eu-north1", project="p", transport=sync_fake
+        project="p", transport=sync_fake
     )
 
     async def once() -> ns.Job:
         return await ns.Job(spec).create_async(
-            region="eu-north1",
             project="p",
             transport=awaited_fake,
         )
@@ -133,7 +132,6 @@ def test_async_get_wait_and_cancel() -> None:
     fake = FakeTransport()
     fake.states = ["RUNNING", "COMPLETED"]
     run = _job().create(
-        region="eu-north1",
         project="p",
         transport=fake,
     )
@@ -168,7 +166,6 @@ def test_cancelling_wait_does_not_cancel_the_job() -> None:
 
     fake.get = blocking_get  # type: ignore[method-assign]
     run = _job().create(
-        region="eu-north1",
         project="p",
         transport=fake,
     )
@@ -191,6 +188,8 @@ import asyncio, sys, time
 sys.path.insert(0, "tests")
 from fakes import FakeEndpointTransport, FakeTransport
 import nebius_serverless as ns
+from nebius_serverless.core import session
+session.configure(region="eu-north1")  # no region lookup here
 
 kind = sys.argv[1]
 if kind == "job":
@@ -198,13 +197,13 @@ if kind == "job":
     fake.states = ["RUNNING"]
     spec = ns.JobSpec(command=["x"], image="a:b", timeout="1h")
     handle = ns.Job(spec).create(
-        region="eu-north1", project="p", transport=fake, quiet=True)
+        project="p", transport=fake, quiet=True)
 else:
     fake = FakeEndpointTransport()
     fake.states = ["PROVISIONING"]
     spec = ns.EndpointSpec(image="a:b", port=80)
     handle = ns.Endpoint(spec).create(
-        region="eu-north1", project="p", transport=fake, quiet=True)
+        project="p", transport=fake, quiet=True)
 
 async def main():
     task = asyncio.create_task(handle.wait_async(quiet=True))

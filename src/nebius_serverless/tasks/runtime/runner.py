@@ -39,7 +39,20 @@ def load(payload, root):
     return scope[payload["qualname"]]
 
 
+# ns.Secret.from_value: one injected file per env var.
+ENV_DIR = "/var/run/ns/env"
+
+
+def set_secret_env(folder=ENV_DIR):
+    if not os.path.isdir(folder):
+        return
+    for name in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, name), "rb") as handle:
+            os.environ[name] = handle.read().decode()
+
+
 def main():
+    set_secret_env()
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "pointer.json")) as handle:
         pointer = json.load(handle)

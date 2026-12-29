@@ -29,7 +29,7 @@ It follows lessons 2.2 and 2.3 of the course *Production AI agents for media gen
 
 - A Nebius profile that can create jobs: see [Install and authenticate](https://mnrozhkov.github.io/nebius-serverless/quickstarts/install/).
 - H100 quota in the project's region.
-- Object Storage credentials, to read results: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or a profile in `~/.aws/credentials`. The first task run creates the project's task bucket, `ns-workspace-<project id>`.
+- The first task run creates the project's task bucket, `ns-workspace-<project id>`, which this machine reads as you, with your access token: no Object Storage key is needed.
 - A [Nebius Token Factory](https://docs.tokenfactory.nebius.com/quickstart) API key, for the agent's model, `zai-org/GLM-5.3-Flash`. It reads images, which `view_image` needs.
 
 ## Runtime and compute
@@ -81,6 +81,6 @@ No job of the run should be `RUNNING`. The run folders stay in the task bucket, 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `KeyError: 'NEBIUS_API_KEY'` | No Token Factory key | Set it in `.env` |
-| `AccessError` about S3 credentials | No Object Storage key on this machine | Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
+| `AccessError` about the task bucket | The account in use has no Object Storage rights in the project | Grant it `storage.object-editor` on the bucket, or `editor` on the project |
 | `TaskFailed` with a traceback from the job | The function failed in the job | Read `remote_traceback`, or `nebius ai job logs <job-id>` |
 <!-- --8<-- [end:body] -->

@@ -9,7 +9,7 @@ from fakes import FakeEndpointTransport
 
 import nebius_serverless as ns
 
-WHERE = {"region": "eu-north1", "project": "project-test-0001"}
+WHERE = {"project": "project-test-0001"}
 VLLM = "vllm/vllm-openai:v0.19.1"
 NOTICE = "Token generated for endpoint-1"
 

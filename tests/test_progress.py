@@ -84,7 +84,6 @@ def _create(
     **kwargs: object,
 ) -> ns.Job:
     created = ns.Job(_job(**kwargs)).create(
-        region="eu-north1",
         project="project-1",
         transport=fake,
         quiet=quiet,
@@ -175,7 +174,6 @@ def test_dry_run_stays_silent(
 
     monkeypatch.setattr(rich_console, "Console", capture)
     described = ns.Job(_job()).dry_run(
-        region="eu-north1",
         project="project-1",
     )
     assert isinstance(described, dict)
@@ -255,7 +253,6 @@ def test_quiet_on_each_async_call(
 
     async def follow() -> None:
         created = await ns.Job(spec).create_async(
-            region="eu-north1",
             project="project-1",
             transport=fake,
             quiet=True,
@@ -276,7 +273,6 @@ def test_quiet_on_each_async_call(
 
     async def loud() -> None:
         await ns.Job(spec).create_async(
-            region="eu-north1",
             project="project-1",
             transport=fake,
         )
@@ -943,6 +939,8 @@ import sys
 import time
 
 import nebius_serverless as ns
+from nebius_serverless.core import session
+session.configure(region="eu-north1")  # no region lookup here
 from nebius_serverless.core.transport import CreateResult
 
 mode = sys.argv[1]
@@ -1007,7 +1005,6 @@ spec = ns.JobSpec(
     name="my-job",
 )
 run = ns.Job(spec).create(
-    region="eu-north1",
     project="project-1",
     transport=fake,
     quiet=True,

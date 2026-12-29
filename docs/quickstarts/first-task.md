@@ -13,8 +13,8 @@ View example files ↗: [`task_quickstart.py`](https://github.com/mnrozhkov/nebi
 uv run python examples/quickstarts/task_quickstart.py
 ```
 
-!!! note "Object Storage credentials"
-    Results come back through a bucket in your project, and this machine reads it over S3. Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to a Nebius Object Storage access key, or put one in `~/.aws/credentials`.
+!!! note "The task bucket"
+    Results come back through a bucket in your project, which this machine reads over S3 as you (or the account from `ns.login`), with its access token. No Object Storage access key is needed; the account needs Object Storage rights in the project.
 
 ## What happens
 

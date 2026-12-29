@@ -35,7 +35,6 @@ def _endpoint(**kwargs: object) -> ns.EndpointSpec:
 
 def _create(fake: FakeEndpointTransport, **kwargs: object) -> ns.Endpoint:
     service = ns.Endpoint(_endpoint(**kwargs)).create(
-        region="eu-north1",
         project="project-1",
         transport=fake,
     )
@@ -185,10 +184,10 @@ def test_token_auth_without_token_generates_one_per_create() -> None:
     fake = FakeEndpointTransport()
     endpoint = _endpoint(auth="token")
     first = ns.Endpoint(endpoint).create(
-        region="eu-north1", project="p", transport=fake
+        project="p", transport=fake
     )
     second = ns.Endpoint(endpoint).create(
-        region="eu-north1", project="p", transport=fake
+        project="p", transport=fake
     )
     assert isinstance(first, ns.Endpoint)
     assert isinstance(second, ns.Endpoint)
@@ -210,7 +209,6 @@ def test_dry_run_hides_env_values_and_token() -> None:
             name="qwen-tiny",
         )
     ).dry_run(
-        region="eu-north1",
         project="project-1",
         transport=fake,
     )
@@ -230,11 +228,12 @@ def test_dry_run_hides_env_values_and_token() -> None:
         "name": "qwen-tiny",
         "disk": "250Gi",
         "shm": "16Gi",
+        "created_as": {"source": "profile", "detail": "active profile"},
     }
     assert SECRET not in repr(described)
     assert TOKEN not in repr(described)
     generated = ns.Endpoint(_endpoint(auth="token")).dry_run(
-        region="eu-north1", project="p"
+        project="p"
     )
     assert isinstance(generated, dict)
     assert generated["token"] == "generated"
@@ -490,7 +489,7 @@ def test_sync_calls_inside_a_loop_work(
 
     async def inside() -> tuple[ns.Endpoint, ns.Endpoint, str | None]:
         service = ns.Endpoint(_endpoint()).create(
-            region="eu-north1", project="p", transport=fake, quiet=True
+            project="p", transport=fake, quiet=True
         )
         assert service.wait(quiet=True)["status"]["state"] == "RUNNING"
         loaded = ns.endpoints.get(str(service.id), transport=fake)
@@ -514,7 +513,6 @@ def test_awaited_twins(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def flow() -> None:
         service = await ns.Endpoint(endpoint).create_async(
-            region="eu-north1",
             project="p",
             transport=fake,
         )
@@ -719,7 +717,7 @@ def test_quickstart_matches_the_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
     def described(endpoint: ns.EndpointSpec) -> object:
-        return ns.Endpoint(endpoint).dry_run(region="eu-north1", project="p")
+        return ns.Endpoint(endpoint).dry_run(project="p")
 
     assert described(built[0]) == described(from_file)
 
@@ -748,7 +746,7 @@ def test_quickstart_stops_on_error_even_with_a_url(
         self: ns.Endpoint, *args: object, **kwargs: object
     ) -> ns.Endpoint:
         return original(
-            self, region="eu-north1", project="p", transport=fake, quiet=True
+            self, project="p", transport=fake, quiet=True
         )
 
     def no_probe(_request: object, timeout: float) -> None:

@@ -12,7 +12,7 @@ _MISSING = (
 
 _NO_PROJECT = (
     "No project: there is no Nebius CLI profile to read one from. Pass "
-    "project= or call ns.configure(project=...)."
+    "project=, or sign in with ns.login(project=...)."
 )
 
 _REGION_IDS = sorted(
@@ -20,6 +20,22 @@ _REGION_IDS = sorted(
     key=len,
     reverse=True,
 )
+
+
+def active_profile() -> str | None:
+    """The name of the CLI config file's active profile, or ``None``."""
+    from nebius.aio.cli_config import Config
+
+    from .session import CONFIG_FILE, NO_PROFILE_ENV
+
+    try:
+        config = Config(
+            config_file=CONFIG_FILE.expanduser(), profile_env=NO_PROFILE_ENV
+        )
+    except Exception:  # no file, or no profile is active in it
+        return None
+    name = getattr(config, "_profile_name", None)
+    return name if isinstance(name, str) and name.strip() else None
 
 
 def load_profile(
@@ -42,7 +58,12 @@ def load_profile(
             "The Nebius SDK is required to resolve a profile.",
             operation="create",
         ) from None
-    kwargs: dict[str, object] = {"profile": profile}
+    from .session import NO_PROFILE_ENV
+
+    kwargs: dict[str, object] = {
+        "profile": profile,
+        "profile_env": NO_PROFILE_ENV,
+    }
     if config_file is not None:
         kwargs["config_file"] = config_file
         kwargs["no_env"] = True
@@ -65,10 +86,10 @@ def resolve_location(
 ) -> tuple[str, str]:
     """Return ``(project_id, region)`` for one create.
 
-    Explicit values win, then ``ns.configure`` defaults, then the CLI
+    Explicit values win, then the session's (``ns.login``), then the CLI
     profile. Without a region, the project's ``spec.region`` is read.
     Without a CLI config file (an env token or a credentials file) the
-    project must come from the call or from ``configure``.
+    project must come from the call or from ``ns.login(project=...)``.
     """
     from .session import has_cli_config, settings
 
@@ -80,10 +101,12 @@ def resolve_location(
     if project_id is None or region_id is None:
         if has_cli_config():
             loaded_project, loaded_region = load_profile(profile)
+            # The profile's region goes with the profile's project only:
+            # another project (a service account's own) has its own.
             if project_id is None:
                 project_id = loaded_project
-            if region_id is None:
-                region_id = loaded_region
+                if region_id is None:
+                    region_id = loaded_region
         elif project_id is None:
             raise ValidationError(_NO_PROJECT, operation="create")
     if region_id is None:

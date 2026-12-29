@@ -21,6 +21,7 @@ PrefectFlow(
     flow_name,
     run_name=None,
     api_url=None,
+    secrets=(),
     remote_job=True,
     image=None,
     **job_options,
@@ -32,10 +33,11 @@ PrefectFlow(
 | `function` | yes | The pipeline: a plain function, not `async`. A function with Prefect's `@flow` is accepted too, and the decorator is dropped. |
 | `flow_name` | yes | The flow's name in Prefect. |
 | `run_name` | no | A name for the runs. Defaults to `flow_name`. Each run is named `<UTC launch time>-<run_name>`, such as `20261125-091833-mnist-baseline`, in Prefect and as the flow job. |
-| `api_url` | no | The Prefect server's API address, such as `https://prefect.example.com/api`. Defaults to `PREFECT_API_URL`; one of the two is required. |
+| `api_url` | no | The Prefect server's API address, such as `https://prefect.example.com/api`. Defaults to `PREFECT_API_URL`. One of the two is required, unless a secret in `secrets` has the key `PREFECT_API_URL`. |
+| `secrets` | no | A list of [`ns.Secret`](../guides/secrets.md#tasks-nssecret) for the flow job. `PREFECT_API_URL` and `PREFECT_API_AUTH_STRING` in them are also used here, for the server's address and login ([below](#server-and-login)). |
 | `remote_job` | no | `True` (default) runs the flow on a Nebius job. `False` runs it in this process. |
 | `image` | no | An [`ns.Image`](../reference/images.md) or an image reference for the flow job. Defaults to a slim Python image with Prefect, built once per project. Not used with `remote_job=False`. |
-| `**job_options` | no | Options of the flow job, as on [`JobSpec`](../reference/jobs.md#jobspec): `timeout` (default `24h`), `cpu`, `disk`, and the rest. Without `gpu` or `cpu` it runs on the smallest CPU machine. With `remote_job=False` only `profile` and `project` are used. |
+| `**job_options` | no | Options of the flow job, as on [`JobSpec`](../reference/jobs.md#jobspec): `cpu`, `disk`, and the rest. There is no `timeout`: the flow job runs until its token or key ends ([below](#server-and-login)), and `cancel()` stops it sooner. Without `gpu` or `cpu` it runs on the smallest CPU machine. With `remote_job=False` only `profile` and `project` are used. |
 
 Constructing a `PrefectFlow` does not contact Nebius. After construction these attributes are readable: `function`, `flow_name`, `run_name`, `api_url`, `remote_job`, `image`.
 
@@ -55,7 +57,7 @@ def pipeline(epochs: int = 5) -> dict:
     runs = [train.submit(data=data, lr=lr, epochs=epochs) for lr in RATES]
     return pick(runs=runs)
 
-flow = PrefectFlow(pipeline, flow_name="mnist-baseline", timeout="3h")
+flow = PrefectFlow(pipeline, flow_name="mnist-baseline")
 run = flow.submit(epochs=5)
 ```
 
@@ -99,24 +101,31 @@ One run of a flow, returned by `submit`.
 
 Each task call is a Prefect task run. A failure raises `TaskFailed`, so Prefect marks the task run failed. A call with `name=` (as `Task.submit` takes it), such as `generate.submit(seeds=..., name="shard0")`, names the task run `<name>` and its jobs `<name>-<UTC time>`, so runs of the same task, and their attempts (`-r2`, ...), can be told apart. Each task run gets three Markdown artifacts:
 
-- `details`: first what every attempt asks for (the image, the machine as requested, the job type, the max price for spot, the timeout for all attempts together, how it retries, the deadline, the disk and shared memory when set), then the machine Nebius gave once known and where the files are, then a table with one row per attempt: its number, when it was made (UTC), its state (`provisioning`, `running`, `completed`, `preempted`, `no capacity`, `failed`, ...) and its job's name, linked to the job's page in the Nebius console.
+- `details`: first what every attempt asks for (the image, the machine as requested, the job type, the max price for spot, the timeout for all attempts together, the retries, the deadline, the disk and shared memory when set), with the machine Nebius gave below the one asked for once known, and where the files are, then the `NS_*` env vars its jobs get (the bucket paths and the latest attempt's number), then a table with one row per attempt: its number, when it was made (UTC), its state (`provisioning`, `running`, `completed`, `preempted`, `no capacity`, `failed`, ...) and its job's name, linked to the job's page in the Nebius console.
 - `inputs`, when the job has started.
 - `outputs`, when it has ended.
 
-The same goes to the task run's log. `details` is rewritten in place, not versioned, each time an attempt is created or ends: after a preemption or a lack of capacity, the new attempt gets a row, and the old one shows how it ended. Each new attempt and each failure, with Nebius's code and message, is also logged.
+The same goes to the task run's log. `details` is rewritten in place, not versioned, each time an attempt is created or ends: after a preemption or a lack of capacity, the new attempt gets a row, and the old one shows how it ended. A job that ends in `ERROR` before it starts, with no reason code, is tried again up to 4 times. Each new attempt and each failure, with Nebius's code and message, is also logged.
 
 ```text
 ### Details of `train`
 
 - Image: `cr.eu-north1.nebius.cloud/.../image:sha-cffee0204e6f`
-- Machine: gpu h100 (Nebius picks the platform and preset)
-- Job type: spot
-- Max price: market price
-- Timeout: 6h for all attempts together
-- Retries: after every preemption or lack of capacity, until the timeout (no retry count)
-- Deadline: 2026-11-30 21:09 UTC
-- Machine given: gpu-h100-sxm / 1gpu-16vcpu-200gb
+- Machine: `gpu h100`
+- Machine given: `gpu-h100-sxm / 1gpu-16vcpu-200gb`
+- Job type: `spot`
+- Max price: `market`
+- Timeout: `6h`
+- Retries: `until timeout`
+- Deadline: `2026-11-30 21:09 UTC`
 - Files: `s3://.../files/`
+
+#### Environment
+
+- `NS_TASK_MOUNT`: `/ns`
+- `NS_OUTPUT_DIR`: `/ns/flows/mnist/20261130-150801-mnist/train-20261130-150908/files`
+- `NS_TASK_FOLDER`: `flows/mnist/20261130-150801-mnist`
+- `NS_TASK_ATTEMPT`: `2`
 
 #### Attempts
 
@@ -135,27 +144,35 @@ The same goes to the task run's log. `details` is rewritten in place, not versio
 | `PREFECT_UI_URL` | The Prefect UI's address, for links. Defaults to the API address without `/api`. |
 | `NS_CONSOLE_JOB_URL` | The console address of a job, with `{project}` and `{job}` in it. Job links (the `details` artifact, the log, `console_url`) go there; without it, to the Nebius console, `https://console.nebius.com/{project}/serverless/job/{job}`. |
 
-The flow job starts jobs as the account you submit with. Each run stores its credentials, and the Prefect login when there is one, as a new version of the `generated-tasks-credentials` MysteryBox secret. The job reads its own version as environment variables, and deletes that version (and the key file it wrote) when the flow ends, however it ends. A version stays when the job was stopped from outside (cancelled, timed out) or never started.
+The server's address and login can come from SecretStash instead: `PrefectFlow(..., secrets=[ns.Secret.existing(name="prefect")])` with the keys `PREFECT_API_URL` and `PREFECT_API_AUTH_STRING`. They are used here for the checks above, and the flow job gets every key of its `secrets` as an env var, by reference, pinned to a version. Then nothing about the server is set on your machine. `ns.Secret.from_value(value, env=...)` and `ns.Secret.from_file(path, at=...)` work here too, for the flow job itself; a task's own `from_file` and `from_value` secrets reach its jobs through the flow job's injected files, never the bucket.
 
-What is stored depends on how you authenticate:
+The flow job starts jobs as the account you signed in as ([`ns.login`](../reference/session.md#login)):
 
-| You submit with | The flow job gets | How long a run may last |
+| You signed in with | The flow job gets | How long a run may last |
 | --- | --- | --- |
-| `ns.configure(credentials_file="sa.json")`, a service-account key | The key. The job's SDK renews its own tokens. | Its `timeout`: days are fine. |
-| Your CLI profile, or `NEBIUS_IAM_TOKEN` | An access token, which the job cannot renew. | Until that token expires. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+| `ns.login(project=…)` | An access token of `ns-pipeline`, as an injected file, stored nowhere else. The job starts its tasks with it and cannot renew it. | Until your Nebius login ends, at most 12 hours after you signed in. |
+| `ns.login(project=…, pipeline_key_expiry="72h")` | The temporary `ns-pipeline` key that the login made, as an injected file, stored nowhere else. The job renews its own tokens. Only an admin of the project can make the key. | Until the key ends. |
+| `ns.login(project=…, use_personal_token=True)`, or no `ns.login` | Your access token, as an injected file, stored nowhere else, with a warning. The job cannot renew it. | Until that token expires. A CLI login's token lives 12 hours from when it was issued, so a run submitted late in that window has less. |
+| A service-account CLI profile | Its access token, as an injected file. | Until that token expires, as above. |
 
-For long runs, use a service account:
+The flow job stops at that time, and `submit` warns how long it is: `The flow's token is valid for 6h30m more, until 2026-12-28 21:48 UTC.` Nebius stops any job after 168 hours.
+
+For runs of more than 12 hours, an admin of the project signs in with a key:
 
 ```python
 import nebius_serverless as ns
 from nebius_serverless.integrations.prefect import PrefectFlow
 
-ns.configure(credentials_file="~/.config/nebius/pipeline-sa.json")
-flow = PrefectFlow(pipeline, flow_name="training", timeout="96h")
+ns.login(project="project-…", pipeline_key_expiry="96h")
+flow = PrefectFlow(
+    pipeline,
+    flow_name="training",
+    secrets=[ns.Secret.existing(name="prefect")],
+)
 flow.submit()
 ```
 
-The service account needs the rights the flow job uses: to create and read jobs, to read the `generated-tasks-credentials` secret, and to use the task bucket.
+The service account needs the rights the flow job uses: to create and read jobs, to read the secrets its tasks use, and to use the task bucket. The key file the job writes is removed when the flow ends.
 
 ## Files
 
