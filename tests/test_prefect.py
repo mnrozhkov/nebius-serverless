@@ -1087,3 +1087,37 @@ def test_a_login_that_does_not_work_leaves_no_prefect_run(
     with pytest.raises(ns.AccessError):
         PrefectFlow(pipeline, flow_name="f", api_url=API).submit()
     assert (credentials, transport.bodies, runs) == ([], [], [])
+
+
+@pytest.mark.parametrize("ended", ["login", "key"])
+def test_a_login_that_has_ended_leaves_no_prefect_run(
+    backend: FakeBackend,
+    transport: RunningTransport,
+    credentials: list[dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    ended: str,
+) -> None:
+    def no_token(account_id: str) -> object:
+        raise ns.AccessError("The credentials in use give no access token.")
+
+    runs: list[object] = []
+    monkeypatch.setattr(
+        login_module, "create_flow_run", lambda *args: runs.append(args)
+    )
+    monkeypatch.setattr(impersonation_module, "token_as", no_token)
+    key = ended == "key"
+    monkeypatch.setattr(
+        session_module,
+        "_settings",
+        dataclasses.replace(
+            session_module.settings(),
+            identity=("service_account", "your login"),
+            acting_as=None if key else "serviceaccount-pipeline",
+            credentials_file=tmp_path / "key.json" if key else None,
+            key_expires=datetime.now(timezone.utc) if key else None,
+        ),
+    )
+    with pytest.raises(ns.AccessError, match="ended" if key else "no access"):
+        PrefectFlow(pipeline, flow_name="f", api_url=API).submit()
+    assert (credentials, transport.bodies, runs) == ([], [], [])

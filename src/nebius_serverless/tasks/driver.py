@@ -13,10 +13,10 @@ pipeline: a plain function that calls ``Task`` objects.
   as JSON: the source, the arguments, the constants, and the run's
   folder in the bucket.
 - ``Driver.submit`` builds the tasks' images, uploads their libraries,
-  sends them as records, stores the credentials the job needs to start
-  jobs, and starts the driver job. That job runs an entrypoint of this
-  package with the program, and the entrypoint calls ``job_tasks`` and
-  ``bind``.
+  sends them as records, and starts the driver job with the credentials
+  it needs to start jobs, as an injected file. That job runs an
+  entrypoint of this package with the program, and the entrypoint calls
+  ``job_tasks`` and ``bind``.
 - ``Driver.prepare_here`` gets the tasks ready to run the function in
   this process instead.
 
@@ -277,9 +277,24 @@ class Driver:
     def check_identity(self) -> None:
         """Check who a remote flow would run as, before anything is made
         for it (an integration's run record, images, uploads). Raises
-        when the login does not work, and warns when the flow job would
-        get a person's own token without ``ns.login``."""
+        when the login does not work or has ended, and warns when the flow
+        job would get a person's own token without ``ns.login``."""
+        from ..core.impersonation import token_as
+        from ..core.session import settings
+
         profile = plain_options(self.options).get("profile")
+        current = settings()
+        if current.acting_as is not None:
+            token_as(current.acting_as)
+        elif current.credentials_file is None:
+            access_token(profile)
+        elif current.key_expires is not None:
+            if current.key_expires <= datetime.now(timezone.utc):
+                raise AccessError(
+                    "The login's key has ended.",
+                    operation=self.operation,
+                    recovery="Sign in again: ns.login(...).",
+                )
         _warn_that_your_token_is_sent(profile)
 
     def _identity_secrets(
@@ -660,10 +675,24 @@ def _until(expires: datetime | None) -> str:
 
 
 def _warn_how_long(what: str, expires: datetime | None) -> None:
-    """Warn how long the flow job's ``token`` or ``key`` is valid."""
+    """Warn how long the flow job may run: until its ``token`` or ``key``
+    ends, or as long as Nebius lets a job run."""
     if expires is None:
+        warnings.warn(
+            f"ns cannot tell when the flow's {what} ends. The flow stops "
+            f"after {submit.DEFAULT_TIMEOUT}, or when the {what} ends.",
+            stacklevel=2,
+        )
         return
     left = (expires - datetime.now(timezone.utc)).total_seconds()
+    if left > MAX_TIMEOUT:
+        warnings.warn(
+            f"The flow stops after {duration(MAX_TIMEOUT)}, the longest a "
+            f"Nebius job may run. Its {what} is valid until "
+            f"{expires.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC.",
+            stacklevel=2,
+        )
+        return
     longer = (
         "a longer pipeline_key_expiry"
         if what == "key"
@@ -747,12 +776,14 @@ def access_token(profile: str | None) -> str:
         raise AccessError(
             "Could not get an access token for the driver job.",
             operation=_OP,
+            recovery="Sign in again: ns.login(...).",
         ) from None
     if not isinstance(value, str) or value == "":
         raise AccessError(
             "The credentials in use give no access token, so the driver "
             "job could not start jobs.",
             operation=_OP,
+            recovery="Sign in again: ns.login(...).",
         )
     return value
 
@@ -831,15 +862,13 @@ def store_credentials(
     profile: str | None,
     values: Mapping[str, str],
     progress: Progress | None = None,
-    names: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Keep each value in its own secret ``ns-flow-<variable>`` (or the
-    name ``names`` gives it) and return ``{variable: version id}``.
+    """Keep each value in its own secret ``ns-flow-<variable>`` and return
+    ``{variable: version id}``. For an integration's login: the token or
+    key a flow job signs in with is never stored.
 
     A value that is already the secret's primary version is reused; a
     changed one becomes a new primary version (``ns.Secret``'s storing).
-    A service-account key and an integration's login are therefore stored
-    once; an access token, which changes, gets a version when it does.
     Nothing is deleted when the run ends.
     """
     from ..secrets import stash as secret_stash
@@ -851,5 +880,4 @@ def store_credentials(
         values,
         progress,
         SECRET_PREFIX,
-        names=names,
     )

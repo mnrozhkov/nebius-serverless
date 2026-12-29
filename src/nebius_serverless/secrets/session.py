@@ -371,6 +371,7 @@ def sign_in_with_key(text: str, *, project: str) -> None:
                 "The key handed to this job does not sign in as the service "
                 f"account it names ({account_id}).",
                 operation=_OP,
+                recovery="Sign in again (ns.login) and submit the flow again.",
             )
     except BaseException:
         _forget_key_file(path)
@@ -414,6 +415,7 @@ def _key_facts(text: str) -> tuple[str, datetime]:
         raise ValidationError(
             "This job was handed something that is not a login's key.",
             operation=_OP,
+            recovery="Sign in again (ns.login) and submit the flow again.",
         ) from None
 
 

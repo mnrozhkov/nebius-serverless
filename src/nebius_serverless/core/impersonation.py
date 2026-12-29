@@ -55,6 +55,7 @@ def token(sdk: Any) -> tuple[str, datetime | None]:
         raise AccessError(
             "The credentials in use give no access token.",
             operation=_OPERATION,
+            recovery="Sign in again: ns.login(...).",
         )
     expires = getattr(found, "expiration", None)
     return value, expires if isinstance(expires, datetime) else None

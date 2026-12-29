@@ -505,6 +505,17 @@ def test_a_flow_with_a_key_says_how_long_the_key_is_valid() -> None:
     assert "a longer pipeline_key_expiry" in str(said[0].message)
 
 
+def test_a_flow_never_runs_longer_than_nebius_allows() -> None:
+    with pytest.warns(UserWarning, match="stops after 168h") as said:
+        driver_module._warn_how_long("key", _in(hours=240))
+    assert "valid for" not in str(said[0].message)
+
+
+def test_a_flow_whose_token_has_no_known_end_says_so() -> None:
+    with pytest.warns(UserWarning, match="cannot tell when the flow's token"):
+        driver_module._warn_how_long("token", None)
+
+
 def test_with_personal_token_the_flow_job_gets_your_token_as_a_file(
     stash: FakeStash, monkeypatch: pytest.MonkeyPatch
 ) -> None:

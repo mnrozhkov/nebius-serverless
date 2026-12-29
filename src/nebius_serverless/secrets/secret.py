@@ -15,7 +15,7 @@ Constructing a secret contacts nothing. When a task is prepared, an
 existing secret is resolved once per process and project to a version
 id, which every job of the run uses.
 
-``store_values`` is for the package's own copies (a flow job's token).
+``store_values`` is for the package's own copies (an integration's login).
 """
 
 import hashlib
@@ -549,17 +549,15 @@ def store_values(
     values: Mapping[str, str],
     progress: Any,
     prefix: str,
-    names: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Store each value as its own secret, ``<prefix><key as a slug>`` or
-    the name ``names`` gives it, reused while the value is the same;
-    returns ``{key: version id}``. For the library's own copies (a flow
-    job's token, an integration's login), never a user's value.
+    """Store each value as its own secret, ``<prefix><key as a slug>``,
+    reused while the value is the same; returns ``{key: version id}``.
+    For the library's own copies (an integration's login), never a user's
+    value.
     """
     refs: dict[str, str] = {}
     for key, value in values.items():
-        given = (names or {}).get(key)
-        name = _secret_name(None, given or prefix + _slug(key))
+        name = _secret_name(None, prefix + _slug(key))
         _secret_id, version = _store(
             store, project, name, [Entry(key, value)], progress
         )

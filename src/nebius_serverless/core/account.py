@@ -107,9 +107,16 @@ def cli_sign_in(profile: str | None) -> None:
     command = [cli, "iam", "whoami"]
     if profile is not None:
         command += ["--profile", profile]
+    # ns does not read NEBIUS_PROFILE, so the CLI must not either: it would
+    # sign another profile in.
+    env = {k: v for k, v in os.environ.items() if k != "NEBIUS_PROFILE"}
     # Show only the sign-in lines, not the profile the CLI prints after.
     with subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
     ) as process:
         assert process.stdout is not None
         for line in process.stdout:

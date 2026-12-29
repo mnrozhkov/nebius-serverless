@@ -215,6 +215,7 @@ def _token(profile: str | None) -> str:
             "The credentials in use give no access token, so the task "
             "bucket cannot be read or written from here.",
             operation="task",
+            recovery="Sign in again: ns.login(...).",
         )
     return value
 

@@ -2,13 +2,14 @@
 
 import json
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from grpc import StatusCode
 from nebius.aio.service_error import RequestError, RequestStatusExtended
 
 import nebius_serverless as ns
-from nebius_serverless.core import profile, session
+from nebius_serverless.core import account, profile, session
 
 TOKEN = "env-token-never-shown"
 USER = {
@@ -146,3 +147,32 @@ def test_a_missing_project_is_reported_not_raised(
 
 def test_access_errors_point_at_whoami() -> None:
     assert "ns.whoami()" in ns.AccessError("x").recovery
+
+
+def test_the_cli_signs_in_the_profile_that_ns_uses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[dict[str, str]] = []
+
+    class Cli:
+        stdout = ()
+        returncode = 0
+
+        def __init__(self, command: object, **options: Any) -> None:
+            started.append(options["env"])
+
+        def __enter__(self) -> "Cli":
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            pass
+
+    monkeypatch.setattr(account.shutil, "which", lambda name: name)
+    monkeypatch.setattr(session, "has_cli_config", lambda: True)
+    monkeypatch.setattr(account, "_someone_here", lambda: True)
+    monkeypatch.setattr(account.subprocess, "Popen", Cli)
+    # ns does not read it, and the CLI would sign that profile in.
+    monkeypatch.setenv("NEBIUS_PROFILE", "other")
+    account.cli_sign_in(None)
+    (env,) = started
+    assert "NEBIUS_PROFILE" not in env and "PATH" in env
