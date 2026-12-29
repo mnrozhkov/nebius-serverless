@@ -68,14 +68,13 @@ def login(
 
     A remote flow job is handed a token of ``ns-pipeline``. The token ends
     with your own Nebius login, at most 12 hours after you signed in, and
-    the job cannot renew it. That is the longest ``timeout`` of the flow,
-    and its default. For a longer flow, pass
+    the job cannot renew it: the flow stops then. For a longer flow, pass
     ``pipeline_key_expiry="72h"``: the login makes a temporary key of
-    ``ns-pipeline``, and the flow job gets that and renews its tokens. Only
-    an admin of the project may make a key. It ends exactly after that
-    time, counted from the login, so give the flow a shorter ``timeout``.
-    The key is stored nowhere but in a private file of this
-    process and in the flow jobs it starts.
+    ``ns-pipeline``, and the flow job gets that, renews its tokens, and
+    runs until the key ends. Only an admin of the project may make a key.
+    It ends exactly after that time, counted from the login. The key is
+    stored nowhere but in a private file of this process and in the flow
+    jobs it starts.
 
     ``ns.login(..., use_personal_token=True)`` is you instead, for a
     project without these accounts or when you are not in that group: with one
