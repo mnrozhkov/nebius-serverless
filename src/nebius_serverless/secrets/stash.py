@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from ..core.buckets import status_code
 from ..errors import AccessError, TransportError, ValidationError
 
 _OP = "Secret"
@@ -62,11 +63,6 @@ def stash(profile: str | None) -> Stash:
     return SdkStash(profile)
 
 
-def _code(exc: object) -> str:
-    status = getattr(exc, "status", None)
-    return str(getattr(getattr(status, "code", None), "name", "") or "")
-
-
 class SdkStash:
     """SecretStash through the Nebius SDK (still the ``mysterybox``
     module in the SDK)."""
@@ -87,7 +83,7 @@ class SdkStash:
         try:
             secret = SecretServiceClient(self._sdk).get_by_name(request).wait()
         except RequestError as exc:
-            if _code(exc) == "NOT_FOUND":
+            if status_code(exc) == "NOT_FOUND":
                 return None
             _raise(exc, f"find the secret {name}", project)
         return (
@@ -229,7 +225,7 @@ def _payload(entries: Sequence[Entry]) -> list[Any]:
 
 
 def _raise(exc: object, action: str, project: str | None) -> Any:
-    code = _code(exc) or None
+    code = status_code(exc) or None
     if code == "NOT_FOUND":
         raise ValidationError(
             f"Could not {action}: not found.",

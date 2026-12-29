@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from ..errors import AccessError
+from .buckets import status_code
 
 _OP = "login"
 _DESCRIPTION = "Temporary key made by nebius_serverless ns.login"
@@ -94,7 +95,7 @@ def make_key(
         )
         operation.sync_wait()
     except RequestError as exc:
-        code = _code(exc)
+        code = status_code(exc)
         if code == "PERMISSION_DENIED":
             raise AccessError(
                 f"You may not make a key for {name}: that needs the admin "
@@ -187,11 +188,6 @@ def _quiet() -> Iterator[None]:
         yield
     finally:
         logger.setLevel(level)
-
-
-def _code(exc: object) -> str:
-    status = getattr(exc, "status", None)
-    return str(getattr(getattr(status, "code", None), "name", "") or "")
 
 
 def _close(sdk: Any) -> None:

@@ -54,6 +54,8 @@ train = ns.Task(train_fn, image=image, secrets=[mlflow, aws, hf])
 
 Use `from_file` and `from_value` for your own, short-lived or development credentials; use `existing` for shared secrets you need to rotate. Two secrets giving the same env var or file are refused.
 
+A plain job takes version ids: `ns.Secret.existing(name="mlflow").resolve()` returns `{ENV: version id}`, the form `JobSpec(secrets=...)` takes.
+
 ## Endpoints
 
 An endpoint takes the same `working_dir`, `secrets`, `registry_secret`, and `spot_policy`. `token_secret` reads the bearer token from a secret whose payload has `AUTH_TOKEN`, so the token stays the same across creates. `Endpoint.token` is then `None`; clients read the token from SecretStash.

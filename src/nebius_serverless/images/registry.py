@@ -8,7 +8,7 @@ import json
 import os
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from ..core import push
@@ -209,10 +209,6 @@ def _docker_config(host: str, token: str) -> bytes:
     any line of an injected file that a server echoes in an error."""
     login = {"username": "iam", "password": token}
     return json.dumps({"auths": {host: login}}, indent=2).encode()
-
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def _finish(operation: object, what: str, project: str) -> None:

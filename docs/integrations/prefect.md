@@ -21,6 +21,7 @@ PrefectFlow(
     flow_name,
     run_name=None,
     api_url=None,
+    secrets=(),
     remote_job=True,
     image=None,
     **job_options,
@@ -32,7 +33,8 @@ PrefectFlow(
 | `function` | yes | The pipeline: a plain function, not `async`. A function with Prefect's `@flow` is accepted too, and the decorator is dropped. |
 | `flow_name` | yes | The flow's name in Prefect. |
 | `run_name` | no | A name for the runs. Defaults to `flow_name`. Each run is named `<UTC launch time>-<run_name>`, such as `20261125-091833-mnist-baseline`, in Prefect and as the flow job. |
-| `api_url` | no | The Prefect server's API address, such as `https://prefect.example.com/api`. Defaults to `PREFECT_API_URL`; one of the two is required. |
+| `api_url` | no | The Prefect server's API address, such as `https://prefect.example.com/api`. Defaults to `PREFECT_API_URL`. One of the two is required, unless a secret in `secrets` has the key `PREFECT_API_URL`. |
+| `secrets` | no | A list of [`ns.Secret`](../guides/secrets.md#tasks-nssecret) for the flow job. `PREFECT_API_URL` and `PREFECT_API_AUTH_STRING` in them are also used here, for the server's address and login ([below](#server-and-login)). |
 | `remote_job` | no | `True` (default) runs the flow on a Nebius job. `False` runs it in this process. |
 | `image` | no | An [`ns.Image`](../reference/images.md) or an image reference for the flow job. Defaults to a slim Python image with Prefect, built once per project. Not used with `remote_job=False`. |
 | `**job_options` | no | Options of the flow job, as on [`JobSpec`](../reference/jobs.md#jobspec): `cpu`, `disk`, and the rest. There is no `timeout`: the flow job runs until its token or key ends ([below](#server-and-login)), and `cancel()` stops it sooner. Without `gpu` or `cpu` it runs on the smallest CPU machine. With `remote_job=False` only `profile` and `project` are used. |

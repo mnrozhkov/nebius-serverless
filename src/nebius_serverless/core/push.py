@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..errors import AccessError
+from .buckets import status_code
 from .impersonation import impersonate, token
 from .session import PUSHER_ACCOUNT
 
@@ -177,7 +178,7 @@ def find_account(sdk: object, project: str, name: str) -> Account:
             .wait()
         )
     except RequestError as exc:
-        code = _code(exc)
+        code = status_code(exc)
         if code == "NOT_FOUND":
             return Account(None, f"no {name} service account in {project}")
         return Account(None, code or "error", known=False)
@@ -193,8 +194,3 @@ def _account_of(sdk: object) -> dict[str, object]:
 def _name(account: dict[str, object]) -> str:
     found = account.get("name") or account.get("email") or account.get("id")
     return str(found or "you")
-
-
-def _code(exc: object) -> str:
-    status = getattr(exc, "status", None)
-    return str(getattr(getattr(status, "code", None), "name", "") or "")

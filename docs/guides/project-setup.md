@@ -4,6 +4,8 @@ What a project needs, once, before a team runs ns in it: who may do what,
 a service account for pipelines, the shared secrets, and an account for
 image pushes. An admin of the project runs these steps; afterwards each
 developer only needs to [install and sign in](../quickstarts/install.md).
+For a one-page picture of the accounts, groups and tokens, see
+[How ns signs in](https://github.com/mnrozhkov/nebius-serverless/blob/main/examples/secrets/auth_overview.md).
 
 The script makes the accounts, their groups and the registry. You add the
 people (step 2) and the shared secrets (step 3) after it:
